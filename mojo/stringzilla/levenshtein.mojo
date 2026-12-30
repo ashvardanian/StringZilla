@@ -11,7 +11,7 @@ from std.sys.info import size_of
 from stringzilla.devices import Stream
 from stringzilla.library import Library
 from stringzilla.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Output,
@@ -45,7 +45,7 @@ struct LevenshteinSymbol(Equatable, ImplicitlyCopyable, TrivialRegisterPassable)
 
 # region Signatures
 
-comptime LevenshteinInitKernel = def(Output, Input, LevenshteinSymbol, Int, Capabilities, StreamHandle) thin abi(
+comptime LevenshteinInitKernel = def(Output, Input, LevenshteinSymbol, Int, Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The engine, the queries, their symbols, the allocator, and the capabilities."""
@@ -84,7 +84,7 @@ struct _LevenshteinEngine(Movable):
 # endregion Signatures
 
 
-struct LevenshteinEngine[vendor: Capabilities](Movable):
+struct LevenshteinEngine[vendor: Capability](Movable):
     """Queries prepared once, scored against any number of candidates: `sz_levenshtein_engine_t`.
 
     No verb writes it, so any number of threads and streams share it, each call in a workspace of its own.
@@ -194,7 +194,7 @@ struct LevenshteinEngine[vendor: Capabilities](Movable):
             `UNEXPECTED_DIMENSIONS` for outputs or a workspace shorter than the call takes, or an order past the candidates.
         """
         var visits = len(order) == 0 or len(order) == len(candidates)
-        comptime if Self.vendor == Capabilities.CPUS:
+        comptime if Self.vendor == Capability.CPUS:
             for index in order:
                 visits = visits and 0 <= index < len(candidates)
         _require(

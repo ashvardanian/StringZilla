@@ -49,8 +49,8 @@ void bench_subdocuments(environment_t &env) {
         std::string const label = vocabulary.label;
         print(bench_unary(env, corpus, "sz_subdocuments_counts" + label,
                           subdocuments_counts_from_sz {sz_subdocuments_counts, engine, staged, staged.haystacks()}));
-        print(bench_unary(env, corpus, "sz_subdocuments_find" + label,
-                          subdocuments_find_from_sz {sz_subdocuments_find, engine, staged, staged.haystacks()}));
+        print(bench_unary(env, corpus, "sz_subdocuments_search" + label,
+                          subdocuments_search_from_sz {sz_subdocuments_search, engine, staged, staged.haystacks()}));
     }
 }
 

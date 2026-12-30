@@ -481,7 +481,7 @@ static char const doc_NgramsEngine[] =                                          
     "\n"                                                                                             //
     "An N-gram is a run of a fixed number of bytes, and the engine works at one or more widths\n"    //
     "at once. Every query's distinct N-grams are hashed into one table at construction, and an\n"    //
-    "engine of no queries only sketches. A GPU engine's methods take texts from `Strings.copy`\n"    //
+    "engine of no queries only sketches. A GPU engine's methods take texts from `Strings.to_tape`\n" //
     "and output buffers its device reaches.\n"                                                       //
     "\n"                                                                                             //
     "Args:\n"                                                                                        //

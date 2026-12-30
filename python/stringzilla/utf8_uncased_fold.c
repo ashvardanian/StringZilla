@@ -6,29 +6,29 @@
  */
 #include "stringzilla.h" // `sz_status_t`
 
-char const doc_utf8_uncased_fold[] =                                                                   //
-    "Apply Unicode case folding to a UTF-8 string.\n"                                                  //
-    "\n"                                                                                               //
-    "Case folding normalizes text for uncased comparisons,\n"                                          //
-    "handling one-to-many expansions, like German sharp S to 'ss'.\n"                                  //
-    "\n"                                                                                               //
-    "Args:\n"                                                                                          //
-    "    text (String or str or bytes): The input UTF-8 string.\n"                                     //
-    "    validate (bool): If True, validate UTF-8 before processing. Default: False.\n"                //
-    "    capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
-    "        by default capabilities_enabled_cpu; a GPU's reads `text` as a\n"                         //
-    "        memoryview of `sz.copy`.\n"                                                               //
-    "    out (buffer, optional): Writable bytes, 3 times as long as `text`, from `sz.copy` on a\n"     //
-    "        GPU; the call writes into it and returns the written length.\n"                           //
-    "    stream (Stream, optional): A stream of that vendor, naming the device, or None.\n"            //
-    "\n"                                                                                               //
-    "Returns:\n"                                                                                       //
-    "    bytes | int: The case-folded UTF-8 string, or its length when written into `out`.\n"          //
-    "\n"                                                                                               //
-    "Example:\n"                                                                                       //
-    "    >>> sz.utf8_uncased_fold('HELLO')\n"                                                          //
-    "    b'hello'\n"                                                                                   //
-    "    >>> sz.utf8_uncased_fold('Stra\\u00dfe')  # German sharp S\n"                                 //
+char const doc_utf8_uncased_fold[] =                                                                      //
+    "Apply Unicode case folding to a UTF-8 string.\n"                                                     //
+    "\n"                                                                                                  //
+    "Case folding normalizes text for uncased comparisons,\n"                                             //
+    "handling one-to-many expansions, like German sharp S to 'ss'.\n"                                     //
+    "\n"                                                                                                  //
+    "Args:\n"                                                                                             //
+    "    text (String or str or bytes): The input UTF-8 string.\n"                                        //
+    "    validate (bool): If True, validate UTF-8 before processing. Default: False.\n"                   //
+    "    capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"    //
+    "        by default capabilities_enabled_cpu; a GPU's reads `text` as a\n"                            //
+    "        memoryview of `sz.memory_copy`.\n"                                                           //
+    "    out (buffer, optional): Writable bytes, 3 times as long as `text`, from `sz.memory_copy` on a\n" //
+    "        GPU; the call writes into it and returns the written length.\n"                              //
+    "    stream (Stream, optional): A stream of that vendor, naming the device, or None.\n"               //
+    "\n"                                                                                                  //
+    "Returns:\n"                                                                                          //
+    "    bytes | int: The case-folded UTF-8 string, or its length when written into `out`.\n"             //
+    "\n"                                                                                                  //
+    "Example:\n"                                                                                          //
+    "    >>> sz.utf8_uncased_fold('HELLO')\n"                                                             //
+    "    b'hello'\n"                                                                                      //
+    "    >>> sz.utf8_uncased_fold('Stra\\u00dfe')  # German sharp S\n"                                    //
     "    b'strasse'";
 
 PyObject *String_like_utf8_uncased_fold(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,

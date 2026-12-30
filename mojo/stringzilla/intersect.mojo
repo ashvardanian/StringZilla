@@ -9,7 +9,7 @@ from std.ffi import c_int
 
 from stringzilla.devices import Stream
 from stringzilla.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Size,
@@ -29,7 +29,7 @@ comptime IntersectKernel = def(
     Pointer[Size, MutAnyOrigin],
     Pointer[Size, MutAnyOrigin],
     Int,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """Both collections, the seed, the matched pairs, their positions in each, and the allocator."""

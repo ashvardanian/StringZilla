@@ -6,15 +6,16 @@
  */
 #include "stringzilla.h" // `sz_status_t`, `Strings`
 
-/** Dispatches to the byte-wise or Unicode case-folded argsort backend. */
-sz_status_t Strings_run_argsort_(sz_bool_t uncased, sz_strings_view_t const *strings, sz_size_t *order, sz_size_t top,
-                                 sz_bool_t reverse, sz_capability_t capabilities) {
+/** Dispatches to the byte-wise or Unicode case-folded sort_order backend. */
+sz_status_t Strings_run_sort_order_(sz_bool_t uncased, sz_strings_view_t const *strings, sz_size_t *order,
+                                    sz_size_t top, sz_bool_t reverse, sz_capability_t capabilities) {
     return uncased ? sz_sort_uncased_order_best(strings, top, reverse, order, NULL, capabilities, NULL)
                    : sz_sort_order_best(strings, top, reverse, order, NULL, capabilities, NULL);
 }
 
-char const doc_argsort[] =                                                                                //
-    "argsort(*, reverse=False, uncased=False, top=None, out=None, capabilities=None) -> tuple | buffer\n" //
+char const doc_sort_order[] =                                                                             //
+    "sort_order(*, reverse=False, uncased=False, top=None, out=None,\n"                                   //
+    "    capabilities=None) -> tuple | buffer\n"                                                          //
     "\n"                                                                                                  //
     "Return the stable permutation of indices that sorts the Strings, like\n"                             //
     "`sorted(range(len(strings)), key=strings.__getitem__)`, copying no strings.\n"                       //
@@ -30,19 +31,19 @@ char const doc_argsort[] =                                                      
     "Returns:\n"                                                                                          //
     "  tuple[int, ...]: The sorting permutation, or `out` itself when an `out` buffer is given.\n"        //
     "Example:\n"                                                                                          //
-    "  >>> sz.Strings(['banana', 'apple', 'cherry']).argsort()\n"                                         //
+    "  >>> sz.Strings(['banana', 'apple', 'cherry']).sort_order()\n"                                      //
     "  (1, 0, 2)";
 
 /** Returns the tuple of indices permuting a @c Strings object into sorted order. With `top=k`,
  *  returns just the @c k leading indices (top-K). */
-PyObject *Strings_argsort(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                          PyObject *args_names_tuple) {
+PyObject *Strings_sort_order(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                             PyObject *args_names_tuple) {
 
     sz_bool_t reverse = sz_false_k, uncased = sz_false_k;
     sz_size_t top = 0;
     PyObject *out_obj = NULL;
     if (positional_args_count != 0) {
-        PyErr_SetString(PyExc_TypeError, "argsort() takes no positional arguments");
+        PyErr_SetString(PyExc_TypeError, "sort_order() takes no positional arguments");
         return NULL;
     }
 
@@ -57,7 +58,7 @@ PyObject *Strings_argsort(Strings *self, PyObject *const *args, Py_ssize_t posit
         else if (PyUnicode_CompareWithASCIIString(key, "out") == 0) { out_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0) { capabilities_object = value; }
         else {
-            PyErr_Format(PyExc_TypeError, "argsort() got an unexpected keyword argument '%U'", key);
+            PyErr_Format(PyExc_TypeError, "sort_order() got an unexpected keyword argument '%U'", key);
             return NULL;
         }
     }
@@ -65,27 +66,27 @@ PyObject *Strings_argsort(Strings *self, PyObject *const *args, Py_ssize_t posit
     if (sz_py_export_capabilities(capabilities_object, &capabilities) != 0) return NULL;
     if (reverse_obj) {
         if (!PyBool_Check(reverse_obj)) {
-            PyErr_SetString(PyExc_TypeError, "argsort(): reverse must be a bool");
+            PyErr_SetString(PyExc_TypeError, "sort_order(): reverse must be a bool");
             return NULL;
         }
         reverse = (sz_bool_t)(PyObject_IsTrue(reverse_obj) != 0);
     }
     if (uncased_obj) {
         if (!PyBool_Check(uncased_obj)) {
-            PyErr_SetString(PyExc_TypeError, "argsort(): uncased must be a bool");
+            PyErr_SetString(PyExc_TypeError, "sort_order(): uncased must be a bool");
             return NULL;
         }
         uncased = (sz_bool_t)(PyObject_IsTrue(uncased_obj) != 0);
     }
     if (top_obj && top_obj != Py_None) {
         if (!PyLong_Check(top_obj)) {
-            PyErr_SetString(PyExc_TypeError, "argsort(): top must be an int or None");
+            PyErr_SetString(PyExc_TypeError, "sort_order(): top must be an int or None");
             return NULL;
         }
         Py_ssize_t top_value = PyLong_AsSsize_t(top_obj);
         if (top_value == -1 && PyErr_Occurred()) return NULL;
         if (top_value < 0) {
-            PyErr_SetString(PyExc_ValueError, "argsort(): top must be non-negative");
+            PyErr_SetString(PyExc_ValueError, "sort_order(): top must be non-negative");
             return NULL;
         }
         top = (sz_size_t)top_value;
@@ -120,10 +121,10 @@ PyObject *Strings_argsort(Strings *self, PyObject *const *args, Py_ssize_t posit
     sz_strings_view_t strings;
     sz_strings_from_span(&self->tape, &strings);
     // Skip an empty collection: the kernels report its zero-byte scratch as a failed allocation.
-    sz_status_t status = count ? Strings_run_argsort_(uncased, &strings, order, top, reverse, capabilities)
+    sz_status_t status = count ? Strings_run_sort_order_(uncased, &strings, order, top, reverse, capabilities)
                                : sz_success_k;
     if (status != sz_success_k) {
-        sz_py_raise_status(status, "argsort()");
+        sz_py_raise_status(status, "sort_order()");
         goto cleanup;
     }
 

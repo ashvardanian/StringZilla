@@ -1,8 +1,8 @@
-"""Substring search and byteset tests: find, rfind, find_*_of, partition, count, fuzzy substring search.
+"""Substring search and byteset tests: find, rfind, find_byteset, partition, count, fuzzy substring search.
 
 Mirrors the C++ test/find.cpp translation unit.
 
-Covers: find/rfind/count and the find_first_of/find_last_of/find_first_not_of/find_last_not_of/
+Covers: find/rfind/count and the find_byteset/rfind_byteset/find_not_byteset/rfind_not_byteset/
 count_byteset byteset family, partition/rpartition, the `in` operator, and the global-function
 mirrors of every String method; empty-needle and empty-byteset degenerate offsets across find, rfind,
 count, and utf8_uncased_search; fuzzed substring search over random alphabets; and cross-backend
@@ -43,12 +43,12 @@ from stringzilla import String, Strings
 # region Unit
 
 FIND_BYTESET_EMPTY_SET_CASES = [
-    pytest.param(sz.find_first_of, ("abc", ""), -1, id="first_of-empty_set"),
-    pytest.param(sz.find_last_of, ("abc", ""), -1, id="last_of-empty_set"),
-    pytest.param(sz.find_first_not_of, ("abc", ""), 0, id="first_not_of-empty_set"),
-    pytest.param(sz.find_last_not_of, ("abc", ""), 2, id="last_not_of-empty_set"),  # last index, not len
-    pytest.param(sz.find_first_not_of, ("abc", "", 0, 0), -1, id="first_not_of-empty_window"),
-    pytest.param(sz.find_last_of, ("abc", "", 1, 2), -1, id="last_of-empty_window"),
+    pytest.param(sz.find_byteset, ("abc", ""), -1, id="find_byteset-empty_set"),
+    pytest.param(sz.rfind_byteset, ("abc", ""), -1, id="rfind_byteset-empty_set"),
+    pytest.param(sz.find_not_byteset, ("abc", ""), 0, id="find_not_byteset-empty_set"),
+    pytest.param(sz.rfind_not_byteset, ("abc", ""), 2, id="rfind_not_byteset-empty_set"),  # last index, not len
+    pytest.param(sz.find_not_byteset, ("abc", "", 0, 0), -1, id="find_not_byteset-empty_window"),
+    pytest.param(sz.rfind_byteset, ("abc", "", 1, 2), -1, id="rfind_byteset-empty_window"),
 ]
 
 
@@ -76,7 +76,7 @@ def test_count_byteset_counts_the_bytes_in_a_set():
     assert sz.count_byteset("", "") == 0
 
     # Single character set
-    assert sz.count_byteset("hello", "l") == 2
+    assert sz.count_byteset("hello", byteset="l") == 2
     assert sz.count_byteset("hello", "x") == 0
 
     # Repeated patterns
@@ -110,14 +110,16 @@ def test_contains_matches_str_containment():
 
 @pytest.mark.parametrize(("func", "args", "expected"), FIND_BYTESET_EMPTY_SET_CASES)
 def test_empty_byteset_matches_nothing_and_its_complement_everything(func, args, expected):
-    """An empty byteset matches nothing for `find_*_of` (→ -1) and everything for `find_*_not_of`
-    (→ first/last in-window index, never `len`)."""
+    """An empty byteset matches nothing for `*_byteset`, which answer -1, and everything for `*_not_byteset`,
+    which answer the first or last in-window index, never `len`."""
     assert func(*args) == expected
 
 
-@pytest.mark.parametrize("func", [sz.find_first_not_of, sz.find_last_not_of], ids=["first_not_of", "last_not_of"])
+@pytest.mark.parametrize(
+    "func", [sz.find_not_byteset, sz.rfind_not_byteset], ids=["find_not_byteset", "rfind_not_byteset"]
+)
 def test_empty_byteset_index_is_subscriptable(func):
-    """Regression guard: an out-of-bounds index returned for an empty not-of set crashed `h[r]`."""
+    """Regression guard: an out-of-bounds index returned for an empty `not_byteset` set crashed `h[r]`."""
     haystack = "abc"
     idx = func(haystack, "")
     assert idx == -1 or haystack[idx]
@@ -162,21 +164,21 @@ def test_member_methods_are_also_global_functions():
     assert sz.find("Hello, world!", "world", 0, 11) == "Hello, world!".find("world", 0, 11)
     assert sz.rfind("Hello, world!", "world", 0, 11) == "Hello, world!".rfind("world", 0, 11)
 
-    assert sz.find_first_of("abcdef", "cde") == 2
-    assert sz.find_first_of("abcdef", "xyz") == -1
-    assert sz.find_first_of("hello world", "aeiou") == 1
+    assert sz.find_byteset("abcdef", "cde") == 2
+    assert sz.find_byteset("abcdef", "xyz") == -1
+    assert sz.find_byteset("hello world", "aeiou") == 1
 
-    assert sz.find_last_of("abcdef", "abc") == 2
-    assert sz.find_last_of("abcdef", "xyz") == -1
-    assert sz.find_last_of("hello world", "aeiou") == 7
+    assert sz.rfind_byteset("abcdef", "abc") == 2
+    assert sz.rfind_byteset("abcdef", "xyz") == -1
+    assert sz.rfind_byteset("hello world", "aeiou") == 7
 
-    assert sz.find_first_not_of("aaabbbccc", "ab") == 6
-    assert sz.find_first_not_of("abcdef", "abcdef") == -1
-    assert sz.find_first_not_of("   hello", " ") == 3
+    assert sz.find_not_byteset("aaabbbccc", "ab") == 6
+    assert sz.find_not_byteset("abcdef", "abcdef") == -1
+    assert sz.find_not_byteset("   hello", " ") == 3
 
-    assert sz.find_last_not_of("aaabbbccc", "bc") == 2
-    assert sz.find_last_not_of("abcdef", "abcdef") == -1
-    assert sz.find_last_not_of("hello   ", " ") == 4
+    assert sz.rfind_not_byteset("aaabbbccc", "bc") == 2
+    assert sz.rfind_not_byteset("abcdef", "abcdef") == -1
+    assert sz.rfind_not_byteset("hello   ", " ") == 4
 
     # Test byteset counting
     assert sz.count_byteset("abcdef", "abc") == 3
@@ -382,46 +384,41 @@ def test_fuzzy_substrings(pattern_length: int, haystack_length: int, variability
 # region Backend differential
 
 
-def oracle_find_first_of(haystack: str, chars: str) -> int:
-    """Independent (non-SIMD) reference for `find_first_of`: first index whose byte is in `chars`."""
-    charset = set(chars)
+def oracle_find_byteset(haystack: str, byteset: str) -> int:
+    """Independent (non-SIMD) reference for `find_byteset`: first index whose byte is in `byteset`."""
     for index, char in enumerate(haystack):
-        if char in charset:
+        if char in byteset:
             return index
     return -1
 
 
-def oracle_find_last_of(haystack: str, chars: str) -> int:
-    """Independent (non-SIMD) reference for `find_last_of`: last index whose byte is in `chars`."""
-    charset = set(chars)
+def oracle_rfind_byteset(haystack: str, byteset: str) -> int:
+    """Independent (non-SIMD) reference for `rfind_byteset`: last index whose byte is in `byteset`."""
     for index in range(len(haystack) - 1, -1, -1):
-        if haystack[index] in charset:
+        if haystack[index] in byteset:
             return index
     return -1
 
 
-def oracle_find_first_not_of(haystack: str, chars: str) -> int:
-    """Independent (non-SIMD) reference for `find_first_not_of`: first index whose byte is not in `chars`."""
-    charset = set(chars)
+def oracle_find_not_byteset(haystack: str, byteset: str) -> int:
+    """Independent (non-SIMD) reference for `find_not_byteset`: first index whose byte is not in `byteset`."""
     for index, char in enumerate(haystack):
-        if char not in charset:
+        if char not in byteset:
             return index
     return -1
 
 
-def oracle_find_last_not_of(haystack: str, chars: str) -> int:
-    """Independent (non-SIMD) reference for `find_last_not_of`: last index whose byte is not in `chars`."""
-    charset = set(chars)
+def oracle_rfind_not_byteset(haystack: str, byteset: str) -> int:
+    """Independent (non-SIMD) reference for `rfind_not_byteset`: last index whose byte is not in `byteset`."""
     for index in range(len(haystack) - 1, -1, -1):
-        if haystack[index] not in charset:
+        if haystack[index] not in byteset:
             return index
     return -1
 
 
-def oracle_count_byteset(haystack: str, chars: str) -> int:
-    """Independent (non-SIMD) reference for `count_byteset`: number of bytes that are in `chars`."""
-    charset = set(chars)
-    return sum(1 for char in haystack if char in charset)
+def oracle_count_byteset(haystack: str, byteset: str) -> int:
+    """Independent (non-SIMD) reference for `count_byteset`: number of bytes that are in `byteset`."""
+    return sum(1 for char in haystack if char in byteset)
 
 
 def assert_find_family_matches_oracles(backend_results, haystack: str, needle: str):
@@ -440,20 +437,20 @@ def assert_find_family_matches_oracles(backend_results, haystack: str, needle: s
         oracle=haystack.count(needle),
     )
     assert_backends_agree(
-        backend_results(lambda capabilities: sz.find_first_of(haystack, needle, capabilities=capabilities)),
-        oracle=oracle_find_first_of(haystack, needle),
+        backend_results(lambda capabilities: sz.find_byteset(haystack, needle, capabilities=capabilities)),
+        oracle=oracle_find_byteset(haystack, needle),
     )
     assert_backends_agree(
-        backend_results(lambda capabilities: sz.find_last_of(haystack, needle, capabilities=capabilities)),
-        oracle=oracle_find_last_of(haystack, needle),
+        backend_results(lambda capabilities: sz.rfind_byteset(haystack, needle, capabilities=capabilities)),
+        oracle=oracle_rfind_byteset(haystack, needle),
     )
     assert_backends_agree(
-        backend_results(lambda capabilities: sz.find_first_not_of(haystack, needle, capabilities=capabilities)),
-        oracle=oracle_find_first_not_of(haystack, needle),
+        backend_results(lambda capabilities: sz.find_not_byteset(haystack, needle, capabilities=capabilities)),
+        oracle=oracle_find_not_byteset(haystack, needle),
     )
     assert_backends_agree(
-        backend_results(lambda capabilities: sz.find_last_not_of(haystack, needle, capabilities=capabilities)),
-        oracle=oracle_find_last_not_of(haystack, needle),
+        backend_results(lambda capabilities: sz.rfind_not_byteset(haystack, needle, capabilities=capabilities)),
+        oracle=oracle_rfind_not_byteset(haystack, needle),
     )
     assert_backends_agree(
         backend_results(lambda capabilities: sz.count_byteset(haystack, needle, capabilities=capabilities)),

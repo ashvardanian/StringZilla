@@ -20,12 +20,12 @@ import (
 // This test is skipped when building with: go test -tags no_sha256
 func TestSHA256(t *testing.T) {
 	// NIST test vectors
-	empty := sz.HashSHA256([]byte(""))
+	empty := sz.SHA256Hash([]byte(""))
 	if fmt.Sprintf("%x", empty) != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
 		t.Fatalf("SHA-256 empty string mismatch")
 	}
 
-	abc := sz.HashSHA256([]byte("abc"))
+	abc := sz.SHA256Hash([]byte("abc"))
 	if fmt.Sprintf("%x", abc) != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
 		t.Fatalf("SHA-256 'abc' mismatch")
 	}
@@ -39,7 +39,7 @@ func TestSHA256Streaming(t *testing.T) {
 	hasher.Write([]byte("world!"))
 	progressive := hasher.Digest()
 
-	oneshot := sz.HashSHA256([]byte("Hello, world!"))
+	oneshot := sz.SHA256Hash([]byte("Hello, world!"))
 	if progressive != oneshot {
 		t.Fatalf("Streaming SHA-256 mismatch: %x != %x", progressive, oneshot)
 	}

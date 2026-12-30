@@ -98,15 +98,15 @@ pub fn utf8_decode(text: &[u8], runes: &mut [u32]) -> (usize, usize) {
 /// use stringzilla as sz;
 ///
 /// let text = "Hello";
-/// assert_eq!(sz::count_utf8(text), 5);
+/// assert_eq!(sz::utf8_count(text), 5);
 ///
 /// let text_unicode = "Hello🌍";
-/// assert_eq!(sz::count_utf8(text_unicode), 6);
+/// assert_eq!(sz::utf8_count(text_unicode), 6);
 ///
 /// let text_cjk = "你好世界";
-/// assert_eq!(sz::count_utf8(text_cjk), 4);
+/// assert_eq!(sz::utf8_count(text_cjk), 4);
 /// ```
-pub fn count_utf8<Text>(text: Text) -> usize
+pub fn utf8_count<Text>(text: Text) -> usize
 where
     Text: AsRef<[u8]>,
 {
@@ -146,15 +146,15 @@ where
 /// use stringzilla as sz;
 ///
 /// let text = "Hello";
-/// assert_eq!(sz::find_nth_utf8(text, 0), Some(0)); // 'H'
-/// assert_eq!(sz::find_nth_utf8(text, 4), Some(4)); // 'o'
-/// assert_eq!(sz::find_nth_utf8(text, 5), None);
+/// assert_eq!(sz::utf8_seek(text, 0), Some(0)); // 'H'
+/// assert_eq!(sz::utf8_seek(text, 4), Some(4)); // 'o'
+/// assert_eq!(sz::utf8_seek(text, 5), None);
 ///
 /// let text_unicode = "Hello🌍";
-/// assert_eq!(sz::find_nth_utf8(text_unicode, 5), Some(5)); // 🌍 starts at byte 5
-/// assert_eq!(sz::find_nth_utf8(text_unicode, 6), None);
+/// assert_eq!(sz::utf8_seek(text_unicode, 5), Some(5)); // 🌍 starts at byte 5
+/// assert_eq!(sz::utf8_seek(text_unicode, 6), None);
 /// ```
-pub fn find_nth_utf8<Text>(text: Text, n: usize) -> Option<usize>
+pub fn utf8_seek<Text>(text: Text, n: usize) -> Option<usize>
 where
     Text: AsRef<[u8]>,
 {
@@ -187,7 +187,7 @@ where
 /// assert_eq!(view.len(), 6);
 ///
 /// // Random access to byte offset of Nth character
-/// assert_eq!(view.offset_of(5), Some(5)); // 🌍 at byte 5
+/// assert_eq!(view.seek(5), Some(5)); // 🌍 at byte 5
 ///
 /// // Iterate over characters
 /// let chars: Vec<char> = view.iter().collect();
@@ -205,7 +205,7 @@ impl<'a> UTF8View<'a> {
 
     /// Returns the number of UTF-8 characters, counting them on every call.
     pub fn len(&self) -> usize {
-        count_utf8(self.octets)
+        utf8_count(self.octets)
     }
 
     /// Checks if the view is empty.
@@ -214,8 +214,8 @@ impl<'a> UTF8View<'a> {
     }
 
     /// Gets the byte offset of the Nth character (0-indexed, SIMD-accelerated).
-    pub fn offset_of(&self, n: usize) -> Option<usize> {
-        find_nth_utf8(self.octets, n)
+    pub fn seek(&self, n: usize) -> Option<usize> {
+        utf8_seek(self.octets, n)
     }
 
     /// Returns an iterator over UTF-8 characters.

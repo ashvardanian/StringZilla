@@ -88,7 +88,7 @@ void test_cross_wasm() {
     constexpr substrings_tier_t substrings_v128 {
         .init = sz_substrings_engine_init_v128,
         .counts = sz_substrings_counts_v128,
-        .find = sz_substrings_find_v128,
+        .search = sz_substrings_search_v128,
         .replace = sz_substrings_replace_v128,
         .bm25_scores = sz_substrings_bm25_scores_v128,
         .workspace = sz_substrings_workspace_v128,
@@ -101,7 +101,7 @@ void test_cross_wasm() {
         .init = sz_subdocuments_engine_init_v128,
         .workspace = sz_subdocuments_workspace_v128,
         .counts = sz_subdocuments_counts_v128,
-        .find = sz_subdocuments_find_v128,
+        .search = sz_subdocuments_search_v128,
         .contains = sz_subdocuments_contains_v128,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_v128)", v128,

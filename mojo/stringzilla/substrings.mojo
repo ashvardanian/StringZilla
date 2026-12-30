@@ -11,7 +11,7 @@ from std.sys.info import size_of
 from stringzilla.devices import Stream
 from stringzilla.library import Library
 from stringzilla.types import (
-    Capabilities,
+    Capability,
     CaseSensitivity,
     Error,
     Input,
@@ -66,7 +66,7 @@ struct SubstringsBM25(ImplicitlyCopyable, TrivialRegisterPassable):
 # region Signatures
 
 comptime SubstringsInitKernel = def(
-    Output, Input, CaseSensitivity, SubstringsOverlapPolicy, Size, Size, Size, Int, Capabilities, StreamHandle
+    Output, Input, CaseSensitivity, SubstringsOverlapPolicy, Size, Size, Size, Int, Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The engine, the needles, their case and policy, the hot states, both budgets, the allocator, and the capabilities."""
 
@@ -85,7 +85,7 @@ comptime SubstringsCountsKernel = def(
 ) thin abi("C") -> c_int
 """The engine, the strings, the counts with their stride, the overflow, and the scratch."""
 
-comptime SubstringsFindKernel = def(
+comptime SubstringsSearchKernel = def(
     Input, Input, Optional[Output], Size, Output, Pointer[Size, MutAnyOrigin], Optional[Output], Size, StreamHandle
 ) thin abi("C") -> c_int
 """The engine, the strings, room for matches and its size, their offsets, the overflow, and the scratch."""
@@ -135,7 +135,7 @@ struct _SubstringsEngine(Movable):
 # endregion Signatures
 
 
-struct SubstringsEngine[vendor: Capabilities](Movable):
+struct SubstringsEngine[vendor: Capability](Movable):
     """Needles compiled once, searched in any number of haystacks: `sz_substrings_engine_t`.
 
     No verb writes it, so any number of threads and streams share it, each call in a workspace of its own.
@@ -307,7 +307,7 @@ struct SubstringsEngine[vendor: Capabilities](Movable):
             "sz_substrings_counts",
         )
 
-    def find(
+    def search(
         self,
         haystacks: StringsView[_],
         matches: Span[mut=True, Match, _],
@@ -316,7 +316,7 @@ struct SubstringsEngine[vendor: Capabilities](Movable):
         workspace: Span[mut=True, UInt8, _],
         stream: Stream[Self.vendor],
     ) raises Error:
-        """Lists the matches of every haystack, as many as fit. Calls `sz_substrings_find`.
+        """Lists the matches of every haystack, as many as fit. Calls `sz_substrings_search`.
 
         Args:
             haystacks: The haystacks to search.
@@ -329,11 +329,11 @@ struct SubstringsEngine[vendor: Capabilities](Movable):
         Raises:
             `UNEXPECTED_DIMENSIONS` for outputs or a workspace shorter than the call takes.
         """
-        _require(len(matches_offsets) > len(haystacks), "sz_substrings_find")
+        _require(len(matches_offsets) > len(haystacks), "sz_substrings_search")
         _check(
             stream.library()
             .symbols()
-            .substrings_find(
+            .substrings_search(
                 _input_slot(self._engine),
                 _input_slot(haystacks),
                 _optional_output(matches),
@@ -344,7 +344,7 @@ struct SubstringsEngine[vendor: Capabilities](Movable):
                 len(workspace),
                 stream.handle(),
             ),
-            "sz_substrings_find",
+            "sz_substrings_search",
         )
 
     def replace(

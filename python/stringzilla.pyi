@@ -39,7 +39,7 @@ class Capability(enum.IntFlag):
 # endregion Capability Flags
 
 class MemoryKind(enum.IntEnum):
-    """The memory `copy` and `Strings.copy` allocate, each kind the host heap for CPU capabilities."""
+    """The memory `memory_copy` and `Strings.to_tape` allocate, each kind the host heap for CPU capabilities."""
 
     PINNED = ...
     """Host memory the device reads and copies without staging, for results the host reads."""
@@ -226,7 +226,7 @@ class AES256GCMEncryptor:
       >>> key, nonce = sz.AES256GCMKey(bytes(32)), bytes(12)
       >>> sealed = sz.AES256GCMEncryptor(key, nonce)
       >>> ciphertext, tag = key.encrypt(b'hello', nonce)
-      >>> sealed.encrypt(b'hel') + sealed.encrypt(b'lo') == ciphertext
+      >>> sealed.update(b'hel') + sealed.update(b'lo') == ciphertext
       True
     """
 
@@ -248,11 +248,11 @@ class AES256GCMEncryptor:
           >>> key, nonce = sz.AES256GCMKey(bytes(32)), bytes(12)
           >>> sealed = sz.AES256GCMEncryptor(key, nonce).associate(b'head')
           >>> ciphertext, tag = key.encrypt(b'body', nonce, b'head')
-          >>> sealed.encrypt(b'body') == ciphertext
+          >>> sealed.update(b'body') == ciphertext
           True
         """
-    def encrypt(self, data: str | bytes, /, *, capabilities: Capability | None = None) -> bytes:
-        """encrypt(data, *, capabilities=None) -> bytes
+    def update(self, data: str | bytes, /, *, capabilities: Capability | None = None) -> bytes:
+        """update(data, *, capabilities=None) -> bytes
 
         Encrypt one chunk and absorb its ciphertext into the running tag.
 
@@ -265,7 +265,7 @@ class AES256GCMEncryptor:
           OverflowError: If the message passes 2**36 - 32 bytes, or `digest` ended it.
         Example:
           >>> sealed = sz.AES256GCMEncryptor(sz.AES256GCMKey(bytes(32)), bytes(12))
-          >>> len(sealed.encrypt(b'chunk'))
+          >>> len(sealed.update(b'chunk'))
           5
         """
     def digest(self, *, capabilities: Capability | None = None) -> bytes:
@@ -281,7 +281,7 @@ class AES256GCMEncryptor:
         Example:
           >>> key, nonce = sz.AES256GCMKey(bytes(32)), bytes(12)
           >>> sealed = sz.AES256GCMEncryptor(key, nonce)
-          >>> _ = sealed.encrypt(b'hello')
+          >>> _ = sealed.update(b'hello')
           >>> ciphertext, tag = key.encrypt(b'hello', nonce)
           >>> sealed.digest() == tag
           True
@@ -304,7 +304,7 @@ class AES256GCMDecryptor:
     Example:
       >>> key, nonce = sz.AES256GCMKey(bytes(32)), bytes(12)
       >>> ciphertext, tag = key.encrypt(b'hello', nonce)
-      >>> sz.AES256GCMDecryptor(key, nonce).decrypt_unverified(ciphertext)
+      >>> sz.AES256GCMDecryptor(key, nonce).update_unverified(ciphertext)
       b'hello'
     """
 
@@ -326,11 +326,11 @@ class AES256GCMDecryptor:
           >>> key, nonce = sz.AES256GCMKey(bytes(32)), bytes(12)
           >>> ciphertext, tag = key.encrypt(b'body', nonce, b'head')
           >>> opened = sz.AES256GCMDecryptor(key, nonce).associate(b'head')
-          >>> opened.decrypt_unverified(ciphertext)
+          >>> opened.update_unverified(ciphertext)
           b'body'
         """
-    def decrypt_unverified(self, data: str | bytes, /, *, capabilities: Capability | None = None) -> bytes:
-        """decrypt_unverified(data, *, capabilities=None) -> bytes
+    def update_unverified(self, data: str | bytes, /, *, capabilities: Capability | None = None) -> bytes:
+        """update_unverified(data, *, capabilities=None) -> bytes
 
         Decrypt one chunk and absorb its ciphertext into the running tag. The bytes returned are
         not yet authenticated: nothing has checked that this ciphertext is genuine, so buffer them
@@ -347,7 +347,7 @@ class AES256GCMDecryptor:
           >>> key, nonce = sz.AES256GCMKey(bytes(32)), bytes(12)
           >>> ciphertext, tag = key.encrypt(b'hello', nonce)
           >>> opened = sz.AES256GCMDecryptor(key, nonce)
-          >>> opened.decrypt_unverified(ciphertext)
+          >>> opened.update_unverified(ciphertext)
           b'hello'
         """
     def verify(self, tag: str | bytes, /, *, capabilities: Capability | None = None) -> None:
@@ -365,7 +365,7 @@ class AES256GCMDecryptor:
           >>> key, nonce = sz.AES256GCMKey(bytes(32)), bytes(12)
           >>> ciphertext, tag = key.encrypt(b'hello', nonce)
           >>> opened = sz.AES256GCMDecryptor(key, nonce)
-          >>> _ = opened.decrypt_unverified(ciphertext)
+          >>> _ = opened.update_unverified(ciphertext)
           >>> opened.verify(tag) is None
           True
         """
@@ -609,7 +609,7 @@ def count(
       3
     """
 
-def startswith(
+def starts_with(
     text: _StringLike,
     prefix: _StringLike,
     /,
@@ -630,11 +630,11 @@ def startswith(
       bool: True if the string starts with the prefix, False otherwise.
 
     Example:
-      >>> sz.String('hello').startswith('he')
+      >>> sz.String('hello').starts_with('he')
       True
     """
 
-def endswith(
+def ends_with(
     text: _StringLike,
     suffix: _StringLike,
     /,
@@ -655,123 +655,123 @@ def endswith(
       bool: True if the string ends with the suffix, False otherwise.
 
     Example:
-      >>> sz.String('hello').endswith('lo')
+      >>> sz.String('hello').ends_with('lo')
       True
     """
 
-def find_first_of(
+def find_byteset(
     text: _StringLike,
-    chars: _StringLike,
+    byteset: _StringLike,
     /,
     start: int = 0,
     end: int | None = None,
     *,
     capabilities: Capability | None = None,
 ) -> int:
-    """Find the index of the first occurrence of any character from another string.
+    """Find the index of the first occurrence of any byte of a set.
 
     Args:
       text (String or str or bytes): The string object.
-      chars (str): A string containing characters to search for.
+      byteset (str): A string containing the bytes to search for.
       start (int, optional): Starting index, defaulting to 0.
       end (int, optional): Ending index, defaulting to the string length.
       capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
     Returns:
-      int: Index of the first matching character, or -1 if none found.
+      int: Index of the first matching byte, or -1 if none found.
 
     Example:
-      >>> sz.String('hello').find_first_of('aeiou')
+      >>> sz.String('hello').find_byteset('aeiou')
       1
     """
 
-def find_first_not_of(
+def find_not_byteset(
     text: _StringLike,
-    chars: _StringLike,
+    byteset: _StringLike,
     /,
     start: int = 0,
     end: int | None = None,
     *,
     capabilities: Capability | None = None,
 ) -> int:
-    """Find the index of the first character not in another string.
+    """Find the index of the first byte outside a set.
 
     Args:
       text (String or str or bytes): The string object.
-      chars (str): A string containing characters to exclude.
+      byteset (str): A string containing the bytes to exclude.
       start (int, optional): Starting index, defaulting to 0.
       end (int, optional): Ending index, defaulting to the string length.
       capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
     Returns:
-      int: Index of the first non-matching character, or -1 if all match.
+      int: Index of the first non-matching byte, or -1 if all match.
 
     Example:
-      >>> sz.String('hello').find_first_not_of('he')
+      >>> sz.String('hello').find_not_byteset('he')
       2
     """
 
-def find_last_of(
+def rfind_byteset(
     text: _StringLike,
-    chars: _StringLike,
+    byteset: _StringLike,
     /,
     start: int = 0,
     end: int | None = None,
     *,
     capabilities: Capability | None = None,
 ) -> int:
-    """Find the index of the last occurrence of any character from another string.
+    """Find the index of the last occurrence of any byte of a set.
 
     Args:
       text (String or str or bytes): The string object.
-      chars (str): A string containing characters to search for.
+      byteset (str): A string containing the bytes to search for.
       start (int, optional): Starting index, defaulting to 0.
       end (int, optional): Ending index, defaulting to the string length.
       capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
     Returns:
-      int: Index of the last matching character, or -1 if none found.
+      int: Index of the last matching byte, or -1 if none found.
 
     Example:
-      >>> sz.String('hello').find_last_of('aeiou')
+      >>> sz.String('hello').rfind_byteset('aeiou')
       4
     """
 
-def find_last_not_of(
+def rfind_not_byteset(
     text: _StringLike,
-    chars: _StringLike,
+    byteset: _StringLike,
     /,
     start: int = 0,
     end: int | None = None,
     *,
     capabilities: Capability | None = None,
 ) -> int:
-    """Find the index of the last character not in another string.
+    """Find the index of the last byte outside a set.
 
     Args:
       text (String or str or bytes): The string object.
-      chars (str): A string containing characters to exclude.
+      byteset (str): A string containing the bytes to exclude.
       start (int, optional): Starting index, defaulting to 0.
       end (int, optional): Ending index, defaulting to the string length.
       capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
     Returns:
-      int: Index of the last non-matching character, or -1 if all match.
+      int: Index of the last non-matching byte, or -1 if all match.
 
     Example:
-      >>> sz.String('hello').find_last_not_of('lo')
+      >>> sz.String('hello').rfind_not_byteset('lo')
       1
     """
 
 def count_byteset(
     text: _StringLike,
-    chars: _StringLike,
+    byteset: _StringLike,
     start: int = 0,
     end: int | None = None,
     *,
     capabilities: Capability | None = None,
 ) -> int:
-    """Count the occurrences of any character from a set of characters.
+    """Count the occurrences of any byte of a set.
 
     Args:
       text (String or str or bytes): The string object.
-      chars (str): A string containing characters to count.
+      byteset (str): A string containing the bytes to count.
       start (int, optional): Starting index, defaulting to 0.
       end (int, optional): Ending index, defaulting to the string length.
       capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
@@ -1029,12 +1029,14 @@ def splitlines(
 
 # region Trimming
 
-def lstrip(text: _StringLike, /, chars: _StringLike | None = None, *, capabilities: Capability | None = None) -> String:
+def lstrip(
+    text: _StringLike, /, byteset: _StringLike | None = None, *, capabilities: Capability | None = None
+) -> String:
     """Remove leading characters from a string.
 
     Args:
       text (String or str or bytes): The string object.
-      chars (str, optional): Characters to remove, defaulting to whitespace.
+      byteset (str, optional): Bytes to remove, defaulting to whitespace.
       capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
     Returns:
       String: A new string with leading characters removed.
@@ -1044,12 +1046,14 @@ def lstrip(text: _StringLike, /, chars: _StringLike | None = None, *, capabiliti
       True
     """
 
-def rstrip(text: _StringLike, /, chars: _StringLike | None = None, *, capabilities: Capability | None = None) -> String:
+def rstrip(
+    text: _StringLike, /, byteset: _StringLike | None = None, *, capabilities: Capability | None = None
+) -> String:
     """Remove trailing characters from a string.
 
     Args:
       text (String or str or bytes): The string object.
-      chars (str, optional): Characters to remove, defaulting to whitespace.
+      byteset (str, optional): Bytes to remove, defaulting to whitespace.
       capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
     Returns:
       String: A new string with trailing characters removed.
@@ -1059,12 +1063,14 @@ def rstrip(text: _StringLike, /, chars: _StringLike | None = None, *, capabiliti
       True
     """
 
-def strip(text: _StringLike, /, chars: _StringLike | None = None, *, capabilities: Capability | None = None) -> String:
+def strip(
+    text: _StringLike, /, byteset: _StringLike | None = None, *, capabilities: Capability | None = None
+) -> String:
     """Remove leading and trailing characters from a string.
 
     Args:
       text (String or str or bytes): The string object.
-      chars (str, optional): Characters to remove, defaulting to whitespace.
+      byteset (str, optional): Bytes to remove, defaulting to whitespace.
       capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
     Returns:
       String: A new string with leading and trailing characters removed.
@@ -1513,8 +1519,8 @@ def capabilities_compiled_metal(ordinal: int, /) -> Capability:
 def capabilities_enabled_cuda(ordinal: int, /) -> Capability:
     """Get the capabilities kernels run with on a GPU, by its runtime's ordinal, both detected and
     compiled: `capabilities_enabled_cuda`, and the `_rocm` and `_metal` ones alike. Engines,
-    `Strings.copy` and `synchronize` take this mask, which names the vendor, and a stream, which names
-    the device.
+    `Strings.to_tape` and `stream_synchronize` take this mask, which names the vendor, and a stream, which
+    names the device.
 
     Raises:
         ValueError: No device with that ordinal answers.
@@ -1526,8 +1532,8 @@ def capabilities_enabled_cuda(ordinal: int, /) -> Capability:
 def capabilities_enabled_rocm(ordinal: int, /) -> Capability:
     """Get the capabilities kernels run with on a GPU, by its runtime's ordinal, both detected and
     compiled: `capabilities_enabled_cuda`, and the `_rocm` and `_metal` ones alike. Engines,
-    `Strings.copy` and `synchronize` take this mask, which names the vendor, and a stream, which names
-    the device.
+    `Strings.to_tape` and `stream_synchronize` take this mask, which names the vendor, and a stream, which
+    names the device.
 
     Raises:
         ValueError: No device with that ordinal answers.
@@ -1539,8 +1545,8 @@ def capabilities_enabled_rocm(ordinal: int, /) -> Capability:
 def capabilities_enabled_metal(ordinal: int, /) -> Capability:
     """Get the capabilities kernels run with on a GPU, by its runtime's ordinal, both detected and
     compiled: `capabilities_enabled_cuda`, and the `_rocm` and `_metal` ones alike. Engines,
-    `Strings.copy` and `synchronize` take this mask, which names the vendor, and a stream, which names
-    the device.
+    `Strings.to_tape` and `stream_synchronize` take this mask, which names the vendor, and a stream, which
+    names the device.
 
     Raises:
         ValueError: No device with that ordinal answers.
@@ -1549,7 +1555,7 @@ def capabilities_enabled_metal(ordinal: int, /) -> Capability:
         >>> def capabilities_enabled_cuda(ordinal, /) -> sz.Capability: ...
     """
 
-def synchronize(capabilities: Capability, stream: Stream | None = None) -> None:
+def stream_synchronize(capabilities: Capability, stream: Stream | None = None) -> None:
     """Wait for everything enqueued on one stream, releasing the GIL meanwhile.
 
     A GPU engine's verbs enqueue and return, so their outputs are read, and their inputs freed, only
@@ -1564,7 +1570,7 @@ def synchronize(capabilities: Capability, stream: Stream | None = None) -> None:
         RuntimeError: A launch on the stream failed, or the device does not answer.
 
     Signature:
-        >>> def synchronize(capabilities, stream=None) -> None: ...
+        >>> def stream_synchronize(capabilities, stream=None) -> None: ...
     """
 
 @final
@@ -1578,7 +1584,7 @@ class Stream:
     @classmethod
     def cpu(cls, threads: int = 0, /) -> Stream:
         """A stream that splits each call's strings over CPU threads, 0 for every processor this
-        process may use. A call given no stream runs on the calling thread alone, and `find`,
+        process may use. A call given no stream runs on the calling thread alone, and `search`,
         `replace` and `extract` walk the strings twice when more than one thread runs."""
 
     @classmethod
@@ -1613,21 +1619,21 @@ class Stream:
 
 @final
 class Buffer:
-    """Writable bytes in unified, device or pinned memory of one capability group, which only `copy` makes.
+    """Writable bytes in unified, device or pinned memory of one capability group, which only `memory_copy` makes.
 
     Engines of those capabilities read and write it in place. The host reads and writes a unified
     or pinned one through `memoryview`, cast to the shape a verb takes, while a device one on CUDA
     or ROCm raises `BufferError` there. The block is freed with the object and may outlive its stream.
 
     Example:
-        >>> distances = sz.copy(bytearray(16), sz.capabilities_enabled_cpu)
+        >>> distances = sz.memory_copy(bytearray(16), sz.capabilities_enabled_cpu)
         >>> memoryview(distances).cast('Q', (1, 2)).tolist()
         [[0, 0]]
     """
 
     def __buffer__(self, flags: int, /) -> memoryview: ...
 
-def copy(
+def memory_copy(
     buffer: _Buffer | Buffer | int,
     capabilities: Capability,
     *,
@@ -1670,11 +1676,12 @@ def copy(
         MemoryError: The block could not be allocated.
 
     Example:
-        >>> bytes(sz.copy(b'kitten', sz.capabilities_enabled_cpu))
+        >>> bytes(sz.memory_copy(b'kitten', sz.capabilities_enabled_cpu))
         b'kitten'
 
     Signature:
-        >>> def copy(buffer, capabilities, *, memory=sz.MemoryKind.PINNED, out=None, stream=None) -> sz.Buffer: ...
+        >>> def memory_copy(buffer, capabilities, *, memory=sz.MemoryKind.PINNED, out=None,
+        ...                 stream=None) -> sz.Buffer: ...
     """
 
 # endregion Runtime Dispatch
@@ -1852,8 +1859,8 @@ def utf8_wordbreaks(string: _StringLike, /) -> UTF8Wordbreaks:
       True
     """
 
-def utf8_codepoints(string: _StringLike, /) -> UTF8Codepoints:
-    """utf8_codepoints(string, /)
+def utf8_runes(string: _StringLike, /) -> UTF8Runes:
+    """utf8_runes(string, /)
 
     Return an iterator yielding Unicode code points as int, decoded from UTF-8.
     Ill-formed bytes decode to U+FFFD, the replacement character, so iteration is
@@ -1867,7 +1874,7 @@ def utf8_codepoints(string: _StringLike, /) -> UTF8Codepoints:
 
 
     Example:
-      >>> list(sz.utf8_codepoints('AB'))
+      >>> list(sz.utf8_runes('AB'))
       [65, 66]
     """
 
@@ -1949,8 +1956,8 @@ def utf8_uncased_fold(
         validate (bool): If True, validate UTF-8 before processing. Default: False.
         capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
             by default capabilities_enabled_cpu; a GPU's reads `text` as a
-            memoryview of `sz.copy`.
-        out (buffer, optional): Writable bytes, 3 times as long as `text`, from `sz.copy` on a
+            memoryview of `sz.memory_copy`.
+        out (buffer, optional): Writable bytes, 3 times as long as `text`, from `sz.memory_copy` on a
             GPU; the call writes into it and returns the written length.
         stream (Stream, optional): A stream of that vendor, naming the device, or None.
 
@@ -1986,8 +1993,8 @@ def utf8_normalize(
         validate (bool): If True, validate UTF-8 before processing. Default: False.
         capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
             by default capabilities_enabled_cpu; a GPU's reads `text` as a
-            memoryview of `sz.copy`.
-        out (buffer, optional): Writable bytes, 18 times as long as `text`, from `sz.copy` on a
+            memoryview of `sz.memory_copy`.
+        out (buffer, optional): Writable bytes, 18 times as long as `text`, from `sz.memory_copy` on a
             GPU; the call writes into it and returns the written length.
         stream (Stream, optional): A stream of that vendor, naming the device, or None.
 
@@ -2306,8 +2313,8 @@ class SHA256:
         """
 
 @final
-class SHA256s:
-    """SHA256s(lanes, *, capabilities=None, stream=None)
+class SHA256Multistate:
+    """SHA256Multistate(lanes, *, capabilities=None, stream=None)
 
     Incremental SHA-256 over many independent messages at once, one message per lane.
 
@@ -2326,7 +2333,7 @@ class SHA256s:
       stream (Stream, optional): A stream of that vendor, naming the device, or None
         on the CPU. `update` and `digest` take their own capabilities and stream.
     Example:
-      >>> lanes = sz.SHA256s(2)
+      >>> lanes = sz.SHA256Multistate(2)
       >>> _ = lanes.update([b'Hello, ', b'Goodbye, '])
       >>> _ = lanes.update([b'world!', b'world!'])
       >>> hello, goodbye = lanes.digest()
@@ -2348,8 +2355,8 @@ class SHA256s:
         *,
         capabilities: Capability | None = None,
         stream: Stream | None = None,
-    ) -> SHA256s:
-        """update(chunks, *, capabilities=None, stream=None) -> SHA256s
+    ) -> SHA256Multistate:
+        """update(chunks, *, capabilities=None, stream=None) -> SHA256Multistate
 
         Append the next chunk of every lane's message.
 
@@ -2357,10 +2364,10 @@ class SHA256s:
           chunks (Strings | sequence): Exactly one string-like chunk per lane; may be empty. A Strings
                is read in place, whatever its layout, so a tape never leaves its buffer.
           capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled
-               ones; a GPU mask reads chunks from `Strings.copy`.
+               ones; a GPU mask reads chunks from `Strings.to_tape`.
           stream (Stream, optional): A stream of that vendor, joined before returning.
         Returns:
-          SHA256s: The same object, to allow chaining.
+          SHA256Multistate: The same object, to allow chaining.
         """
     def digest(
         self, out: _Buffer | None = None, *, capabilities: Capability | None = None, stream: Stream | None = None
@@ -2378,7 +2385,7 @@ class SHA256s:
         Returns:
           list[bytes]: One digest per lane in lane order, or `out` itself when a buffer is given.
         Example:
-          >>> lanes = sz.SHA256s(2)
+          >>> lanes = sz.SHA256Multistate(2)
           >>> digests = bytearray(len(lanes) * sz.SHA256.digest_length)
           >>> _ = lanes.update([b'abc', b'abc']).digest(out=digests)
           >>> bytes(digests[:sz.SHA256.digest_length]) == sz.SHA256().update(b'abc').digest()
@@ -2392,21 +2399,21 @@ class SHA256s:
         Returns:
           list[str]: One 64-digit hex string per lane.
         """
-    def reset(self) -> SHA256s:
-        """reset() -> SHA256s
+    def reset(self) -> SHA256Multistate:
+        """reset() -> SHA256Multistate
 
         Return every lane to the initial state, reusing the allocation.
 
         Returns:
-          SHA256s: The same object, to allow chaining.
+          SHA256Multistate: The same object, to allow chaining.
         """
-    def copy(self) -> SHA256s:
-        """copy() -> SHA256s
+    def copy(self) -> SHA256Multistate:
+        """copy() -> SHA256Multistate
 
         Return an independent batch whose lanes hold identical internal state.
 
         Returns:
-          SHA256s: A new object that can be advanced separately from the original.
+          SHA256Multistate: A new object that can be advanced separately from the original.
         """
 
 # endregion Incremental Hashing
@@ -2531,7 +2538,7 @@ class LevenshteinEngine:
         Score every prepared query against every candidate, into `out`.
 
         Args:
-          candidates (Strings): Texts forming the matrix columns, from `Strings.copy` on a GPU.
+          candidates (Strings): Texts forming the matrix columns, from `Strings.to_tape` on a GPU.
           out (buffer): Writable 2-D buffer of pointer-width unsigned integers like numpy.uintp,
             at least (len(queries), len(candidates)), contiguous along its candidate axis.
           symbol_counts (buffer, optional): Each candidate's exact length in the engine's symbols,
@@ -2567,7 +2574,7 @@ class NgramsEngine:
 
     An N-gram is a run of a fixed number of bytes, and the engine works at one or more widths
     at once. Every query's distinct N-grams are hashed into one table at construction, and an
-    engine of no queries only sketches. A GPU engine's methods take texts from `Strings.copy`
+    engine of no queries only sketches. A GPU engine's methods take texts from `Strings.to_tape`
     and output buffers its device reaches.
 
     Args:
@@ -2763,18 +2770,18 @@ class UTF8Linebreaks:
     def __iter__(self) -> Iterator[String]: ...
     def __next__(self) -> String: ...
 
-class UTF8Codepoints:
-    """UTF8Codepoints(string)
+class UTF8Runes:
+    """UTF8Runes(string)
 
     UTF-8 aware code point iterator yielding Unicode scalar values as int.
     Ill-formed bytes decode to U+FFFD, so iteration is total.
 
     Created by:
-      - String.utf8_codepoints()
-      - sz.utf8_codepoints()
+      - String.utf8_runes()
+      - sz.utf8_runes()
 
     Example:
-      >>> list(sz.utf8_codepoints('AB'))
+      >>> list(sz.utf8_runes('AB'))
       [65, 66]
     """
 
@@ -2965,7 +2972,7 @@ class RegexEngine:
         Mark which haystacks hold a match, one bit per haystack, eight to a byte, the lowest first.
 
         Args:
-          haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
+          haystacks (Strings): Texts to search, from `Strings.to_tape` on a GPU.
           out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.
           stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
           workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks, which the
@@ -2996,7 +3003,7 @@ class RegexEngine:
         Count the leftmost-first matches of the vocabulary in every haystack, into `out`.
 
         Args:
-          haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
+          haystacks (Strings): Texts to search, from `Strings.to_tape` on a GPU.
           out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.
           stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
           workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks, which the
@@ -3011,7 +3018,7 @@ class RegexEngine:
           >>> out[0]
           3
         """
-    def find(
+    def search(
         self,
         haystacks: Strings,
         /,
@@ -3022,7 +3029,7 @@ class RegexEngine:
         workspace: _Buffer | None = None,
         overflow: _Buffer | None = None,
     ) -> None:
-        """find(haystacks, matches, offsets, *, stream=None, workspace=None,
+        """search(haystacks, matches, offsets, *, stream=None, workspace=None,
         overflow=None) -> None
 
         Locate every leftmost-first match, writing one row per match and one boundary per haystack.
@@ -3030,7 +3037,7 @@ class RegexEngine:
         A capacity too small is not an error: `offsets` is filled either way, which sizes the next call.
 
         Args:
-          haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
+          haystacks (Strings): Texts to search, from `Strings.to_tape` on a GPU.
           matches (buffer or None): Writable, fully contiguous 2-D buffer of pointer-width unsigned
             integers, shaped `(capacity, 4)` - haystack index, pattern index, byte offset, byte length.
             None makes the call a pure size query.
@@ -3046,7 +3053,7 @@ class RegexEngine:
           >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+']))
           >>> matches = memoryview(bytearray(2 * 4 * 8)).cast('Q', (2, 4))
           >>> offsets = memoryview(bytearray(2 * 8)).cast('Q')
-          >>> engine.find(sz.Strings(['a 12 b 345']), matches, offsets)
+          >>> engine.search(sz.Strings(['a 12 b 345']), matches, offsets)
           >>> matches[1, 2], matches[1, 3]
           (7, 3)
         """
@@ -3113,7 +3120,7 @@ class RegexEngine:
         next call. `haystacks.matched(groups)` reads the rows as strings.
 
         Args:
-          haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
+          haystacks (Strings): Texts to search, from `Strings.to_tape` on a GPU.
           pattern_index (int): The pattern whose groups to locate.
           groups (buffer or None): Writable, fully contiguous 2-D buffer of pointer-width unsigned
             integers, shaped `(capacity, 4)` - haystack index, group index, byte offset, byte length.
@@ -3217,7 +3224,7 @@ class SubdocumentsEngine:
         the lowest first.
 
         Args:
-          documents (Strings): Documents to walk, from `Strings.copy` on a GPU.
+          documents (Strings): Documents to walk, from `Strings.to_tape` on a GPU.
           out (buffer): Writable 1-D buffer of (len(documents) + 7) // 8 bytes.
           stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
           workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these documents,
@@ -3252,7 +3259,7 @@ class SubdocumentsEngine:
         Count the nodes of every document that some path selects, once per path, into `out`.
 
         Args:
-          documents (Strings): Documents to walk, from `Strings.copy` on a GPU.
+          documents (Strings): Documents to walk, from `Strings.to_tape` on a GPU.
           out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per document.
           stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
             A device engine enqueues there and returns, so `out` must be device-reachable
@@ -3273,7 +3280,7 @@ class SubdocumentsEngine:
           >>> out[0]
           2
         """
-    def find(
+    def search(
         self,
         documents: Strings,
         /,
@@ -3285,7 +3292,7 @@ class SubdocumentsEngine:
         malformed: _Buffer | None = None,
         overflow: _Buffer | None = None,
     ) -> None:
-        """find(documents, matches, offsets, *, stream=None, workspace=None, malformed=None, overflow=None)
+        """search(documents, matches, offsets, *, stream=None, workspace=None, malformed=None, overflow=None)
 
         Locate every selected node, writing one row per match and one boundary per document.
 
@@ -3294,7 +3301,7 @@ class SubdocumentsEngine:
         call, and `Strings.matched` gathers the spans the rows locate.
 
         Args:
-          documents (Strings): Documents to walk, from `Strings.copy` on a GPU.
+          documents (Strings): Documents to walk, from `Strings.to_tape` on a GPU.
           matches (buffer or None): Writable, fully contiguous 2-D buffer of pointer-width unsigned
             integers, shaped `(capacity, 4)` - document index, path index, byte offset, byte length.
             None makes the call a pure size query.
@@ -3316,7 +3323,7 @@ class SubdocumentsEngine:
           >>> engine = sz.SubdocumentsEngine(sz.Strings(['/a/b/text()']), format='xml')
           >>> matches = memoryview(bytearray(2 * 4 * 8)).cast('Q', (2, 4))
           >>> offsets = memoryview(bytearray(2 * 8)).cast('Q')
-          >>> engine.find(sz.Strings(['<a><b>x</b><b>y</b></a>']), matches, offsets)
+          >>> engine.search(sz.Strings(['<a><b>x</b><b>y</b></a>']), matches, offsets)
           >>> offsets[1]
           2
         """
@@ -3407,7 +3414,7 @@ class SubstringsEngine:
         Mark which haystacks hold a needle, one bit per haystack, eight to a byte, the lowest first.
 
         Args:
-          haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
+          haystacks (Strings): Texts to search, from `Strings.to_tape` on a GPU.
           out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.
           stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
@@ -3436,7 +3443,7 @@ class SubstringsEngine:
         Count the matches of every needle in every haystack, into `out`.
 
         Args:
-          haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
+          haystacks (Strings): Texts to search, from `Strings.to_tape` on a GPU.
           out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.
           stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
             A device engine enqueues there, so `out` must be device-reachable; a host engine
@@ -3457,7 +3464,7 @@ class SubstringsEngine:
           >>> out[0]
           3
         """
-    def find(
+    def search(
         self,
         haystacks: Strings,
         /,
@@ -3468,7 +3475,7 @@ class SubstringsEngine:
         workspace: _Buffer | None = None,
         overflow: _Buffer | None = None,
     ) -> None:
-        """find(haystacks, matches, offsets, *, stream=None, workspace=None, overflow=None) -> None
+        """search(haystacks, matches, offsets, *, stream=None, workspace=None, overflow=None) -> None
 
         Locate every match, writing one row per match and one boundary per haystack.
 
@@ -3476,7 +3483,7 @@ class SubstringsEngine:
         either way, which is what sizes the next call.
 
         Args:
-          haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
+          haystacks (Strings): Texts to search, from `Strings.to_tape` on a GPU.
           matches (buffer or None): Writable, fully contiguous 2-D buffer of pointer-width unsigned
             integers, shaped `(capacity, 4)` - haystack index, needle index, byte offset, byte length.
             None makes the call a pure size query.
@@ -3497,7 +3504,7 @@ class SubstringsEngine:
           >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))
           >>> matches = memoryview(bytearray(3 * 4 * 8)).cast('Q', (3, 4))
           >>> offsets = memoryview(bytearray(2 * 8)).cast('Q')
-          >>> engine.find(sz.Strings(['hershey']), matches, offsets)
+          >>> engine.search(sz.Strings(['hershey']), matches, offsets)
           >>> offsets[1]
           3
         """
@@ -3522,9 +3529,9 @@ class SubstringsEngine:
         filled either way, which is what sizes the next call.
 
         Args:
-          haystacks (Strings): Texts to rewrite, from `Strings.copy` on a GPU.
+          haystacks (Strings): Texts to rewrite, from `Strings.to_tape` on a GPU.
           replacements (Strings): One replacement per needle; an empty one deletes the match. On a GPU
-            engine, from `Strings.copy` too.
+            engine, from `Strings.to_tape` too.
           target (buffer or None): Writable, contiguous byte buffer; None makes the call a size query.
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 rewritten boundaries, the last being the total.
@@ -3570,7 +3577,7 @@ class SubstringsEngine:
         Term frequencies are raw overlapping counts, so the engine's own overlap policy does not apply.
 
         Args:
-          haystacks (Strings): Documents to score, from `Strings.copy` on a GPU.
+          haystacks (Strings): Documents to score, from `Strings.to_tape` on a GPU.
           needle_weights (buffer): One 32-bit float IDF or boost per needle.
           out (buffer): Writable 1-D buffer of 32-bit floats, one score per haystack.
           document_lengths (buffer, optional): One 32-bit float length per haystack; byte lengths
@@ -3615,8 +3622,8 @@ class Strings:
         is copied once.
 
     Slicing with a step of one borrows the tape, while any other step, `sorted`, `shuffled` and
-    `sample` gather into a new one, and `argsort` returns the order without copying, as `find`,
-    `hashes` and `utf8_count` return one number per string in a single pass over the tape.
+    `sample` gather into a new one, and `sort_order` returns the order without copying, as `find`,
+    `hash` and `utf8_count` return one number per string in a single pass over the tape.
 
     Example:
       >>> names = sz.Strings(['banana', 'apple', 'cherry', 'date'])
@@ -3686,7 +3693,7 @@ class Strings:
           >>> list(map(str, sz.Strings(['banana', 'apple', 'cherry']).sorted()))
           ['apple', 'banana', 'cherry']
         """
-    def argsort(
+    def sort_order(
         self,
         *,
         reverse: bool = False,
@@ -3695,7 +3702,7 @@ class Strings:
         out: _Buffer | None = None,
         capabilities: Capability | None = None,
     ) -> tuple[int, ...] | _Buffer:
-        """argsort(*, reverse=False, uncased=False, top=None, out=None, capabilities=None) -> tuple | buffer
+        """sort_order(*, reverse=False, uncased=False, top=None, out=None, capabilities=None) -> tuple | buffer
 
         Return the stable permutation of indices that sorts the Strings, like
         `sorted(range(len(strings)), key=strings.__getitem__)`, copying no strings.
@@ -3709,7 +3716,7 @@ class Strings:
         Returns:
           tuple[int, ...]: The sorting permutation, or `out` itself when an `out` buffer is given.
         Example:
-          >>> sz.Strings(['banana', 'apple', 'cherry']).argsort()
+          >>> sz.Strings(['banana', 'apple', 'cherry']).sort_order()
           (1, 0, 2)
         """
     def find(
@@ -3732,10 +3739,10 @@ class Strings:
           >>> sz.Strings(['hello', 'world', 'help']).find('el')
           (1, -1, 1)
         """
-    def hashes(
+    def hash(
         self, seed: int = 0, *, out: _Buffer | None = None, capabilities: Capability | None = None
     ) -> tuple[int, ...] | _Buffer:
-        """hashes(seed=0, *, out=None, capabilities=None) -> tuple | buffer
+        """hash(seed=0, *, out=None, capabilities=None) -> tuple | buffer
 
         Hash every string under one seed, each equal to `sz.hash(text, seed)`, like the built-in `hash`
         over each but stable across runs and platforms, for group-by keys, joins and sharding.
@@ -3749,7 +3756,7 @@ class Strings:
           tuple[int, ...]: One unsigned 64-bit hash per string, or `out` itself when an `out` buffer is
             given.
         Example:
-          >>> sz.Strings(['a', 'b']).hashes(7) == (sz.hash('a', 7), sz.hash('b', 7))
+          >>> sz.Strings(['a', 'b']).hash(7) == (sz.hash('a', 7), sz.hash('b', 7))
           True
         """
     def utf8_count(
@@ -3791,7 +3798,7 @@ class Strings:
         """matched(matches) -> Strings
 
         Return a new Strings holding the bytes each match row spans, in row order, gathering what
-        a `find` of `SubstringsEngine` or `SubdocumentsEngine` located in this collection.
+        a `search` of `SubstringsEngine` or `SubdocumentsEngine` located in this collection.
 
         Args:
           matches (buffer): Contiguous 2-D buffer of pointer-width unsigned integers shaped
@@ -3805,7 +3812,7 @@ class Strings:
           >>> engine = sz.SubdocumentsEngine(sz.Strings(['$.a[*]']))
           >>> matches = memoryview(bytearray(2 * 4 * 8)).cast('Q', (2, 4))
           >>> offsets = memoryview(bytearray(2 * 8)).cast('Q')
-          >>> engine.find(documents, matches, offsets)
+          >>> engine.search(documents, matches, offsets)
           >>> list(map(bytes, documents.matched(matches)))
           [b'1', b'"x"']
         """
@@ -3830,14 +3837,14 @@ class Strings:
           >>> sorted(ours)
           [0, 2]
         """
-    def copy(
+    def to_tape(
         self,
         capabilities: Capability,
         *,
         memory: MemoryKind | None = MemoryKind.PINNED,
         stream: Stream | None = None,
     ) -> Strings:
-        """copy(capabilities, *, memory=MemoryKind.PINNED, stream=None) -> Strings
+        """to_tape(capabilities, *, memory=MemoryKind.PINNED, stream=None) -> Strings
 
         Copy the strings into a tape in the pinned or unified memory of `capabilities`, which engines of
         those capabilities read in place and the host reads as a normal read-only Strings. A tape an
@@ -3852,7 +3859,7 @@ class Strings:
         Returns:
           Strings: A tape owning its memory, freed with it.
         Example:
-          >>> tape = sz.Strings(['kitten', 'sitting']).copy(sz.capabilities_enabled_cpu)
+          >>> tape = sz.Strings(['kitten', 'sitting']).to_tape(sz.capabilities_enabled_cpu)
           >>> [str(text) for text in tape]
           ['kitten', 'sitting']
         """
@@ -3866,8 +3873,8 @@ class Strings:
           out (buffer): Writable 2-D buffer of bytes, at least len(self) rows, contiguous along its
             column axis; its column count is the row width.
           capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-            defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy` and
-            writes into an `out` from `sz.copy`.
+            defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.to_tape` and
+            writes into an `out` from `sz.memory_copy`.
           stream (Stream, optional): A stream of that vendor, naming the device, or None
             on the CPU.
         Returns:
@@ -3893,7 +3900,7 @@ class Strings:
         Args:
           table (str or bytes or dict): A 256-byte table, or a dict mapping characters below U+0100.
           capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-            defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.
+            defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.to_tape`.
           stream (Stream, optional): A stream of that vendor, naming the device, or None
             on the CPU.
         Returns:
@@ -3923,7 +3930,7 @@ class Strings:
         Args:
           kind (str, optional): One of the kinds above, defaulting to 'json'.
           capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-            defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.
+            defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.to_tape`.
           stream (Stream, optional): A stream of that vendor, naming the device, or None
             on the CPU.
         Returns:
@@ -3945,7 +3952,7 @@ class Strings:
         Args:
           kind (str, optional): One of the kinds `escape` takes, defaulting to 'json'.
           capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-            defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.
+            defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.to_tape`.
           stream (Stream, optional): A stream of that vendor, naming the device, or None
             on the CPU.
         Returns:
@@ -3968,7 +3975,7 @@ class Strings:
         Args:
           form (str, optional): 'NFC', 'NFD', 'NFKC', 'NFKD' or 'NFKC_Casefold', defaulting to 'NFC'.
           capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-            defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.
+            defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.to_tape`.
           stream (Stream, optional): A stream of that vendor, naming the device, or None
             on the CPU.
         Returns:
@@ -4115,7 +4122,7 @@ class String:
           >>> list(map(str, sz.String('a\nb\nc').splitlines()))
           ['a', 'b', 'c']
         """
-    def startswith(
+    def starts_with(
         self, prefix: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
     ) -> bool:
         """Check if a string starts with a given prefix.
@@ -4129,10 +4136,10 @@ class String:
           bool: True if the string starts with the prefix, False otherwise.
 
         Example:
-          >>> sz.String('hello').startswith('he')
+          >>> sz.String('hello').starts_with('he')
           True
         """
-    def endswith(
+    def ends_with(
         self, suffix: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
     ) -> bool:
         """Check if a string ends with a given suffix.
@@ -4146,7 +4153,7 @@ class String:
           bool: True if the string ends with the suffix, False otherwise.
 
         Example:
-          >>> sz.String('hello').endswith('lo')
+          >>> sz.String('hello').ends_with('lo')
           True
         """
     def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str:
@@ -4218,11 +4225,11 @@ class String:
           >>> digest[:8]
           'ba7816bf'
         """
-    def lstrip(self, chars: _StringLike | None = None, *, capabilities: Capability | None = None) -> String:
+    def lstrip(self, byteset: _StringLike | None = None, *, capabilities: Capability | None = None) -> String:
         """Remove leading characters from a string.
 
         Args:
-          chars (str, optional): Characters to remove, defaulting to whitespace.
+          byteset (str, optional): Bytes to remove, defaulting to whitespace.
           capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           String: A new string with leading characters removed.
@@ -4231,11 +4238,11 @@ class String:
           >>> sz.String('  hi').lstrip() == 'hi'
           True
         """
-    def rstrip(self, chars: _StringLike | None = None, *, capabilities: Capability | None = None) -> String:
+    def rstrip(self, byteset: _StringLike | None = None, *, capabilities: Capability | None = None) -> String:
         """Remove trailing characters from a string.
 
         Args:
-          chars (str, optional): Characters to remove, defaulting to whitespace.
+          byteset (str, optional): Bytes to remove, defaulting to whitespace.
           capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           String: A new string with trailing characters removed.
@@ -4244,11 +4251,11 @@ class String:
           >>> sz.String('hi  ').rstrip() == 'hi'
           True
         """
-    def strip(self, chars: _StringLike | None = None, *, capabilities: Capability | None = None) -> String:
+    def strip(self, byteset: _StringLike | None = None, *, capabilities: Capability | None = None) -> String:
         """Remove leading and trailing characters from a string.
 
         Args:
-          chars (str, optional): Characters to remove, defaulting to whitespace.
+          byteset (str, optional): Bytes to remove, defaulting to whitespace.
           capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           String: A new string with leading and trailing characters removed.
@@ -4446,81 +4453,81 @@ class String:
           >>> list(map(str, sz.String('a,b,c').rsplit(',')))
           ['a', 'b', 'c']
         """
-    def find_first_of(
-        self, chars: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+    def find_byteset(
+        self, byteset: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
     ) -> int:
-        """Find the index of the first occurrence of any character from another string.
+        """Find the index of the first occurrence of any byte of a set.
 
         Args:
-          chars (str): A string containing characters to search for.
+          byteset (str): A string containing the bytes to search for.
           start (int, optional): Starting index, defaulting to 0.
           end (int, optional): Ending index, defaulting to the string length.
           capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
-          int: Index of the first matching character, or -1 if none found.
+          int: Index of the first matching byte, or -1 if none found.
 
         Example:
-          >>> sz.String('hello').find_first_of('aeiou')
+          >>> sz.String('hello').find_byteset('aeiou')
           1
         """
-    def find_last_of(
-        self, chars: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+    def rfind_byteset(
+        self, byteset: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
     ) -> int:
-        """Find the index of the last occurrence of any character from another string.
+        """Find the index of the last occurrence of any byte of a set.
 
         Args:
-          chars (str): A string containing characters to search for.
+          byteset (str): A string containing the bytes to search for.
           start (int, optional): Starting index, defaulting to 0.
           end (int, optional): Ending index, defaulting to the string length.
           capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
-          int: Index of the last matching character, or -1 if none found.
+          int: Index of the last matching byte, or -1 if none found.
 
         Example:
-          >>> sz.String('hello').find_last_of('aeiou')
+          >>> sz.String('hello').rfind_byteset('aeiou')
           4
         """
-    def find_first_not_of(
-        self, chars: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+    def find_not_byteset(
+        self, byteset: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
     ) -> int:
-        """Find the index of the first character not in another string.
+        """Find the index of the first byte outside a set.
 
         Args:
-          chars (str): A string containing characters to exclude.
+          byteset (str): A string containing the bytes to exclude.
           start (int, optional): Starting index, defaulting to 0.
           end (int, optional): Ending index, defaulting to the string length.
           capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
-          int: Index of the first non-matching character, or -1 if all match.
+          int: Index of the first non-matching byte, or -1 if all match.
 
         Example:
-          >>> sz.String('hello').find_first_not_of('he')
+          >>> sz.String('hello').find_not_byteset('he')
           2
         """
-    def find_last_not_of(
-        self, chars: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+    def rfind_not_byteset(
+        self, byteset: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
     ) -> int:
-        """Find the index of the last character not in another string.
+        """Find the index of the last byte outside a set.
 
         Args:
-          chars (str): A string containing characters to exclude.
+          byteset (str): A string containing the bytes to exclude.
           start (int, optional): Starting index, defaulting to 0.
           end (int, optional): Ending index, defaulting to the string length.
           capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
-          int: Index of the last non-matching character, or -1 if all match.
+          int: Index of the last non-matching byte, or -1 if all match.
 
         Example:
-          >>> sz.String('hello').find_last_not_of('lo')
+          >>> sz.String('hello').rfind_not_byteset('lo')
           1
         """
     def count_byteset(
-        self, chars: _StringLike, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+        self, byteset: _StringLike, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
     ) -> int:
-        """Count the occurrences of any character from a set of characters.
+        """Count the occurrences of any byte of a set.
 
         Args:
-          chars (str): A string containing characters to count.
+          byteset (str): A string containing the bytes to count.
           start (int, optional): Starting index, defaulting to 0.
           end (int, optional): Ending index, defaulting to the string length.
           capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
@@ -4828,8 +4835,8 @@ class String:
           >>> 'world' in (str(w) for w in sz.utf8_wordbreaks('Hi, world'))
           True
         """
-    def utf8_codepoints(self, /) -> UTF8Codepoints:
-        """utf8_codepoints(string, /)
+    def utf8_runes(self, /) -> UTF8Runes:
+        """utf8_runes(string, /)
 
         Return an iterator yielding Unicode code points as int, decoded from UTF-8.
         Ill-formed bytes decode to U+FFFD, the replacement character, so iteration is
@@ -4842,7 +4849,7 @@ class String:
 
 
         Example:
-          >>> list(sz.utf8_codepoints('AB'))
+          >>> list(sz.utf8_runes('AB'))
           [65, 66]
         """
     def utf8_graphemes(self, /) -> UTF8Graphemes:
@@ -4915,8 +4922,8 @@ class String:
             validate (bool): If True, validate UTF-8 before processing. Default: False.
             capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
                 by default capabilities_enabled_cpu; a GPU's reads a string over a
-                memoryview of `sz.copy`.
-            out (buffer, optional): Writable bytes, 3 times as long as the string, from `sz.copy` on a
+                memoryview of `sz.memory_copy`.
+            out (buffer, optional): Writable bytes, 3 times as long as the string, from `sz.memory_copy` on a
                 GPU; the call writes into it and returns the written length.
             stream (Stream, optional): A stream of that vendor, naming the device, or None.
 
@@ -4949,9 +4956,9 @@ class String:
             validate (bool): If True, validate UTF-8 before processing. Default: False.
             capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
                 by default capabilities_enabled_cpu; a GPU's reads a string over a
-                memoryview of `sz.copy`.
+                memoryview of `sz.memory_copy`.
             out (buffer, optional): Writable bytes, 3 times as long as the string for NFD and NFC and
-                11 times for the others, from `sz.copy` on a GPU; the call writes into it and returns
+                11 times for the others, from `sz.memory_copy` on a GPU; the call writes into it and returns
                 the written length.
             stream (Stream, optional): A stream of that vendor, naming the device, or None.
 

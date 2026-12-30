@@ -28,7 +28,7 @@
  *  - @ref sz_subdocuments_workspace → the scratch any verb below takes, from sizes alone;
  *  - @ref sz_subdocuments_contains → which documents hold any such node, one bit each;
  *  - @ref sz_subdocuments_counts → how many nodes each document holds that some path selects;
- *  - @ref sz_subdocuments_find → every such node, located by document, by path and by byte span;
+ *  - @ref sz_subdocuments_search → every such node, located by document, by path and by byte span;
  *  - @ref sz_subdocuments_find_kernel → the kernel any of them would run, for a caller to keep.
  *
  *  Each verb runs the kernel of the capability its engine was compiled for. The engine lives in
@@ -181,7 +181,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_contains(sz_subdocuments_engine_t co
 /**
  *  @brief Counts the nodes of every document that some path selects, one count per document.
  *
- *  A node several paths select counts once per path, as @ref sz_subdocuments_find reports it.
+ *  A node several paths select counts once per path, as @ref sz_subdocuments_search reports it.
  *  Every verb runs the kernel of the capability @p engine was compiled for. A device one enqueues
  *  on @p stream and returns, so the caller joins @p stream before reading any output,
  *  @p malformed_index and @p overflow included, or reusing @p workspace. A call whose documents
@@ -269,11 +269,11 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts(sz_subdocuments_engine_t cons
  *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
  *    an argument it cannot address, a documents accessor included.
  */
-STRINGZILLA_API sz_status_t sz_subdocuments_find(sz_subdocuments_engine_t const *engine,
-                                                 sz_strings_view_t const *documents, sz_match_t *matches,
-                                                 sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                 sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
-                                                 sz_size_t workspace_bytes, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_subdocuments_search(sz_subdocuments_engine_t const *engine,
+                                                   sz_strings_view_t const *documents, sz_match_t *matches,
+                                                   sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                   sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream);
 
 /** @copydoc sz_subdocuments_engine_init */
 STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_serial(
@@ -295,12 +295,13 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_serial(sz_subdocuments_engine
                                                           sz_size_t counts_stride, sz_size_t *malformed_index,
                                                           sz_size_t *overflow, void *workspace,
                                                           sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_serial(sz_subdocuments_engine_t const *engine,
-                                                        sz_strings_view_t const *documents, sz_match_t *matches,
-                                                        sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                        sz_size_t *malformed_index, sz_size_t *overflow,
-                                                        void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_serial(sz_subdocuments_engine_t const *engine,
+                                                          sz_strings_view_t const *documents, sz_match_t *matches,
+                                                          sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                          sz_size_t *malformed_index, sz_size_t *overflow,
+                                                          void *workspace, sz_size_t workspace_bytes,
+                                                          sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_HASWELL
 /** @copydoc sz_subdocuments_engine_init */
@@ -323,13 +324,13 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_haswell(sz_subdocuments_engin
                                                            sz_size_t counts_stride, sz_size_t *malformed_index,
                                                            sz_size_t *overflow, void *workspace,
                                                            sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_haswell(sz_subdocuments_engine_t const *engine,
-                                                         sz_strings_view_t const *documents, sz_match_t *matches,
-                                                         sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                         sz_size_t *malformed_index, sz_size_t *overflow,
-                                                         void *workspace, sz_size_t workspace_bytes,
-                                                         sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_haswell(sz_subdocuments_engine_t const *engine,
+                                                           sz_strings_view_t const *documents, sz_match_t *matches,
+                                                           sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                           sz_size_t *malformed_index, sz_size_t *overflow,
+                                                           void *workspace, sz_size_t workspace_bytes,
+                                                           sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_ICELAKE
@@ -353,13 +354,13 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_icelake(sz_subdocuments_engin
                                                            sz_size_t counts_stride, sz_size_t *malformed_index,
                                                            sz_size_t *overflow, void *workspace,
                                                            sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_icelake(sz_subdocuments_engine_t const *engine,
-                                                         sz_strings_view_t const *documents, sz_match_t *matches,
-                                                         sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                         sz_size_t *malformed_index, sz_size_t *overflow,
-                                                         void *workspace, sz_size_t workspace_bytes,
-                                                         sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_icelake(sz_subdocuments_engine_t const *engine,
+                                                           sz_strings_view_t const *documents, sz_match_t *matches,
+                                                           sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                           sz_size_t *malformed_index, sz_size_t *overflow,
+                                                           void *workspace, sz_size_t workspace_bytes,
+                                                           sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_NEON
@@ -383,12 +384,12 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_neon(sz_subdocuments_engine_t
                                                         sz_size_t counts_stride, sz_size_t *malformed_index,
                                                         sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                         sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_neon(sz_subdocuments_engine_t const *engine,
-                                                      sz_strings_view_t const *documents, sz_match_t *matches,
-                                                      sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                      sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
-                                                      sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_neon(sz_subdocuments_engine_t const *engine,
+                                                        sz_strings_view_t const *documents, sz_match_t *matches,
+                                                        sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                        sz_size_t *malformed_index, sz_size_t *overflow,
+                                                        void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_SVE2
@@ -412,12 +413,12 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_sve2(sz_subdocuments_engine_t
                                                         sz_size_t counts_stride, sz_size_t *malformed_index,
                                                         sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                         sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_sve2(sz_subdocuments_engine_t const *engine,
-                                                      sz_strings_view_t const *documents, sz_match_t *matches,
-                                                      sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                      sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
-                                                      sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_sve2(sz_subdocuments_engine_t const *engine,
+                                                        sz_strings_view_t const *documents, sz_match_t *matches,
+                                                        sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                        sz_size_t *malformed_index, sz_size_t *overflow,
+                                                        void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_RVV
@@ -441,12 +442,12 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_rvv(sz_subdocuments_engine_t 
                                                        sz_size_t counts_stride, sz_size_t *malformed_index,
                                                        sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                        sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_rvv(sz_subdocuments_engine_t const *engine,
-                                                     sz_strings_view_t const *documents, sz_match_t *matches,
-                                                     sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                     sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
-                                                     sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_rvv(sz_subdocuments_engine_t const *engine,
+                                                       sz_strings_view_t const *documents, sz_match_t *matches,
+                                                       sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                       sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
+                                                       sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_V128
@@ -470,12 +471,12 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_v128(sz_subdocuments_engine_t
                                                         sz_size_t counts_stride, sz_size_t *malformed_index,
                                                         sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                         sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_v128(sz_subdocuments_engine_t const *engine,
-                                                      sz_strings_view_t const *documents, sz_match_t *matches,
-                                                      sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                      sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
-                                                      sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_v128(sz_subdocuments_engine_t const *engine,
+                                                        sz_strings_view_t const *documents, sz_match_t *matches,
+                                                        sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                        sz_size_t *malformed_index, sz_size_t *overflow,
+                                                        void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_LOONGSONASX
@@ -499,13 +500,13 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_loongsonasx(sz_subdocuments_e
                                                                sz_size_t counts_stride, sz_size_t *malformed_index,
                                                                sz_size_t *overflow, void *workspace,
                                                                sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_loongsonasx(sz_subdocuments_engine_t const *engine,
-                                                             sz_strings_view_t const *documents, sz_match_t *matches,
-                                                             sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                             sz_size_t *malformed_index, sz_size_t *overflow,
-                                                             void *workspace, sz_size_t workspace_bytes,
-                                                             sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_loongsonasx(sz_subdocuments_engine_t const *engine,
+                                                               sz_strings_view_t const *documents, sz_match_t *matches,
+                                                               sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                               sz_size_t *malformed_index, sz_size_t *overflow,
+                                                               void *workspace, sz_size_t workspace_bytes,
+                                                               sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_POWERVSX
@@ -529,13 +530,13 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_powervsx(sz_subdocuments_engi
                                                             sz_size_t counts_stride, sz_size_t *malformed_index,
                                                             sz_size_t *overflow, void *workspace,
                                                             sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_powervsx(sz_subdocuments_engine_t const *engine,
-                                                          sz_strings_view_t const *documents, sz_match_t *matches,
-                                                          sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                          sz_size_t *malformed_index, sz_size_t *overflow,
-                                                          void *workspace, sz_size_t workspace_bytes,
-                                                          sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_powervsx(sz_subdocuments_engine_t const *engine,
+                                                            sz_strings_view_t const *documents, sz_match_t *matches,
+                                                            sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                            sz_size_t *malformed_index, sz_size_t *overflow,
+                                                            void *workspace, sz_size_t workspace_bytes,
+                                                            sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_CUDA
@@ -559,12 +560,12 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_cuda(sz_subdocuments_engine_t
                                                         sz_size_t counts_stride, sz_size_t *malformed_index,
                                                         sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                         sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_cuda(sz_subdocuments_engine_t const *engine,
-                                                      sz_strings_view_t const *documents, sz_match_t *matches,
-                                                      sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                      sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
-                                                      sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_cuda(sz_subdocuments_engine_t const *engine,
+                                                        sz_strings_view_t const *documents, sz_match_t *matches,
+                                                        sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                        sz_size_t *malformed_index, sz_size_t *overflow,
+                                                        void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_AMPERE
@@ -588,12 +589,13 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_ampere(sz_subdocuments_engine
                                                           sz_size_t counts_stride, sz_size_t *malformed_index,
                                                           sz_size_t *overflow, void *workspace,
                                                           sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_ampere(sz_subdocuments_engine_t const *engine,
-                                                        sz_strings_view_t const *documents, sz_match_t *matches,
-                                                        sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                        sz_size_t *malformed_index, sz_size_t *overflow,
-                                                        void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_ampere(sz_subdocuments_engine_t const *engine,
+                                                          sz_strings_view_t const *documents, sz_match_t *matches,
+                                                          sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                          sz_size_t *malformed_index, sz_size_t *overflow,
+                                                          void *workspace, sz_size_t workspace_bytes,
+                                                          sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_HOPPER
@@ -617,12 +619,13 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_hopper(sz_subdocuments_engine
                                                           sz_size_t counts_stride, sz_size_t *malformed_index,
                                                           sz_size_t *overflow, void *workspace,
                                                           sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_hopper(sz_subdocuments_engine_t const *engine,
-                                                        sz_strings_view_t const *documents, sz_match_t *matches,
-                                                        sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                        sz_size_t *malformed_index, sz_size_t *overflow,
-                                                        void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_hopper(sz_subdocuments_engine_t const *engine,
+                                                          sz_strings_view_t const *documents, sz_match_t *matches,
+                                                          sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                          sz_size_t *malformed_index, sz_size_t *overflow,
+                                                          void *workspace, sz_size_t workspace_bytes,
+                                                          sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_ROCM
@@ -646,12 +649,12 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_rocm(sz_subdocuments_engine_t
                                                         sz_size_t counts_stride, sz_size_t *malformed_index,
                                                         sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                         sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_rocm(sz_subdocuments_engine_t const *engine,
-                                                      sz_strings_view_t const *documents, sz_match_t *matches,
-                                                      sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                      sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
-                                                      sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_rocm(sz_subdocuments_engine_t const *engine,
+                                                        sz_strings_view_t const *documents, sz_match_t *matches,
+                                                        sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                        sz_size_t *malformed_index, sz_size_t *overflow,
+                                                        void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_CDNA3
@@ -675,12 +678,13 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_cdna3(sz_subdocuments_engine_
                                                          sz_size_t counts_stride, sz_size_t *malformed_index,
                                                          sz_size_t *overflow, void *workspace,
                                                          sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_cdna3(sz_subdocuments_engine_t const *engine,
-                                                       sz_strings_view_t const *documents, sz_match_t *matches,
-                                                       sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                       sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
-                                                       sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_cdna3(sz_subdocuments_engine_t const *engine,
+                                                         sz_strings_view_t const *documents, sz_match_t *matches,
+                                                         sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                         sz_size_t *malformed_index, sz_size_t *overflow,
+                                                         void *workspace, sz_size_t workspace_bytes,
+                                                         sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_CDNA4
@@ -704,12 +708,13 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_cdna4(sz_subdocuments_engine_
                                                          sz_size_t counts_stride, sz_size_t *malformed_index,
                                                          sz_size_t *overflow, void *workspace,
                                                          sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_cdna4(sz_subdocuments_engine_t const *engine,
-                                                       sz_strings_view_t const *documents, sz_match_t *matches,
-                                                       sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                       sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
-                                                       sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_cdna4(sz_subdocuments_engine_t const *engine,
+                                                         sz_strings_view_t const *documents, sz_match_t *matches,
+                                                         sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                         sz_size_t *malformed_index, sz_size_t *overflow,
+                                                         void *workspace, sz_size_t workspace_bytes,
+                                                         sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_CDNA5
@@ -733,12 +738,13 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_cdna5(sz_subdocuments_engine_
                                                          sz_size_t counts_stride, sz_size_t *malformed_index,
                                                          sz_size_t *overflow, void *workspace,
                                                          sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_cdna5(sz_subdocuments_engine_t const *engine,
-                                                       sz_strings_view_t const *documents, sz_match_t *matches,
-                                                       sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                       sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
-                                                       sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_cdna5(sz_subdocuments_engine_t const *engine,
+                                                         sz_strings_view_t const *documents, sz_match_t *matches,
+                                                         sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                         sz_size_t *malformed_index, sz_size_t *overflow,
+                                                         void *workspace, sz_size_t workspace_bytes,
+                                                         sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_METAL
@@ -762,12 +768,13 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_metal(sz_subdocuments_engine_
                                                          sz_size_t counts_stride, sz_size_t *malformed_index,
                                                          sz_size_t *overflow, void *workspace,
                                                          sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_subdocuments_find */
-STRINGZILLA_API sz_status_t sz_subdocuments_find_metal(sz_subdocuments_engine_t const *engine,
-                                                       sz_strings_view_t const *documents, sz_match_t *matches,
-                                                       sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                       sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
-                                                       sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_subdocuments_search */
+STRINGZILLA_API sz_status_t sz_subdocuments_search_metal(sz_subdocuments_engine_t const *engine,
+                                                         sz_strings_view_t const *documents, sz_match_t *matches,
+                                                         sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                         sz_size_t *malformed_index, sz_size_t *overflow,
+                                                         void *workspace, sz_size_t workspace_bytes,
+                                                         sz_stream_t stream);
 #endif
 
 /**
@@ -846,11 +853,11 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts(sz_subdocuments_engine_t cons
     return sz_missing_library_k;
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_find(sz_subdocuments_engine_t const *engine,
-                                                 sz_strings_view_t const *documents, sz_match_t *matches,
-                                                 sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                 sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
-                                                 sz_size_t workspace_bytes, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_subdocuments_search(sz_subdocuments_engine_t const *engine,
+                                                   sz_strings_view_t const *documents, sz_match_t *matches,
+                                                   sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                   sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_unused_(engine), sz_unused_(documents), sz_unused_(matches), sz_unused_(matches_capacity),
         sz_unused_(matches_offsets), sz_unused_(malformed_index), sz_unused_(overflow), sz_unused_(workspace),
         sz_unused_(workspace_bytes), sz_unused_(stream);

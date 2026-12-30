@@ -1782,9 +1782,9 @@ STRINGZILLA_OUTLINED void sz_substrings_find_bytes_serial_(sz_substrings_engine_
  *  Acceptance rides the output count rather than the automaton's bit, because a state that accepts
  *  is about to have its count read anyway and both arrays are cache-resident on a host.
  */
-STRINGZILLA_INLINE void sz_substrings_find_bytes_serial(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
-                                                        sz_size_t length, sz_substrings_report_order_t order,
-                                                        sz_substrings_reporter_t reporter, void *context) {
+STRINGZILLA_INLINE void sz_substrings_search_bytes_serial(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
+                                                          sz_size_t length, sz_substrings_report_order_t order,
+                                                          sz_substrings_reporter_t reporter, void *context) {
     sz_substrings_find_bytes_serial_(engine, haystack, length, order, reporter, context);
 }
 
@@ -2683,11 +2683,11 @@ STRINGZILLA_API sz_status_t sz_substrings_counts_serial(sz_substrings_engine_t c
                                       workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_find_serial(sz_substrings_engine_t const *engine,
-                                                      sz_strings_view_t const *haystacks, sz_match_t *matches,
-                                                      sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                      sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
-                                                      sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_substrings_search_serial(sz_substrings_engine_t const *engine,
+                                                        sz_strings_view_t const *haystacks, sz_match_t *matches,
+                                                        sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                        sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                                        sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     sz_substrings_walks_t const walks = sz_substrings_walks_serial_();

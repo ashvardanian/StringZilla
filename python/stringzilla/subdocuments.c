@@ -6,7 +6,7 @@
  */
 #include "stringzilla.h" // `sz_status_t`, `sz_py_workspace_t`
 
-#include "parallel.h" // `sz_parallel_subdocuments_find`
+#include "parallel.h" // `sz_parallel_subdocuments_search`
 
 /** A vocabulary of paths compiled once and never written again, pulling what they select out of
  *  any number of document collections from any number of threads, each call in its own workspace,
@@ -266,7 +266,7 @@ static char const doc_SubdocumentsEngine_contains[] =                           
     "the lowest first.\n"                                                                               //
     "\n"                                                                                                //
     "Args:\n"                                                                                           //
-    "  documents (Strings): Documents to walk, from `Strings.copy` on a GPU.\n"                         //
+    "  documents (Strings): Documents to walk, from `Strings.to_tape` on a GPU.\n"                      //
     "  out (buffer): Writable 1-D buffer of (len(documents) + 7) // 8 bytes.\n"                         //
     "  stream (Stream, optional): A stream of the engine's device, or None for the calling thread.\n"   //
     "  workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these\n"       //
@@ -357,7 +357,7 @@ static char const doc_SubdocumentsEngine_counts[] =                             
     "Count the nodes of every document that some path selects, once per path, into `out`.\n"          //
     "\n"                                                                                              //
     "Args:\n"                                                                                         //
-    "  documents (Strings): Documents to walk, from `Strings.copy` on a GPU.\n"                       //
+    "  documents (Strings): Documents to walk, from `Strings.to_tape` on a GPU.\n"                    //
     "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per document.\n"     //
     "  stream (Stream, optional): A stream of the engine's device, or None for the calling thread.\n" //
     "    A device engine enqueues there and returns, so `out` must be device-reachable\n"             //
@@ -446,8 +446,8 @@ static PyObject *SubdocumentsEngine_counts(SubdocumentsEngine *self, PyObject *c
     Py_RETURN_NONE;
 }
 
-static char const doc_SubdocumentsEngine_find[] =                                                          //
-    "find(documents, matches, offsets, *, stream=None, workspace=None, malformed=None, overflow=None)\n"   //
+static char const doc_SubdocumentsEngine_search[] =                                                        //
+    "search(documents, matches, offsets, *, stream=None, workspace=None, malformed=None, overflow=None)\n" //
     "\n"                                                                                                   //
     "Locate every selected node, writing one row per match and one boundary per document.\n"               //
     "\n"                                                                                                   //
@@ -456,7 +456,7 @@ static char const doc_SubdocumentsEngine_find[] =                               
     "call, and `Strings.matched` gathers the spans the rows locate.\n"                                     //
     "\n"                                                                                                   //
     "Args:\n"                                                                                              //
-    "  documents (Strings): Documents to walk, from `Strings.copy` on a GPU.\n"                            //
+    "  documents (Strings): Documents to walk, from `Strings.to_tape` on a GPU.\n"                         //
     "  matches (buffer or None): Writable, fully contiguous 2-D buffer of pointer-width unsigned\n"        //
     "    integers, shaped `(capacity, 4)` - document index, path index, byte offset, byte length.\n"       //
     "    None makes the call a pure size query.\n"                                                         //
@@ -478,14 +478,14 @@ static char const doc_SubdocumentsEngine_find[] =                               
     "  >>> engine = sz.SubdocumentsEngine(sz.Strings(['/a/b/text()']), format='xml')\n"                    //
     "  >>> matches = memoryview(bytearray(2 * 4 * 8)).cast('Q', (2, 4))\n"                                 //
     "  >>> offsets = memoryview(bytearray(2 * 8)).cast('Q')\n"                                             //
-    "  >>> engine.find(sz.Strings(['<a><b>x</b><b>y</b></a>']), matches, offsets)\n"                       //
+    "  >>> engine.search(sz.Strings(['<a><b>x</b><b>y</b></a>']), matches, offsets)\n"                     //
     "  >>> offsets[1]\n"                                                                                   //
     "  2";
 
-static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *const *args,
-                                         Py_ssize_t positional_args_count, PyObject *args_names_tuple) {
+static PyObject *SubdocumentsEngine_search(SubdocumentsEngine *self, PyObject *const *args,
+                                           Py_ssize_t positional_args_count, PyObject *args_names_tuple) {
     if (positional_args_count < 1 || positional_args_count > 3) {
-        PyErr_Format(PyExc_TypeError, "find() takes 1 to 3 positional arguments, got %zd", positional_args_count);
+        PyErr_Format(PyExc_TypeError, "search() takes 1 to 3 positional arguments, got %zd", positional_args_count);
         return NULL;
     }
     PyObject *const documents_object = args[0];
@@ -498,14 +498,14 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "matches") == 0) {
             if (matches_object) {
-                PyErr_SetString(PyExc_TypeError, "find() got multiple values for argument 'matches'");
+                PyErr_SetString(PyExc_TypeError, "search() got multiple values for argument 'matches'");
                 return NULL;
             }
             matches_object = value;
         }
         else if (PyUnicode_CompareWithASCIIString(key, "offsets") == 0) {
             if (offsets_object) {
-                PyErr_SetString(PyExc_TypeError, "find() got multiple values for argument 'offsets'");
+                PyErr_SetString(PyExc_TypeError, "search() got multiple values for argument 'offsets'");
                 return NULL;
             }
             offsets_object = value;
@@ -515,12 +515,12 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
         else if (PyUnicode_CompareWithASCIIString(key, "malformed") == 0) { malformed_object = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "overflow") == 0) { overflow_object = value; }
         else {
-            PyErr_Format(PyExc_TypeError, "find() got an unexpected keyword argument '%U'", key);
+            PyErr_Format(PyExc_TypeError, "search() got an unexpected keyword argument '%U'", key);
             return NULL;
         }
     }
     if (!offsets_object) {
-        PyErr_SetString(PyExc_TypeError, "find() needs an `offsets` buffer to write into");
+        PyErr_SetString(PyExc_TypeError, "search() needs an `offsets` buffer to write into");
         return NULL;
     }
     if (SubdocumentsEngine_ready_(self) != 0) return NULL;
@@ -577,14 +577,14 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
     Py_BEGIN_ALLOW_THREADS;
     status = SubdocumentsRound_begin_(&round, capability, stream);
     if (status == sz_success_k)
-        status = sz_parallel_subdocuments_find(&self->engine, &documents, matches, matches_capacity, offsets,
-                                               round.malformed, round.overflow, round.scratch.data, round.scratch.bytes,
-                                               stream);
+        status = sz_parallel_subdocuments_search(&self->engine, &documents, matches, matches_capacity, offsets,
+                                                 round.malformed, round.overflow, round.scratch.data,
+                                                 round.scratch.bytes, stream);
     sz_py_workspace_end(&round.scratch, stream.handle);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&offsets_view);
     PyBuffer_Release(&matches_view);
-    if (SubdocumentsRound_close_(&round, status, "find()") != 0) return NULL;
+    if (SubdocumentsRound_close_(&round, status, "search()") != 0) return NULL;
     Py_RETURN_NONE;
 }
 
@@ -623,7 +623,7 @@ static PyMethodDef SubdocumentsEngine_methods[] = {
      doc_SubdocumentsEngine_workspace},
     {"contains", (PyCFunction)SubdocumentsEngine_contains, STRINGZILLA_METHOD_FLAGS, doc_SubdocumentsEngine_contains},
     {"counts", (PyCFunction)SubdocumentsEngine_counts, STRINGZILLA_METHOD_FLAGS, doc_SubdocumentsEngine_counts},
-    {"find", (PyCFunction)SubdocumentsEngine_find, STRINGZILLA_METHOD_FLAGS, doc_SubdocumentsEngine_find},
+    {"search", (PyCFunction)SubdocumentsEngine_search, STRINGZILLA_METHOD_FLAGS, doc_SubdocumentsEngine_search},
     {NULL, NULL, 0, NULL},
 };
 

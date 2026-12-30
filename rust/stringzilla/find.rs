@@ -130,24 +130,26 @@ where
     find(haystack, needle).is_some()
 }
 
-/// Finds the index of the first character in `haystack` that is also present in `needles`.
+/// Finds the index of the first byte in `haystack` that is also present in `byteset`.
 /// This function is particularly useful for parsing and tokenization tasks where a set of
-/// delimiter characters is used.
+/// delimiter bytes is used.
 ///
 /// # Arguments
 ///
 /// - `haystack`: The byte slice to search.
-/// - `needles`: The set of bytes to search for within the haystack.
+/// - `byteset`: The set of bytes to search for within the haystack.
 ///
 /// # Returns
 ///
 /// An `Option<usize>` representing the index of the first occurrence of any byte from
-/// `needles` within `haystack`, if found, otherwise `None`.
+/// `byteset` within `haystack`, if found, otherwise `None`.
 #[inline(always)]
-pub fn find_byteset<Haystack>(haystack: Haystack, needles: Byteset) -> Option<usize>
+pub fn find_byteset<Haystack, Set>(haystack: Haystack, byteset: Set) -> Option<usize>
 where
     Haystack: AsRef<[u8]>,
+    Set: Into<Byteset>,
 {
+    let byteset = byteset.into();
     let haystack_ref = haystack.as_ref();
     let haystack_pointer = haystack_ref.as_ptr() as _;
     let haystack_length = haystack_ref.len();
@@ -157,7 +159,7 @@ where
         sz_find_byteset_best(
             haystack_pointer,
             haystack_length,
-            &needles as *const _ as *const c_void,
+            &byteset as *const _ as *const c_void,
             &mut result,
             Capabilities::CPUS.bits(),
             core::ptr::null_mut(),
@@ -167,23 +169,25 @@ where
     if result.is_null() { None } else { Some(match_offset(result, haystack_pointer)) }
 }
 
-/// Finds the index of the last character in `haystack` that is also present in `needles`.
-/// This can be used to find the last occurrence of any character from a specified set,
+/// Finds the index of the last byte in `haystack` that is also present in `byteset`.
+/// This can be used to find the last occurrence of any byte from a specified set,
 /// useful in parsing scenarios such as finding the last delimiter in a string.
 ///
 /// # Arguments
 ///
 /// - `haystack`: The byte slice to search.
-/// - `needles`: The set of bytes to search for within the haystack.
+/// - `byteset`: The set of bytes to search for within the haystack.
 ///
 /// # Returns
 ///
 /// An `Option<usize>` representing the index of the last occurrence of any byte from
-/// `needles` within `haystack`, if found, otherwise `None`.
-pub fn rfind_byteset<Haystack>(haystack: Haystack, needles: Byteset) -> Option<usize>
+/// `byteset` within `haystack`, if found, otherwise `None`.
+pub fn rfind_byteset<Haystack, Set>(haystack: Haystack, byteset: Set) -> Option<usize>
 where
     Haystack: AsRef<[u8]>,
+    Set: Into<Byteset>,
 {
+    let byteset = byteset.into();
     let haystack_ref = haystack.as_ref();
     let haystack_pointer = haystack_ref.as_ptr() as _;
     let haystack_length = haystack_ref.len();
@@ -193,7 +197,7 @@ where
         sz_rfind_byteset_best(
             haystack_pointer,
             haystack_length,
-            &needles as *const _ as *const c_void,
+            &byteset as *const _ as *const c_void,
             &mut result,
             Capabilities::CPUS.bits(),
             core::ptr::null_mut(),
@@ -203,89 +207,46 @@ where
     if result.is_null() { None } else { Some(match_offset(result, haystack_pointer)) }
 }
 
-/// Finds the index of the first character in `haystack` that is also present in `needles`.
-/// This function is particularly useful for parsing and tokenization tasks where a set of
-/// delimiter characters is used.
+/// Finds the index of the first byte in `haystack` that is not present in `byteset`.
+/// This function is useful for skipping over a known set of bytes and finding the
+/// first byte that does not belong to that set.
 ///
 /// # Arguments
 ///
 /// - `haystack`: The byte slice to search.
-/// - `needles`: The set of bytes to search for within the haystack.
-///
-/// # Returns
-///
-/// An `Option<usize>` representing the index of the first occurrence of any byte from
-/// `needles` within `haystack`, if found, otherwise `None`.
-#[inline(always)]
-pub fn find_byte_from<Haystack, Needle>(haystack: Haystack, needles: Needle) -> Option<usize>
-where
-    Haystack: AsRef<[u8]>,
-    Needle: AsRef<[u8]>,
-{
-    find_byteset(haystack, Byteset::from(needles))
-}
-
-/// Finds the index of the last character in `haystack` that is also present in `needles`.
-/// This can be used to find the last occurrence of any character from a specified set,
-/// useful in parsing scenarios such as finding the last delimiter in a string.
-///
-/// # Arguments
-///
-/// - `haystack`: The byte slice to search.
-/// - `needles`: The set of bytes to search for within the haystack.
-///
-/// # Returns
-///
-/// An `Option<usize>` representing the index of the last occurrence of any byte from
-/// `needles` within `haystack`, if found, otherwise `None`.
-pub fn rfind_byte_from<Haystack, Needle>(haystack: Haystack, needles: Needle) -> Option<usize>
-where
-    Haystack: AsRef<[u8]>,
-    Needle: AsRef<[u8]>,
-{
-    rfind_byteset(haystack, Byteset::from(needles))
-}
-
-/// Finds the index of the first character in `haystack` that is not present in `needles`.
-/// This function is useful for skipping over a known set of characters and finding the
-/// first character that does not belong to that set.
-///
-/// # Arguments
-///
-/// - `haystack`: The byte slice to search.
-/// - `needles`: The set of bytes that should not be matched within the haystack.
+/// - `byteset`: The set of bytes that should not be matched within the haystack.
 ///
 /// # Returns
 ///
 /// An `Option<usize>` representing the index of the first occurrence of any byte not in
-/// `needles` within `haystack`, if found, otherwise `None`.
-pub fn find_byte_not_from<Haystack, Needle>(haystack: Haystack, needles: Needle) -> Option<usize>
+/// `byteset` within `haystack`, if found, otherwise `None`.
+pub fn find_not_byteset<Haystack, Set>(haystack: Haystack, byteset: Set) -> Option<usize>
 where
     Haystack: AsRef<[u8]>,
-    Needle: AsRef<[u8]>,
+    Set: Into<Byteset>,
 {
-    find_byteset(haystack, Byteset::from(needles).inverted())
+    find_byteset(haystack, byteset.into().inverted())
 }
 
-/// Finds the index of the last character in `haystack` that is not present in `needles`.
-/// Useful for text processing tasks such as trimming trailing characters that belong to
+/// Finds the index of the last byte in `haystack` that is not present in `byteset`.
+/// Useful for text processing tasks such as trimming trailing bytes that belong to
 /// a specified set.
 ///
 /// # Arguments
 ///
 /// - `haystack`: The byte slice to search.
-/// - `needles`: The set of bytes that should not be matched within the haystack.
+/// - `byteset`: The set of bytes that should not be matched within the haystack.
 ///
 /// # Returns
 ///
 /// An `Option<usize>` representing the index of the last occurrence of any byte not in
-/// `needles` within `haystack`, if found, otherwise `None`.
-pub fn rfind_byte_not_from<Haystack, Needle>(haystack: Haystack, needles: Needle) -> Option<usize>
+/// `byteset` within `haystack`, if found, otherwise `None`.
+pub fn rfind_not_byteset<Haystack, Set>(haystack: Haystack, byteset: Set) -> Option<usize>
 where
     Haystack: AsRef<[u8]>,
-    Needle: AsRef<[u8]>,
+    Set: Into<Byteset>,
 {
-    rfind_byteset(haystack, Byteset::from(needles).inverted())
+    rfind_byteset(haystack, byteset.into().inverted())
 }
 
 /// What a match or split iterator looks for; the iterator type picks the direction.
@@ -294,7 +255,7 @@ pub enum Matcher<'a> {
     /// An exact byte sequence.
     Substring(&'a [u8]),
     /// Any one byte of the set; invert the set to match the bytes outside it.
-    Bytes(Byteset),
+    Byteset(Byteset),
 }
 
 impl Matcher<'_> {
@@ -302,7 +263,7 @@ impl Matcher<'_> {
     pub fn find(&self, haystack: &[u8]) -> Option<usize> {
         match *self {
             Matcher::Substring(needle) => find(haystack, needle),
-            Matcher::Bytes(set) => find_byteset(haystack, set),
+            Matcher::Byteset(byteset) => find_byteset(haystack, byteset),
         }
     }
 
@@ -310,7 +271,7 @@ impl Matcher<'_> {
     pub fn rfind(&self, haystack: &[u8]) -> Option<usize> {
         match *self {
             Matcher::Substring(needle) => rfind(haystack, needle),
-            Matcher::Bytes(set) => rfind_byteset(haystack, set),
+            Matcher::Byteset(byteset) => rfind_byteset(haystack, byteset),
         }
     }
 
@@ -318,7 +279,7 @@ impl Matcher<'_> {
     pub fn width(&self) -> usize {
         match self {
             Matcher::Substring(needle) => needle.len(),
-            Matcher::Bytes(_) => 1,
+            Matcher::Byteset(_) => 1,
         }
     }
 }
@@ -583,7 +544,7 @@ where
     /// ```
     fn sz_rfind(&self, needle: Needle) -> Option<usize>;
 
-    /// Finds the index of the first character in `self` that is also present in `needles`.
+    /// Finds the index of the first byte in `self` that is also present in `byteset`.
     ///
     /// # Examples
     ///
@@ -591,11 +552,11 @@ where
     /// use stringzilla::StringZillableBinary;
     ///
     /// let haystack = "Hello, world!";
-    /// assert_eq!(haystack.sz_find_byte_from("aeiou".as_bytes()), Some(1));
+    /// assert_eq!(haystack.sz_find_byteset("aeiou".as_bytes()), Some(1));
     /// ```
-    fn sz_find_byte_from(&self, needles: Needle) -> Option<usize>;
+    fn sz_find_byteset(&self, byteset: Needle) -> Option<usize>;
 
-    /// Finds the index of the last character in `self` that is also present in `needles`.
+    /// Finds the index of the last byte in `self` that is also present in `byteset`.
     ///
     /// # Examples
     ///
@@ -603,11 +564,11 @@ where
     /// use stringzilla::StringZillableBinary;
     ///
     /// let haystack = "Hello, world!";
-    /// assert_eq!(haystack.sz_rfind_byte_from("aeiou".as_bytes()), Some(8));
+    /// assert_eq!(haystack.sz_rfind_byteset("aeiou".as_bytes()), Some(8));
     /// ```
-    fn sz_rfind_byte_from(&self, needles: Needle) -> Option<usize>;
+    fn sz_rfind_byteset(&self, byteset: Needle) -> Option<usize>;
 
-    /// Finds the index of the first character in `self` that is not present in `needles`.
+    /// Finds the index of the first byte in `self` that is not present in `byteset`.
     ///
     /// # Examples
     ///
@@ -615,11 +576,11 @@ where
     /// use stringzilla::StringZillableBinary;
     ///
     /// let haystack = "Hello, world!";
-    /// assert_eq!(haystack.sz_find_byte_not_from("aeiou".as_bytes()), Some(0));
+    /// assert_eq!(haystack.sz_find_not_byteset("aeiou".as_bytes()), Some(0));
     /// ```
-    fn sz_find_byte_not_from(&self, needles: Needle) -> Option<usize>;
+    fn sz_find_not_byteset(&self, byteset: Needle) -> Option<usize>;
 
-    /// Finds the index of the last character in `self` that is not present in `needles`.
+    /// Finds the index of the last byte in `self` that is not present in `byteset`.
     ///
     /// # Examples
     ///
@@ -627,9 +588,9 @@ where
     /// use stringzilla::StringZillableBinary;
     ///
     /// let haystack = "Hello, world!";
-    /// assert_eq!(haystack.sz_rfind_byte_not_from("aeiou".as_bytes()), Some(12));
+    /// assert_eq!(haystack.sz_rfind_not_byteset("aeiou".as_bytes()), Some(12));
     /// ```
-    fn sz_rfind_byte_not_from(&self, needles: Needle) -> Option<usize>;
+    fn sz_rfind_not_byteset(&self, byteset: Needle) -> Option<usize>;
 
     /// Returns an iterator over all non-overlapping matches of the given `needle` in `self`.
     ///
@@ -710,11 +671,11 @@ where
     fn sz_rsplits(&'a self, needle: &'a Needle) -> RFindSplits<'a>;
 
     /// Returns an iterator over all non-overlapping matches of any of the bytes in
-    /// `needles` within `self`.
+    /// `byteset` within `self`.
     ///
     /// # Arguments
     ///
-    /// - `needles`: The set of bytes to search for within `self`.
+    /// - `byteset`: The set of bytes to search for within `self`.
     ///
     /// # Examples
     ///
@@ -722,18 +683,18 @@ where
     /// use stringzilla::StringZillableBinary;
     ///
     /// let haystack = b"Hello, world!";
-    /// let needles = b"aeiou";
-    /// let matches: Vec<&[u8]> = haystack.sz_find_first_of(needles).collect();
+    /// let byteset = b"aeiou";
+    /// let matches: Vec<&[u8]> = haystack.sz_matches_byteset(byteset).collect();
     /// assert_eq!(matches, vec![b"e", b"o", b"o"]);
     /// ```
-    fn sz_find_first_of(&'a self, needles: &'a Needle) -> FindMatches<'a>;
+    fn sz_matches_byteset(&'a self, byteset: &'a Needle) -> FindMatches<'a>;
 
-    /// Returns an iterator over all non-overlapping matches of any of the bytes in `needles` within
+    /// Returns an iterator over all non-overlapping matches of any of the bytes in `byteset` within
     /// `self`, searching from the end.
     ///
     /// # Arguments
     ///
-    /// - `needles`: The set of bytes to search for within `self`.
+    /// - `byteset`: The set of bytes to search for within `self`.
     ///
     /// # Examples
     ///
@@ -741,18 +702,18 @@ where
     /// use stringzilla::StringZillableBinary;
     ///
     /// let haystack = b"Hello, world!";
-    /// let needles = b"aeiou";
-    /// let matches: Vec<&[u8]> = haystack.sz_find_last_of(needles).collect();
+    /// let byteset = b"aeiou";
+    /// let matches: Vec<&[u8]> = haystack.sz_rmatches_byteset(byteset).collect();
     /// assert_eq!(matches, vec![b"o", b"o", b"e"]);
     /// ```
-    fn sz_find_last_of(&'a self, needles: &'a Needle) -> RFindMatches<'a>;
+    fn sz_rmatches_byteset(&'a self, byteset: &'a Needle) -> RFindMatches<'a>;
 
     /// Returns an iterator over all non-overlapping matches of any byte not in
-    /// `needles` within `self`.
+    /// `byteset` within `self`.
     ///
     /// # Arguments
     ///
-    /// - `needles`: The set of bytes that should not be matched within `self`.
+    /// - `byteset`: The set of bytes that should not be matched within `self`.
     ///
     /// # Examples
     ///
@@ -760,18 +721,18 @@ where
     /// use stringzilla::StringZillableBinary;
     ///
     /// let haystack = b"Hello, world!";
-    /// let needles = b"aeiou";
-    /// let matches: Vec<&[u8]> = haystack.sz_find_first_not_of(needles).collect();
+    /// let byteset = b"aeiou";
+    /// let matches: Vec<&[u8]> = haystack.sz_matches_not_byteset(byteset).collect();
     /// assert_eq!(matches, vec![b"H", b"l", b"l", b",", b" ", b"w", b"r", b"l", b"d", b"!"]);
     /// ```
-    fn sz_find_first_not_of(&'a self, needles: &'a Needle) -> FindMatches<'a>;
+    fn sz_matches_not_byteset(&'a self, byteset: &'a Needle) -> FindMatches<'a>;
 
-    /// Returns an iterator over all non-overlapping matches of any byte not in `needles` within
+    /// Returns an iterator over all non-overlapping matches of any byte not in `byteset` within
     /// `self`, searching from the end.
     ///
     /// # Arguments
     ///
-    /// - `needles`: The set of bytes that should not be matched within `self`.
+    /// - `byteset`: The set of bytes that should not be matched within `self`.
     ///
     /// # Examples
     ///
@@ -779,11 +740,11 @@ where
     /// use stringzilla::StringZillableBinary;
     ///
     /// let haystack = b"Hello, world!";
-    /// let needles = b"aeiou";
-    /// let matches: Vec<&[u8]> = haystack.sz_find_last_not_of(needles).collect();
+    /// let byteset = b"aeiou";
+    /// let matches: Vec<&[u8]> = haystack.sz_rmatches_not_byteset(byteset).collect();
     /// assert_eq!(matches, vec![b"!", b"d", b"l", b"r", b"w", b" ", b",", b"l", b"l", b"H"]);
     /// ```
-    fn sz_find_last_not_of(&'a self, needles: &'a Needle) -> RFindMatches<'a>;
+    fn sz_rmatches_not_byteset(&'a self, byteset: &'a Needle) -> RFindMatches<'a>;
 }
 
 impl<'a, Source, Needle> StringZillableBinary<'a, Needle> for Source
@@ -799,20 +760,20 @@ where
         rfind(self, needle)
     }
 
-    fn sz_find_byte_from(&self, needles: Needle) -> Option<usize> {
-        find_byte_from(self, needles)
+    fn sz_find_byteset(&self, byteset: Needle) -> Option<usize> {
+        find_byteset(self, byteset)
     }
 
-    fn sz_rfind_byte_from(&self, needles: Needle) -> Option<usize> {
-        rfind_byte_from(self, needles)
+    fn sz_rfind_byteset(&self, byteset: Needle) -> Option<usize> {
+        rfind_byteset(self, byteset)
     }
 
-    fn sz_find_byte_not_from(&self, needles: Needle) -> Option<usize> {
-        find_byte_not_from(self, needles)
+    fn sz_find_not_byteset(&self, byteset: Needle) -> Option<usize> {
+        find_not_byteset(self, byteset)
     }
 
-    fn sz_rfind_byte_not_from(&self, needles: Needle) -> Option<usize> {
-        rfind_byte_not_from(self, needles)
+    fn sz_rfind_not_byteset(&self, byteset: Needle) -> Option<usize> {
+        rfind_not_byteset(self, byteset)
     }
 
     fn sz_matches(&'a self, needle: &'a Needle) -> FindMatches<'a> {
@@ -831,20 +792,20 @@ where
         RFindSplits::new(self.as_ref(), Matcher::Substring(needle.as_ref()))
     }
 
-    fn sz_find_first_of(&'a self, needles: &'a Needle) -> FindMatches<'a> {
-        FindMatches::new(self.as_ref(), Matcher::Bytes(Byteset::from(needles)))
+    fn sz_matches_byteset(&'a self, byteset: &'a Needle) -> FindMatches<'a> {
+        FindMatches::new(self.as_ref(), Matcher::Byteset(Byteset::from(byteset)))
     }
 
-    fn sz_find_last_of(&'a self, needles: &'a Needle) -> RFindMatches<'a> {
-        RFindMatches::new(self.as_ref(), Matcher::Bytes(Byteset::from(needles)))
+    fn sz_rmatches_byteset(&'a self, byteset: &'a Needle) -> RFindMatches<'a> {
+        RFindMatches::new(self.as_ref(), Matcher::Byteset(Byteset::from(byteset)))
     }
 
-    fn sz_find_first_not_of(&'a self, needles: &'a Needle) -> FindMatches<'a> {
-        FindMatches::new(self.as_ref(), Matcher::Bytes(Byteset::from(needles).inverted()))
+    fn sz_matches_not_byteset(&'a self, byteset: &'a Needle) -> FindMatches<'a> {
+        FindMatches::new(self.as_ref(), Matcher::Byteset(Byteset::from(byteset).inverted()))
     }
 
-    fn sz_find_last_not_of(&'a self, needles: &'a Needle) -> RFindMatches<'a> {
-        RFindMatches::new(self.as_ref(), Matcher::Bytes(Byteset::from(needles).inverted()))
+    fn sz_rmatches_not_byteset(&'a self, byteset: &'a Needle) -> RFindMatches<'a> {
+        RFindMatches::new(self.as_ref(), Matcher::Byteset(Byteset::from(byteset).inverted()))
     }
 }
 
@@ -873,26 +834,26 @@ mod tests {
         let world_string = String::from("world");
         assert_eq!(my_string.sz_find(&world_string), Some(7));
         assert_eq!(my_string.sz_rfind(&world_string), Some(7));
-        assert_eq!(my_string.sz_find_byte_from(&world_string), Some(2));
-        assert_eq!(my_string.sz_rfind_byte_from(&world_string), Some(11));
-        assert_eq!(my_string.sz_find_byte_not_from(&world_string), Some(0));
-        assert_eq!(my_string.sz_rfind_byte_not_from(&world_string), Some(12));
+        assert_eq!(my_string.sz_find_byteset(&world_string), Some(2));
+        assert_eq!(my_string.sz_rfind_byteset(&world_string), Some(11));
+        assert_eq!(my_string.sz_find_not_byteset(&world_string), Some(0));
+        assert_eq!(my_string.sz_rfind_not_byteset(&world_string), Some(12));
 
         // Use the generic function with a &str
         assert_eq!(my_str.sz_find("world"), Some(7));
         assert_eq!(my_str.sz_rfind("world"), Some(7));
-        assert_eq!(my_str.sz_find_byte_from("world"), Some(2));
-        assert_eq!(my_str.sz_rfind_byte_from("world"), Some(11));
-        assert_eq!(my_str.sz_find_byte_not_from("world"), Some(0));
-        assert_eq!(my_str.sz_rfind_byte_not_from("world"), Some(12));
+        assert_eq!(my_str.sz_find_byteset("world"), Some(2));
+        assert_eq!(my_str.sz_rfind_byteset("world"), Some(11));
+        assert_eq!(my_str.sz_find_not_byteset("world"), Some(0));
+        assert_eq!(my_str.sz_rfind_not_byteset("world"), Some(12));
 
         // Use the generic function with a Cow<'_, str>
         assert_eq!(my_cow_str.as_ref().sz_find("world"), Some(7));
         assert_eq!(my_cow_str.as_ref().sz_rfind("world"), Some(7));
-        assert_eq!(my_cow_str.as_ref().sz_find_byte_from("world"), Some(2));
-        assert_eq!(my_cow_str.as_ref().sz_rfind_byte_from("world"), Some(11));
-        assert_eq!(my_cow_str.as_ref().sz_find_byte_not_from("world"), Some(0));
-        assert_eq!(my_cow_str.as_ref().sz_rfind_byte_not_from("world"), Some(12));
+        assert_eq!(my_cow_str.as_ref().sz_find_byteset("world"), Some(2));
+        assert_eq!(my_cow_str.as_ref().sz_rfind_byteset("world"), Some(11));
+        assert_eq!(my_cow_str.as_ref().sz_find_not_byteset("world"), Some(0));
+        assert_eq!(my_cow_str.as_ref().sz_rfind_not_byteset("world"), Some(12));
     }
 
     #[test]
@@ -1027,7 +988,7 @@ mod tests {
         // Byteset matcher (split on any of ",;"): adjacent delimiters yield empties under
         // the KEEP default.
         let haystack = b",a;;b,";
-        let separators = Matcher::Bytes(Byteset::from(b",;"));
+        let separators = Matcher::Byteset(Byteset::from(b",;"));
         let kept: Vec<_> = FindSplits::new(haystack, separators).collect();
         assert_eq!(kept, vec![&b""[..], b"a", &b""[..], b"b", &b""[..]]);
         let nonempty: Vec<_> = FindSplits::new(haystack, separators).skip_empty().collect();
@@ -1057,66 +1018,66 @@ mod tests {
     }
 
     #[test]
-    fn sz_find_first_of_yields_each_byte_in_the_set() {
+    fn sz_matches_byteset_yield_each_byte_in_the_set() {
         let haystack = b"hello world";
-        let needles = b"or";
-        let matches: Vec<_> = haystack.sz_find_first_of(needles).collect();
+        let byteset = b"or";
+        let matches: Vec<_> = haystack.sz_matches_byteset(byteset).collect();
         assert_eq!(matches, vec![b"o", b"o", b"r"]);
     }
 
     #[test]
-    fn sz_find_last_of_yields_each_byte_in_the_set_from_the_end() {
+    fn sz_rmatches_byteset_yield_each_byte_in_the_set_from_the_end() {
         let haystack = b"hello world";
-        let needles = b"or";
-        let matches: Vec<_> = haystack.sz_find_last_of(needles).collect();
+        let byteset = b"or";
+        let matches: Vec<_> = haystack.sz_rmatches_byteset(byteset).collect();
         assert_eq!(matches, vec![b"r", b"o", b"o"]);
     }
 
     #[test]
-    fn sz_find_first_not_of_yields_each_byte_outside_the_set() {
+    fn sz_matches_not_byteset_yield_each_byte_outside_the_set() {
         let haystack = b"aabbbcccd";
-        let needles = b"ab";
-        let matches: Vec<_> = haystack.sz_find_first_not_of(needles).collect();
+        let byteset = b"ab";
+        let matches: Vec<_> = haystack.sz_matches_not_byteset(byteset).collect();
         assert_eq!(matches, vec![b"c", b"c", b"c", b"d"]);
     }
 
     #[test]
-    fn sz_find_last_not_of_yields_each_byte_outside_the_set_from_the_end() {
+    fn sz_rmatches_not_byteset_yield_each_byte_outside_the_set_from_the_end() {
         let haystack = b"aabbbcccd";
-        let needles = b"cd";
-        let matches: Vec<_> = haystack.sz_find_last_not_of(needles).collect();
+        let byteset = b"cd";
+        let matches: Vec<_> = haystack.sz_rmatches_not_byteset(byteset).collect();
         assert_eq!(matches, vec![b"b", b"b", b"b", b"a", b"a"]);
     }
 
     #[test]
-    fn sz_find_first_of_an_empty_set_yields_nothing() {
+    fn sz_matches_byteset_of_an_empty_set_yield_nothing() {
         let haystack = b"hello world";
-        let needles = b"";
-        let matches: Vec<_> = haystack.sz_find_first_of(needles).collect();
+        let byteset = b"";
+        let matches: Vec<_> = haystack.sz_matches_byteset(byteset).collect();
         assert_eq!(matches, Vec::<&[u8]>::new());
     }
 
     #[test]
-    fn sz_find_last_of_in_an_empty_haystack_yields_nothing() {
+    fn sz_rmatches_byteset_in_an_empty_haystack_yield_nothing() {
         let haystack = b"";
-        let needles = b"abc";
-        let matches: Vec<_> = haystack.sz_find_last_of(needles).collect();
+        let byteset = b"abc";
+        let matches: Vec<_> = haystack.sz_rmatches_byteset(byteset).collect();
         assert_eq!(matches, Vec::<&[u8]>::new());
     }
 
     #[test]
-    fn sz_find_first_not_of_yields_nothing_when_every_byte_is_in_the_set() {
+    fn sz_matches_not_byteset_yield_nothing_when_every_byte_is_in_the_set() {
         let haystack = b"aaabbbccc";
-        let needles = b"abc";
-        let matches: Vec<_> = haystack.sz_find_first_not_of(needles).collect();
+        let byteset = b"abc";
+        let matches: Vec<_> = haystack.sz_matches_not_byteset(byteset).collect();
         assert_eq!(matches, Vec::<&[u8]>::new());
     }
 
     #[test]
-    fn sz_find_last_not_of_yields_every_byte_when_none_is_in_the_set() {
+    fn sz_rmatches_not_byteset_yield_every_byte_when_none_is_in_the_set() {
         let haystack = b"hello world";
-        let needles = b"xyz";
-        let matches: Vec<_> = haystack.sz_find_last_not_of(needles).collect();
+        let byteset = b"xyz";
+        let matches: Vec<_> = haystack.sz_rmatches_not_byteset(byteset).collect();
         assert_eq!(matches, vec![b"d", b"l", b"r", b"o", b"w", b" ", b"o", b"l", b"l", b"e", b"h"]);
     }
 

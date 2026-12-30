@@ -381,22 +381,22 @@ def test_strip_matches_str_strip():
     assert native_whitespace.strip() == str(sz.strip(big_whitespace))
     assert native_whitespace.strip() == str(big_whitespace.strip())
 
-    # Test with custom character set
+    # Test with a custom byteset, by position and by name
     native_custom = "aaabbbhello worldcccaaa"
     big_custom = String(native_custom)
-    chars = "abc"
+    byteset = "abc"
 
-    # Test lstrip with custom chars
-    assert native_custom.lstrip(chars) == str(sz.lstrip(big_custom, chars))
-    assert native_custom.lstrip(chars) == str(big_custom.lstrip(chars))
+    # Test lstrip with a custom byteset
+    assert native_custom.lstrip(byteset) == str(sz.lstrip(big_custom, byteset))
+    assert native_custom.lstrip(byteset) == str(big_custom.lstrip(byteset=byteset))
 
-    # Test rstrip with custom chars
-    assert native_custom.rstrip(chars) == str(sz.rstrip(big_custom, chars))
-    assert native_custom.rstrip(chars) == str(big_custom.rstrip(chars))
+    # Test rstrip with a custom byteset
+    assert native_custom.rstrip(byteset) == str(sz.rstrip(big_custom, byteset))
+    assert native_custom.rstrip(byteset) == str(big_custom.rstrip(byteset=byteset))
 
-    # Test strip with custom chars
-    assert native_custom.strip(chars) == str(sz.strip(big_custom, chars))
-    assert native_custom.strip(chars) == str(big_custom.strip(chars))
+    # Test strip with a custom byteset
+    assert native_custom.strip(byteset) == str(sz.strip(big_custom, byteset=byteset))
+    assert native_custom.strip(byteset) == str(big_custom.strip(byteset))
 
     # Test edge cases
     # Empty string
@@ -902,7 +902,7 @@ OUT_OF_RANGE_SEEDS = [-1, 2**70]
 `sample`/`shuffled`, which must raise a catchable exception rather than abort the interpreter."""
 
 
-STARTSWITH_ENDSWITH_BOUNDS = [-10, -2, 0, 2, 5, 6, 10**7, -(10**7)]
+STARTS_WITH_ENDS_WITH_BOUNDS = [-10, -2, 0, 2, 5, 6, 10**7, -(10**7)]
 
 
 TRANSLATE_DEGENERATE_STARTS = [0, 3, 100, -3, 10**6]
@@ -930,23 +930,23 @@ def test_empty_needle_is_in_every_string(haystack):
     assert ("" in String(haystack)) == ("" in haystack) == True  # noqa: E712
 
 
-@pytest.mark.parametrize("start", STARTSWITH_ENDSWITH_BOUNDS)
-def test_startswith_endswith_match_str_on_degenerate_windows(start):
-    """startswith/endswith mirror CPython across negative/huge/inverted windows."""
+@pytest.mark.parametrize("start", STARTS_WITH_ENDS_WITH_BOUNDS)
+def test_starts_with_ends_with_match_str_on_degenerate_windows(start):
+    """starts_with/ends_with mirror CPython across negative/huge/inverted windows."""
     haystack = "hello"
-    assert sz.startswith(haystack, "lo", start) == haystack.startswith("lo", start)
-    assert sz.endswith(haystack, "lo", start) == haystack.endswith("lo", start)
+    assert sz.starts_with(haystack, "lo", start) == haystack.startswith("lo", start)
+    assert sz.ends_with(haystack, "lo", start) == haystack.endswith("lo", start)
 
 
 @pytest.mark.parametrize(
     ("sz_func", "native_method", "haystack", "needle"),
     [
-        (sz.startswith, "startswith", b"\x00x", b"\x00y"),
-        (sz.endswith, "endswith", b"ab\x00cd", b"\x00ZZ"),
+        (sz.starts_with, "startswith", b"\x00x", b"\x00y"),
+        (sz.ends_with, "endswith", b"ab\x00cd", b"\x00ZZ"),
     ],
-    ids=["startswith-embedded_nul", "endswith-embedded_nul"],
+    ids=["starts_with-embedded_nul", "ends_with-embedded_nul"],
 )
-def test_startswith_endswith_compare_past_nul_bytes(sz_func, native_method, haystack, needle):
+def test_starts_with_ends_with_compare_past_nul_bytes(sz_func, native_method, haystack, needle):
     """Comparison must not stop at an embedded NUL byte."""
     assert sz_func(haystack, needle) == getattr(haystack, native_method)(needle) == False  # noqa: E712
 
@@ -999,13 +999,13 @@ def test_unexpected_keyword_raises_type_error(call):
     [
         (lambda strings: list(strings.shuffled()), []),
         (lambda strings: list(strings.sorted()), []),
-        (lambda strings: tuple(strings.argsort()), ()),
+        (lambda strings: tuple(strings.sort_order()), ()),
         (lambda strings: list(strings.sample(5)), []),
     ],
-    ids=["shuffled", "sorted", "argsort", "sample"],
+    ids=["shuffled", "sorted", "sort_order", "sample"],
 )
 def test_empty_strings_reorder_to_empty(operation, expected):
-    """sample/shuffled/sorted on an empty Strings return empty, consistent with argsort()."""
+    """sample/shuffled/sorted on an empty Strings return empty, consistent with sort_order()."""
     empty = String("").split(",", skip_empty=True)
     assert len(empty) == 0
     assert operation(empty) == expected
@@ -1842,9 +1842,9 @@ def test_strings_translate_matches_bytes_translate():
     for vendor, gpu in enabled_gpus.items():
         stream = getattr(sz.Stream, vendor)(0)
         # The second copy gathers on the device, from the tape the first placed in its memory.
-        tape = Strings(texts).copy(gpu, stream=stream).copy(gpu, stream=stream)
+        tape = Strings(texts).to_tape(gpu, stream=stream).to_tape(gpu, stream=stream)
         translated = tape.translate(table, capabilities=gpu, stream=stream)
-        sz.synchronize(gpu, stream)
+        sz.stream_synchronize(gpu, stream)
         assert [bytes(text) for text in translated] == expected
         with pytest.raises(BufferError):
             Strings(texts).translate(table, capabilities=gpu, stream=stream)
@@ -1888,17 +1888,17 @@ def test_strings_find_matches_bytes_find(backend_results, needle: str):
 
 @pytest.mark.parametrize("seed_value", SEED_VALUES)
 def test_strings_hashes_match_hash(backend_results, seed_value: int):
-    """`Strings.hashes(seed)` returns `sz.hash(text, seed)` for every string, over every kind of tape, and
+    """`Strings.hash(seed)` returns `sz.hash(text, seed)` for every string, over every kind of tape, and
     writes the same into `out`."""
     for strings, texts in column_sources(COLUMN_TEXTS):
         expected = tuple(sz.hash(text, seed_value) for text in texts)
         results = backend_results(
-            lambda capabilities, strings=strings: strings.hashes(seed_value, capabilities=capabilities)
+            lambda capabilities, strings=strings: strings.hash(seed_value, capabilities=capabilities)
         )
         assert_backends_agree(results, oracle=expected, format_inputs=lambda: f"seed={seed_value}")
         if numpy_available:
             out = np.zeros(len(strings), dtype=np.uint64)
-            assert strings.hashes(seed=seed_value, out=out) is out
+            assert strings.hash(seed=seed_value, out=out) is out
             assert tuple(out.tolist()) == expected
 
 
@@ -2230,9 +2230,9 @@ def test_escape_and_unescape_agree_across_backends(backend_results, kind: str):
     strings = Strings(texts)
 
     def escape_and_back(capabilities, stream=None):
-        escaped = strings.copy(capabilities, stream=stream).escape(kind, capabilities=capabilities, stream=stream)
+        escaped = strings.to_tape(capabilities, stream=stream).escape(kind, capabilities=capabilities, stream=stream)
         unescaped = escaped.unescape(kind, capabilities=capabilities, stream=stream)
-        sz.synchronize(capabilities, stream)
+        sz.stream_synchronize(capabilities, stream)
         return [bytes(text) for text in escaped], [str(text) for text in unescaped]
 
     results = backend_results(escape_and_back)

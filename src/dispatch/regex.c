@@ -338,7 +338,7 @@ static sz_capability_kernels_t const *sz_regex_counts_capabilities(void) {
     return STRINGZILLA_FAMILY_REGEX ? lists : sz_left_out_kernels_;
 }
 
-static sz_capability_kernels_t const *sz_regex_find_capabilities(void) {
+static sz_capability_kernels_t const *sz_regex_search_capabilities(void) {
     enum {
         above_k = (sz_cap_serial_k | sz_cap_haswell_k * STRINGZILLA_TARGET_HASWELL |
                    sz_cap_icelake_k * STRINGZILLA_TARGET_ICELAKE | sz_cap_neon_k * STRINGZILLA_TARGET_NEON |
@@ -348,18 +348,18 @@ static sz_capability_kernels_t const *sz_regex_find_capabilities(void) {
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
-        above_k & ~(sz_cap_serial_k * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_regex_find_serial,
+        above_k & ~(sz_cap_serial_k * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_regex_search_serial,
 #if STRINGZILLA_TARGET_HASWELL
-        above_k & ~(sz_cap_haswell_k * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_regex_find_haswell,
+        above_k & ~(sz_cap_haswell_k * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_regex_search_haswell,
 #endif
 #if STRINGZILLA_TARGET_ICELAKE
-        above_k & ~(sz_cap_icelake_k * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_regex_find_icelake,
+        above_k & ~(sz_cap_icelake_k * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_regex_search_icelake,
 #endif
 #if STRINGZILLA_TARGET_NEON
-        above_k & ~(sz_cap_neon_k * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_regex_find_neon,
+        above_k & ~(sz_cap_neon_k * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_regex_search_neon,
 #endif
 #if STRINGZILLA_TARGET_POWERVSX
-        above_k & ~(sz_cap_powervsx_k * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_regex_find_powervsx,
+        above_k & ~(sz_cap_powervsx_k * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_regex_search_powervsx,
 #endif
     };
     enum {
@@ -372,15 +372,15 @@ static sz_capability_kernels_t const *sz_regex_find_capabilities(void) {
     static sz_kernel_punned_t const cuda[] = {
         STRINGZILLA_NULL,
 #if STRINGZILLA_TARGET_CUDA
-        cuda_above_k & ~((sz_cap_cuda_k >> 48) * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_regex_find_cuda,
+        cuda_above_k & ~((sz_cap_cuda_k >> 48) * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_regex_search_cuda,
 #endif
 #if STRINGZILLA_TARGET_AMPERE
         cuda_above_k & ~((sz_cap_ampere_k >> 48) * 2 - 1) ? STRINGZILLA_NULL
-                                                          : (sz_kernel_punned_t)&sz_regex_find_ampere,
+                                                          : (sz_kernel_punned_t)&sz_regex_search_ampere,
 #endif
 #if STRINGZILLA_TARGET_HOPPER
         cuda_above_k & ~((sz_cap_hopper_k >> 48) * 2 - 1) ? STRINGZILLA_NULL
-                                                          : (sz_kernel_punned_t)&sz_regex_find_hopper,
+                                                          : (sz_kernel_punned_t)&sz_regex_search_hopper,
 #endif
     };
     enum {
@@ -390,7 +390,7 @@ static sz_capability_kernels_t const *sz_regex_find_capabilities(void) {
     static sz_kernel_punned_t const rocm[] = {
         STRINGZILLA_NULL,
 #if STRINGZILLA_TARGET_ROCM
-        rocm_above_k & ~((sz_cap_rocm_k >> 48) * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_regex_find_rocm,
+        rocm_above_k & ~((sz_cap_rocm_k >> 48) * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_regex_search_rocm,
 #endif
     };
     enum {
@@ -400,7 +400,8 @@ static sz_capability_kernels_t const *sz_regex_find_capabilities(void) {
     static sz_kernel_punned_t const metal[] = {
         STRINGZILLA_NULL,
 #if STRINGZILLA_TARGET_METAL
-        metal_above_k & ~((sz_cap_metal_k >> 48) * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_regex_find_metal,
+        metal_above_k & ~((sz_cap_metal_k >> 48) * 2 - 1) ? STRINGZILLA_NULL
+                                                          : (sz_kernel_punned_t)&sz_regex_search_metal,
 #endif
     };
     static sz_capability_kernels_t const lists[sz_capability_groups_k] = {
@@ -618,12 +619,12 @@ STRINGZILLA_API sz_status_t sz_regex_counts(sz_regex_engine_t const *engine, sz_
                   : sz_kernel_miss_(lists);
 }
 
-STRINGZILLA_API sz_status_t sz_regex_find(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                          sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                          sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
-                                          sz_stream_t stream) {
-    sz_capability_kernels_t const *lists = sz_regex_find_capabilities();
-    sz_kernel_regex_find_t const kernel = (sz_kernel_regex_find_t)sz_kernel_pick_(engine->capability, lists);
+STRINGZILLA_API sz_status_t sz_regex_search(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                            sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                            sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                            sz_stream_t stream) {
+    sz_capability_kernels_t const *lists = sz_regex_search_capabilities();
+    sz_kernel_regex_search_t const kernel = (sz_kernel_regex_search_t)sz_kernel_pick_(engine->capability, lists);
     return kernel ? kernel(engine, haystacks, matches, matches_capacity, matches_offsets, overflow, workspace,
                            workspace_bytes, stream)
                   : sz_kernel_miss_(lists);
@@ -658,7 +659,7 @@ STRINGZILLA_API sz_status_t sz_regex_find_kernel(sz_kernel_kind_t kind, sz_capab
     case sz_kernel_regex_engine_init_k: lists = sz_regex_engine_init_capabilities(); break;
     case sz_kernel_regex_contains_k: lists = sz_regex_contains_capabilities(); break;
     case sz_kernel_regex_counts_k: lists = sz_regex_counts_capabilities(); break;
-    case sz_kernel_regex_find_k: lists = sz_regex_find_capabilities(); break;
+    case sz_kernel_regex_search_k: lists = sz_regex_search_capabilities(); break;
     case sz_kernel_regex_replace_k: lists = sz_regex_replace_capabilities(); break;
     case sz_kernel_regex_extract_k: lists = sz_regex_extract_capabilities(); break;
     case sz_kernel_regex_workspace_k: lists = sz_regex_workspace_capabilities(); break;

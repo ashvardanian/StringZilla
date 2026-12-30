@@ -10,75 +10,78 @@ package sz
 import "C"
 import "unsafe"
 
-// Contains reports whether `substr` is within `str`.
+// Contains reports whether `needle` is within `haystack`.
 // https://pkg.go.dev/strings#Contains
-func Contains(str string, substr string) bool {
-	if len(substr) == 0 {
+func Contains(haystack string, needle string) bool {
+	if len(needle) == 0 {
 		return true
 	}
-	strPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(str)))
-	strLen := len(str)
-	substrPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(substr)))
-	substrLen := len(substr)
+	haystackPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(haystack)))
+	haystackLen := len(haystack)
+	needlePtr := (*C.char)(unsafe.Pointer(unsafe.StringData(needle)))
+	needleLen := len(needle)
 	var matchPtr C.sz_cptr_t
-	check(C.sz_find_best(strPtr, C.sz_size_t(strLen), substrPtr, C.sz_size_t(substrLen), &matchPtr, C.sz_cap_cpus_k, nil))
+	check(C.sz_find_best(haystackPtr, C.sz_size_t(haystackLen), needlePtr, C.sz_size_t(needleLen), &matchPtr,
+		C.sz_cap_cpus_k, nil))
 	return matchPtr != nil
 }
 
-// Index returns the index of the first instance of `substr` in `str`, or -1 if `substr`
+// Find returns the index of the first instance of `needle` in `haystack`, or -1 if `needle`
 // is not present.
 // https://pkg.go.dev/strings#Index
-func Index(str string, substr string) int64 {
-	substrLen := len(substr)
-	if substrLen == 0 {
+func Find(haystack string, needle string) int64 {
+	needleLen := len(needle)
+	if needleLen == 0 {
 		return 0
 	}
-	strPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(str)))
-	strLen := len(str)
-	substrPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(substr)))
+	haystackPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(haystack)))
+	haystackLen := len(haystack)
+	needlePtr := (*C.char)(unsafe.Pointer(unsafe.StringData(needle)))
 	var matchPtr C.sz_cptr_t
-	check(C.sz_find_best(strPtr, C.sz_size_t(strLen), substrPtr, C.sz_size_t(substrLen), &matchPtr, C.sz_cap_cpus_k, nil))
-	return offsetFrom(strPtr, matchPtr)
+	check(C.sz_find_best(haystackPtr, C.sz_size_t(haystackLen), needlePtr, C.sz_size_t(needleLen), &matchPtr,
+		C.sz_cap_cpus_k, nil))
+	return offsetFrom(haystackPtr, matchPtr)
 }
 
-// LastIndex returns the index of the last instance of `substr` in `str`, or -1 if `substr`
+// RFind returns the index of the last instance of `needle` in `haystack`, or -1 if `needle`
 // is not present.
 // https://pkg.go.dev/strings#LastIndex
-func LastIndex(str string, substr string) int64 {
-	substrLen := len(substr)
-	strLen := int64(len(str))
-	if substrLen == 0 {
-		return strLen
+func RFind(haystack string, needle string) int64 {
+	needleLen := len(needle)
+	haystackLen := int64(len(haystack))
+	if needleLen == 0 {
+		return haystackLen
 	}
-	strPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(str)))
-	substrPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(substr)))
+	haystackPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(haystack)))
+	needlePtr := (*C.char)(unsafe.Pointer(unsafe.StringData(needle)))
 	var matchPtr C.sz_cptr_t
-	check(C.sz_rfind_best(strPtr, C.sz_size_t(strLen), substrPtr, C.sz_size_t(substrLen), &matchPtr, C.sz_cap_cpus_k, nil))
-	return offsetFrom(strPtr, matchPtr)
+	check(C.sz_rfind_best(haystackPtr, C.sz_size_t(haystackLen), needlePtr, C.sz_size_t(needleLen), &matchPtr,
+		C.sz_cap_cpus_k, nil))
+	return offsetFrom(haystackPtr, matchPtr)
 }
 
-// IndexByte returns the index of the first instance of a byte in `str`, or -1 if a byte
+// FindByte returns the index of the first instance of a byte in `haystack`, or -1 if a byte
 // is not present.
 // https://pkg.go.dev/strings#IndexByte
-func IndexByte(str string, c byte) int64 {
-	strPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(str)))
-	strLen := len(str)
-	cPtr := (*C.char)(unsafe.Pointer(&c))
+func FindByte(haystack string, needle byte) int64 {
+	haystackPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(haystack)))
+	haystackLen := len(haystack)
+	needlePtr := (*C.char)(unsafe.Pointer(&needle))
 	var matchPtr C.sz_cptr_t
-	check(C.sz_find_byte_best(strPtr, C.sz_size_t(strLen), cPtr, &matchPtr, C.sz_cap_cpus_k, nil))
-	return offsetFrom(strPtr, matchPtr)
+	check(C.sz_find_byte_best(haystackPtr, C.sz_size_t(haystackLen), needlePtr, &matchPtr, C.sz_cap_cpus_k, nil))
+	return offsetFrom(haystackPtr, matchPtr)
 }
 
-// LastIndexByte returns the index of the last instance of a byte in `str`, or -1 if a byte
+// RFindByte returns the index of the last instance of a byte in `haystack`, or -1 if a byte
 // is not present.
 // https://pkg.go.dev/strings#LastIndexByte
-func LastIndexByte(str string, c byte) int64 {
-	strPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(str)))
-	strLen := len(str)
-	cPtr := (*C.char)(unsafe.Pointer(&c))
+func RFindByte(haystack string, needle byte) int64 {
+	haystackPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(haystack)))
+	haystackLen := len(haystack)
+	needlePtr := (*C.char)(unsafe.Pointer(&needle))
 	var matchPtr C.sz_cptr_t
-	check(C.sz_rfind_byte_best(strPtr, C.sz_size_t(strLen), cPtr, &matchPtr, C.sz_cap_cpus_k, nil))
-	return offsetFrom(strPtr, matchPtr)
+	check(C.sz_rfind_byte_best(haystackPtr, C.sz_size_t(haystackLen), needlePtr, &matchPtr, C.sz_cap_cpus_k, nil))
+	return offsetFrom(haystackPtr, matchPtr)
 }
 
 // offsetFrom returns the byte offset of match from start, or -1 without a match.
@@ -89,73 +92,73 @@ func offsetFrom(start, match C.sz_cptr_t) int64 {
 	return int64(uintptr(unsafe.Pointer(match)) - uintptr(unsafe.Pointer(start)))
 }
 
-// byteset packs the bytes of `set` into an sz_byteset_t's four words, like sz_byteset_add_u8.
-func byteset(set string) (words [4]uint64) {
+// bytesetWords packs the bytes of `set` into an sz_byteset_t's four words, like sz_byteset_add_u8.
+func bytesetWords(set string) (words [4]uint64) {
 	for i := 0; i < len(set); i++ {
 		words[set[i]>>6] |= 1 << (set[i] & 63)
 	}
 	return words
 }
 
-// IndexAny returns the index of the first instance of any byte from `substr` in `str`, or -1
-// if none are present. Note: This is byte-set based (ASCII/bytes), not Unicode rune
-// semantics like strings.IndexAny.
+// FindByteset returns the index of the first instance of any byte from `byteset` in `haystack`, or
+// -1 if none are present. Note: This is byte-set based (ASCII/bytes), not Unicode rune semantics
+// like strings.IndexAny.
 // https://pkg.go.dev/strings#IndexAny
-func IndexAny(str string, substr string) int64 {
-	strPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(str)))
-	strLen := len(str)
-	set := byteset(substr)
+func FindByteset(haystack string, byteset string) int64 {
+	haystackPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(haystack)))
+	haystackLen := len(haystack)
+	set := bytesetWords(byteset)
 	var matchPtr C.sz_cptr_t
-	check(C.sz_find_byteset_best(strPtr, C.sz_size_t(strLen), (*C.sz_byteset_t)(unsafe.Pointer(&set)), &matchPtr,
-		C.sz_cap_cpus_k, nil))
-	return offsetFrom(strPtr, matchPtr)
+	check(C.sz_find_byteset_best(haystackPtr, C.sz_size_t(haystackLen), (*C.sz_byteset_t)(unsafe.Pointer(&set)),
+		&matchPtr, C.sz_cap_cpus_k, nil))
+	return offsetFrom(haystackPtr, matchPtr)
 }
 
-// LastIndexAny returns the index of the last instance of any byte from `substr` in `str`, or
-// -1 if none are present. Note: This is byte-set based (ASCII/bytes), not Unicode rune
-// semantics like strings.LastIndexAny.
+// RFindByteset returns the index of the last instance of any byte from `byteset` in `haystack`, or
+// -1 if none are present. Note: This is byte-set based (ASCII/bytes), not Unicode rune semantics
+// like strings.LastIndexAny.
 // https://pkg.go.dev/strings#LastIndexAny
-func LastIndexAny(str string, substr string) int64 {
-	strPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(str)))
-	strLen := len(str)
-	set := byteset(substr)
+func RFindByteset(haystack string, byteset string) int64 {
+	haystackPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(haystack)))
+	haystackLen := len(haystack)
+	set := bytesetWords(byteset)
 	var matchPtr C.sz_cptr_t
-	check(C.sz_rfind_byteset_best(strPtr, C.sz_size_t(strLen), (*C.sz_byteset_t)(unsafe.Pointer(&set)), &matchPtr,
-		C.sz_cap_cpus_k, nil))
-	return offsetFrom(strPtr, matchPtr)
+	check(C.sz_rfind_byteset_best(haystackPtr, C.sz_size_t(haystackLen), (*C.sz_byteset_t)(unsafe.Pointer(&set)),
+		&matchPtr, C.sz_cap_cpus_k, nil))
+	return offsetFrom(haystackPtr, matchPtr)
 }
 
-// Count returns the number of overlapping or non-overlapping instances of `substr` in `str`.
-// If `substr` is an empty string, returns 1 + the length of the `str`.
+// Count returns the number of overlapping or non-overlapping instances of `needle` in `haystack`.
+// If `needle` is an empty string, returns 1 + the length of the `haystack`.
 // https://pkg.go.dev/strings#Count
-func Count(str string, substr string, overlap bool) int64 {
-	strPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(str)))
-	strLen := int64(len(str))
-	substrPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(substr)))
-	substrLen := int64(len(substr))
+func Count(haystack string, needle string, overlap bool) int64 {
+	haystackPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(haystack)))
+	haystackLen := int64(len(haystack))
+	needlePtr := (*C.char)(unsafe.Pointer(unsafe.StringData(needle)))
+	needleLen := int64(len(needle))
 
-	if substrLen == 0 {
-		return 1 + strLen
+	if needleLen == 0 {
+		return 1 + haystackLen
 	}
-	if strLen == 0 || strLen < substrLen {
+	if haystackLen == 0 || haystackLen < needleLen {
 		return 0
 	}
 
-	step := substrLen
+	step := needleLen
 	if overlap {
 		step = 1
 	}
 	count := int64(0)
-	for strLen > 0 {
+	for haystackLen > 0 {
 		var matchPtr C.sz_cptr_t
-		check(C.sz_find_best(strPtr, C.sz_size_t(strLen), substrPtr, C.sz_size_t(substrLen), &matchPtr,
+		check(C.sz_find_best(haystackPtr, C.sz_size_t(haystackLen), needlePtr, C.sz_size_t(needleLen), &matchPtr,
 			C.sz_cap_cpus_k, nil))
 		if matchPtr == nil {
 			break
 		}
 		count += 1
-		strLen -= step + offsetFrom(strPtr, matchPtr)
-		strPtr = (*C.char)(unsafe.Add(unsafe.Pointer(matchPtr), step))
+		haystackLen -= step + offsetFrom(haystackPtr, matchPtr)
+		haystackPtr = (*C.char)(unsafe.Add(unsafe.Pointer(matchPtr), step))
 	}
 
 	return count

@@ -297,7 +297,7 @@ pub fn sha256_multistate_digest(states: &[SHA256], digests: &mut [SHA256Digest])
 /// the stream before returning.
 ///
 /// On a GPU, `states` and `texts` lie in memory the device reaches, like a `Vec` of a
-/// [`PinnedAllocator`] and a [`Strings::copy_in`] column, or [`Status::DeviceMemoryMismatch`] is
+/// [`PinnedAllocator`] and a [`Strings::to_tape_in`] column, or [`Status::DeviceMemoryMismatch`] is
 /// returned.
 pub fn sha256_multistate_update_on<V: Vendor>(
     states: &mut [SHA256],
@@ -600,7 +600,7 @@ where
 ///
 /// A `u64` representing the hash value of the input byte slice.
 #[inline(always)]
-pub fn hash_with_seed<Text>(text: Text, seed: u64) -> u64
+pub fn hash<Text>(text: Text, seed: u64) -> u64
 where
     Text: AsRef<[u8]>,
 {
@@ -620,29 +620,10 @@ where
     hash
 }
 
-/// Computes a 64-bit AES-based hash value for a given byte slice `text`.
-/// It suits hash tables and other data structures, but is not cryptographic, unlike [`SHA256`].
-/// Unlike the bytesum function, the hash function is order-sensitive.
-///
-/// # Arguments
-///
-/// - `text`: The byte slice to compute the checksum for.
-///
-/// # Returns
-///
-/// A `u64` representing the hash value of the input byte slice.
-#[inline(always)]
-pub fn hash<Text>(text: Text) -> u64
-where
-    Text: AsRef<[u8]>,
-{
-    hash_with_seed(text, 0)
-}
-
 /// Hashes one byte slice under many seeds at once, writing the results into `out`.
-/// Equivalent to `out[i] = hash_with_seed(text, seeds[i])`, but normalizes the input into AES
-/// blocks once and replays the cheap per-seed rounds - markedly faster for short strings under
-/// many seeds (feature hashing, Count-Min sketches, Bloom/cuckoo filters, MinHash/LSH).
+/// Equivalent to `out[i] = hash(text, seeds[i])`, but normalizes the input into AES blocks once and
+/// replays the cheap per-seed rounds - markedly faster for short strings under many seeds (feature
+/// hashing, Count-Min sketches, Bloom/cuckoo filters, MinHash/LSH).
 ///
 /// # Arguments
 ///
@@ -654,7 +635,7 @@ where
 ///
 /// Returns [`Status::UnexpectedDimensions`] if `out.len() != seeds.len()`.
 #[inline(always)]
-pub fn hash_multiseed_into<Text>(text: Text, seeds: &[u64], out: &mut [u64]) -> Result<()>
+pub fn hash_multiseed<Text>(text: Text, seeds: &[u64], out: &mut [u64]) -> Result<()>
 where
     Text: AsRef<[u8]>,
 {
@@ -700,18 +681,18 @@ mod tests {
 
     #[test]
     fn hasher_matches_one_shot_hash_under_every_seed() {
-        let hash_hello = sz::hash("Hello");
-        let hash_world = sz::hash("World");
+        let hash_hello = sz::hash("Hello", 0);
+        let hash_world = sz::hash("World", 0);
         assert_ne!(hash_hello, hash_world);
 
         // Hashing should work the same for any seed
         for seed in [0u64, 42, 123456789].iter() {
             // Single-pass hashing
-            assert_eq!(sz::Hasher::new(*seed).update("Hello".as_bytes()).digest(), sz::hash_with_seed("Hello", *seed));
+            assert_eq!(sz::Hasher::new(*seed).update("Hello".as_bytes()).digest(), sz::hash("Hello", *seed));
             // Dual pass for short strings
             assert_eq!(
                 sz::Hasher::new(*seed).update("Hello".as_bytes()).update("World".as_bytes()).digest(),
-                sz::hash_with_seed("HelloWorld", *seed)
+                sz::hash("HelloWorld", *seed)
             );
         }
     }
@@ -743,14 +724,14 @@ mod tests {
         for text in texts {
             for k in 0..=seeds.len() {
                 let mut out = vec![0u64; k];
-                sz::hash_multiseed_into(text, &seeds[..k], &mut out).expect("one slot per seed");
+                sz::hash_multiseed(text, &seeds[..k], &mut out).expect("one slot per seed");
                 for i in 0..k {
-                    assert_eq!(out[i], sz::hash_with_seed(text, seeds[i]), "len={} k={} i={}", text.len(), k, i);
+                    assert_eq!(out[i], sz::hash(text, seeds[i]), "len={} k={} i={}", text.len(), k, i);
                 }
             }
         }
         assert_eq!(
-            status_of(sz::hash_multiseed_into("token", &seeds, &mut [0u64; 2])),
+            status_of(sz::hash_multiseed("token", &seeds, &mut [0u64; 2])),
             Some(sz::Status::UnexpectedDimensions)
         );
     }

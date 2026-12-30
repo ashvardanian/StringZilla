@@ -162,7 +162,7 @@ static char const doc_LevenshteinEngine_distances[] =                           
     "Score every prepared query against every candidate, into `out`.\n"                                   //
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
-    "  candidates (Strings): Texts forming the matrix columns, from `Strings.copy` on a GPU.\n"           //
+    "  candidates (Strings): Texts forming the matrix columns, from `Strings.to_tape` on a GPU.\n"        //
     "  out (buffer): Writable 2-D buffer of pointer-width unsigned integers like numpy.uintp,\n"          //
     "    at least (len(queries), len(candidates)), contiguous along its candidate axis.\n"                //
     "  symbol_counts (buffer, optional): Each candidate's exact length in the engine's symbols,\n"        //

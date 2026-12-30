@@ -9,7 +9,7 @@ from std.ffi import c_int
 
 from stringzilla.devices import Stream
 from stringzilla.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Output,
@@ -30,7 +30,7 @@ comptime UTF8TokensKernel = def(
     Size,
     Pointer[Size, MutAnyOrigin],
     Pointer[Size, MutAnyOrigin],
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The text, its length, where matches start and how long they are, their capacity, their count, and the bytes read."""

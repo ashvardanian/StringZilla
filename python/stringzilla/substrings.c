@@ -6,7 +6,7 @@
  */
 #include "stringzilla.h" // `sz_status_t`, `sz_py_workspace_t`
 
-#include "parallel.h" // `sz_parallel_substrings_find`
+#include "parallel.h" // `sz_parallel_substrings_search`
 
 /** A vocabulary compiled once into an automaton and never written again, streamed over any number
  *  of haystack collections from any number of threads, each round in its own workspace. */
@@ -317,7 +317,7 @@ static char const doc_SubstringsEngine_contains[] =                             
     "Mark which haystacks hold a needle, one bit per haystack, eight to a byte, the lowest first.\n"    //
     "\n"                                                                                                //
     "Args:\n"                                                                                           //
-    "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                           //
+    "  haystacks (Strings): Texts to search, from `Strings.to_tape` on a GPU.\n"                        //
     "  out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.\n"                         //
     "  stream (Stream, optional): A stream of the engine's device, or None for the calling thread.\n"   //
     "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"       //
@@ -400,7 +400,7 @@ static char const doc_SubstringsEngine_counts[] =                               
     "Count the matches of every needle in every haystack, into `out`.\n"                                //
     "\n"                                                                                                //
     "Args:\n"                                                                                           //
-    "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                           //
+    "  haystacks (Strings): Texts to search, from `Strings.to_tape` on a GPU.\n"                        //
     "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.\n"       //
     "  stream (Stream, optional): A stream of the engine's device, or None for the calling thread.\n"   //
     "    A device engine enqueues there, so `out` must be device-reachable; a host engine\n"            //
@@ -487,8 +487,8 @@ static PyObject *SubstringsEngine_counts(SubstringsEngine *self, PyObject *const
     Py_RETURN_NONE;
 }
 
-static char const doc_SubstringsEngine_find[] =                                                         //
-    "find(haystacks, matches, offsets, *, stream=None, workspace=None, overflow=None) -> None\n"        //
+static char const doc_SubstringsEngine_search[] =                                                       //
+    "search(haystacks, matches, offsets, *, stream=None, workspace=None, overflow=None) -> None\n"      //
     "\n"                                                                                                //
     "Locate every match, writing one row per match and one boundary per haystack.\n"                    //
     "\n"                                                                                                //
@@ -496,7 +496,7 @@ static char const doc_SubstringsEngine_find[] =                                 
     "either way, which is what sizes the next call.\n"                                                  //
     "\n"                                                                                                //
     "Args:\n"                                                                                           //
-    "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                           //
+    "  haystacks (Strings): Texts to search, from `Strings.to_tape` on a GPU.\n"                        //
     "  matches (buffer or None): Writable, fully contiguous 2-D buffer of pointer-width unsigned\n"     //
     "    integers, shaped `(capacity, 4)` - haystack index, needle index, byte offset, byte length.\n"  //
     "    None makes the call a pure size query.\n"                                                      //
@@ -517,14 +517,14 @@ static char const doc_SubstringsEngine_find[] =                                 
     "  >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))\n"                                   //
     "  >>> matches = memoryview(bytearray(3 * 4 * 8)).cast('Q', (3, 4))\n"                              //
     "  >>> offsets = memoryview(bytearray(2 * 8)).cast('Q')\n"                                          //
-    "  >>> engine.find(sz.Strings(['hershey']), matches, offsets)\n"                                    //
+    "  >>> engine.search(sz.Strings(['hershey']), matches, offsets)\n"                                  //
     "  >>> offsets[1]\n"                                                                                //
     "  3";
 
-static PyObject *SubstringsEngine_find(SubstringsEngine *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                       PyObject *args_names_tuple) {
+static PyObject *SubstringsEngine_search(SubstringsEngine *self, PyObject *const *args,
+                                         Py_ssize_t positional_args_count, PyObject *args_names_tuple) {
     if (positional_args_count < 1 || positional_args_count > 3) {
-        PyErr_Format(PyExc_TypeError, "find() takes 1 to 3 positional arguments, got %zd", positional_args_count);
+        PyErr_Format(PyExc_TypeError, "search() takes 1 to 3 positional arguments, got %zd", positional_args_count);
         return NULL;
     }
     PyObject *const haystacks_obj = args[0];
@@ -537,14 +537,14 @@ static PyObject *SubstringsEngine_find(SubstringsEngine *self, PyObject *const *
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "matches") == 0) {
             if (matches_obj) {
-                PyErr_SetString(PyExc_TypeError, "find() got multiple values for argument 'matches'");
+                PyErr_SetString(PyExc_TypeError, "search() got multiple values for argument 'matches'");
                 return NULL;
             }
             matches_obj = value;
         }
         else if (PyUnicode_CompareWithASCIIString(key, "offsets") == 0) {
             if (offsets_obj) {
-                PyErr_SetString(PyExc_TypeError, "find() got multiple values for argument 'offsets'");
+                PyErr_SetString(PyExc_TypeError, "search() got multiple values for argument 'offsets'");
                 return NULL;
             }
             offsets_obj = value;
@@ -553,12 +553,12 @@ static PyObject *SubstringsEngine_find(SubstringsEngine *self, PyObject *const *
         else if (PyUnicode_CompareWithASCIIString(key, "workspace") == 0) { workspace_object = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "overflow") == 0) { overflow_object = value; }
         else {
-            PyErr_Format(PyExc_TypeError, "find() got an unexpected keyword argument '%U'", key);
+            PyErr_Format(PyExc_TypeError, "search() got an unexpected keyword argument '%U'", key);
             return NULL;
         }
     }
     if (!offsets_obj) {
-        PyErr_SetString(PyExc_TypeError, "find() needs an `offsets` buffer to write into");
+        PyErr_SetString(PyExc_TypeError, "search() needs an `offsets` buffer to write into");
         return NULL;
     }
     if (SubstringsEngine_ready_(self) != 0) return NULL;
@@ -615,13 +615,13 @@ static PyObject *SubstringsEngine_find(SubstringsEngine *self, PyObject *const *
     Py_BEGIN_ALLOW_THREADS;
     status = SubstringsRound_begin_(&round, capability, stream);
     if (status == sz_success_k)
-        status = sz_parallel_substrings_find(&self->engine, &haystacks, matches, matches_capacity, offsets,
-                                             round.overflow, round.scratch.data, round.scratch.bytes, stream);
+        status = sz_parallel_substrings_search(&self->engine, &haystacks, matches, matches_capacity, offsets,
+                                               round.overflow, round.scratch.data, round.scratch.bytes, stream);
     status = SubstringsRound_end_(&round, capability, stream, status);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&offsets_view);
     PyBuffer_Release(&matches_view);
-    if (SubstringsRound_close_(&round, status, "find()") != 0) return NULL;
+    if (SubstringsRound_close_(&round, status, "search()") != 0) return NULL;
     Py_RETURN_NONE;
 }
 
@@ -635,9 +635,9 @@ static char const doc_SubstringsEngine_replace[] =                              
     "filled either way, which is what sizes the next call.\n"                                            //
     "\n"                                                                                                 //
     "Args:\n"                                                                                            //
-    "  haystacks (Strings): Texts to rewrite, from `Strings.copy` on a GPU.\n"                           //
+    "  haystacks (Strings): Texts to rewrite, from `Strings.to_tape` on a GPU.\n"                        //
     "  replacements (Strings): One replacement per needle; an empty one deletes the match. On a GPU\n"   //
-    "    engine, from `Strings.copy` too.\n"                                                             //
+    "    engine, from `Strings.to_tape` too.\n"                                                          //
     "  target (buffer or None): Writable, contiguous byte buffer; None makes the call a size query.\n"   //
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"   //
     "    len(haystacks) + 1 rewritten boundaries, the last being the total.\n"                           //
@@ -776,7 +776,7 @@ static char const doc_SubstringsEngine_bm25_scores[] =                          
     "Term frequencies are raw overlapping counts, so the engine's own overlap policy does not apply.\n" //
     "\n"                                                                                                //
     "Args:\n"                                                                                           //
-    "  haystacks (Strings): Documents to score, from `Strings.copy` on a GPU.\n"                        //
+    "  haystacks (Strings): Documents to score, from `Strings.to_tape` on a GPU.\n"                     //
     "  needle_weights (buffer): One 32-bit float IDF or boost per needle.\n"                            //
     "  out (buffer): Writable 1-D buffer of 32-bit floats, one score per haystack.\n"                   //
     "  document_lengths (buffer, optional): One 32-bit float length per haystack; byte lengths\n"       //
@@ -954,7 +954,7 @@ static char const doc_SubstringsEngine[] =                                      
 static PyMethodDef SubstringsEngine_methods[] = {
     {"contains", (PyCFunction)SubstringsEngine_contains, STRINGZILLA_METHOD_FLAGS, doc_SubstringsEngine_contains},
     {"counts", (PyCFunction)SubstringsEngine_counts, STRINGZILLA_METHOD_FLAGS, doc_SubstringsEngine_counts},
-    {"find", (PyCFunction)SubstringsEngine_find, STRINGZILLA_METHOD_FLAGS, doc_SubstringsEngine_find},
+    {"search", (PyCFunction)SubstringsEngine_search, STRINGZILLA_METHOD_FLAGS, doc_SubstringsEngine_search},
     {"replace", (PyCFunction)SubstringsEngine_replace, STRINGZILLA_METHOD_FLAGS, doc_SubstringsEngine_replace},
     {"bm25_scores", (PyCFunction)SubstringsEngine_bm25_scores, STRINGZILLA_METHOD_FLAGS,
      doc_SubstringsEngine_bm25_scores},

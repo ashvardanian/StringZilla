@@ -21,26 +21,26 @@ public class StringZillaTests {
     [InlineData("aaaaa", "aa")]
     [InlineData("héllo wörld", "wör")]
     [InlineData("", "x")]
-    public void IndexOf_MatchesMemoryExtensions(string hay, string needle) {
+    public void Find_MatchesMemoryExtensions(string hay, string needle) {
         byte[] h = B(hay), n = B(needle);
-        Assert.Equal(h.AsSpan().IndexOf(n), (int)Sz.IndexOf(h, n));
+        Assert.Equal(h.AsSpan().IndexOf(n), (int)Sz.Find(h, n));
     }
 
     [Theory]
     [InlineData("the quick brown fox the", "the")]
     [InlineData("aaaaa", "aa")]
     [InlineData("abc", "z")]
-    public void LastIndexOf_MatchesMemoryExtensions(string hay, string needle) {
+    public void RFind_MatchesMemoryExtensions(string hay, string needle) {
         byte[] h = B(hay), n = B(needle);
-        Assert.Equal(h.AsSpan().LastIndexOf(n), (int)Sz.LastIndexOf(h, n));
+        Assert.Equal(h.AsSpan().LastIndexOf(n), (int)Sz.RFind(h, n));
     }
 
     [Fact]
-    public void IndexOf_Byte_MatchesMemoryExtensions() {
+    public void FindByte_MatchesMemoryExtensions() {
         byte[] h = B("the quick brown fox");
-        Assert.Equal(h.AsSpan().IndexOf((byte)'q'), (int)Sz.IndexOf(h, (byte)'q'));
-        Assert.Equal(h.AsSpan().LastIndexOf((byte)'o'), (int)Sz.LastIndexOf(h, (byte)'o'));
-        Assert.Equal(-1, Sz.IndexOf(h, (byte)'Z'));
+        Assert.Equal(h.AsSpan().IndexOf((byte)'q'), (int)Sz.FindByte(h, (byte)'q'));
+        Assert.Equal(h.AsSpan().LastIndexOf((byte)'o'), (int)Sz.RFindByte(h, (byte)'o'));
+        Assert.Equal(-1, Sz.FindByte(h, (byte)'Z'));
     }
 
     [Fact]
@@ -58,7 +58,7 @@ public class StringZillaTests {
     [InlineData("abc", "abcd")]
     [InlineData("b", "a")]
     public void Compare_SignMatchesSequenceCompareTo(string a, string b) {
-        Assert.Equal(Math.Sign(B(a).AsSpan().SequenceCompareTo(B(b))), Math.Sign(Sz.Compare(B(a), B(b))));
+        Assert.Equal(Math.Sign(B(a).AsSpan().SequenceCompareTo(B(b))), Math.Sign(Sz.Order(B(a), B(b))));
     }
 
     [Fact]
@@ -80,11 +80,11 @@ public class StringZillaTests {
     }
 
     [Fact]
-    public void ByteSum_EqualsManualSum() {
+    public void Bytesum_EqualsManualSum() {
         byte[] data = B("StringZilla ÿþ");
         ulong expected = 0;
         foreach (byte x in data) expected += x;
-        Assert.Equal(expected, Sz.ByteSum(data));
+        Assert.Equal(expected, Sz.Bytesum(data));
     }
 
     [Fact]
@@ -94,8 +94,8 @@ public class StringZillaTests {
         Assert.False(set.Contains((byte)'z'));
 
         byte[] h = B("rhythm xy z aei");
-        Assert.Equal(h.AsSpan().IndexOfAny(B("aeiou")), (int)Sz.IndexOfAny(h, ref set));
-        Assert.Equal(h.AsSpan().LastIndexOfAny(B("aeiou")), (int)Sz.LastIndexOfAny(h, ref set));
+        Assert.Equal(h.AsSpan().IndexOfAny(B("aeiou")), (int)Sz.FindByteset(h, ref set));
+        Assert.Equal(h.AsSpan().LastIndexOfAny(B("aeiou")), (int)Sz.RFindByteset(h, ref set));
     }
 
     [Fact]
@@ -105,19 +105,19 @@ public class StringZillaTests {
 
     [Fact]
     public void Capabilities_EnabledIsDetectedAndCompiledWithSerial() {
-        Device cpu = Device.Cpu;
+        Device cpu = Device.CPU;
         ulong enabled = cpu.CapabilitiesEnabled;
         Assert.Equal(1UL, enabled & 1);
         Assert.Equal(enabled, cpu.CapabilitiesDetected & cpu.CapabilitiesCompiled);
     }
 
     [Fact]
-    public void Devices_RefuseOrdinalsPastTheLastAndCpuOnlyCalls() {
-        Assert.Equal(1UL, Device.Count(DeviceKind.Cpu));
-        Assert.Throws<StatusException>(() => new Device(DeviceKind.Cpu, 1));
-        Device.Cpu.ConfigureThread(Device.Cpu.CapabilitiesEnabled);
-        foreach (DeviceKind kind in new[] { DeviceKind.Cuda, DeviceKind.Rocm, DeviceKind.Metal }) {
-            ulong count = Device.Count(kind);
+    public void Devices_RefuseOrdinalsPastTheLastAndCPUOnlyCalls() {
+        Assert.Equal(1UL, Device.CountDevices(DeviceKind.CPU));
+        Assert.Throws<StatusException>(() => new Device(DeviceKind.CPU, 1));
+        Device.CPU.ConfigureThread(Device.CPU.CapabilitiesEnabled);
+        foreach (DeviceKind kind in new[] { DeviceKind.CUDA, DeviceKind.ROCm, DeviceKind.Metal }) {
+            ulong count = Device.CountDevices(kind);
             Assert.Throws<StatusException>(() => new Device(kind, count));
             if (count == 0) continue;
             Device gpu = new(kind, 0);
@@ -129,37 +129,37 @@ public class StringZillaTests {
     #region Codepoints
 
     [Fact]
-    public void CountRunes_MatchesRuneCount() {
+    public void UTF8Count_MatchesRuneCount() {
         string s = "héllo, 世界 🦖";
         long expected = 0;
         foreach (var _ in s.EnumerateRunes()) expected++;
-        Assert.Equal(expected, Sz.CountRunes(B(s)));
+        Assert.Equal(expected, Sz.UTF8Count(B(s)));
         // Codepoint counts are scalar-value counts, independent of the Unicode version.
-        Assert.Equal(4, Sz.CountRunes(B("你好世界"))); // four CJK ideographs
-        Assert.Equal(6, Sz.CountRunes(B("Hello🌍"))); // 5 ASCII + one astral emoji
+        Assert.Equal(4, Sz.UTF8Count(B("你好世界"))); // four CJK ideographs
+        Assert.Equal(6, Sz.UTF8Count(B("Hello🌍"))); // 5 ASCII + one astral emoji
     }
 
     [Fact]
-    public void DecodeAll_MatchesRuneScalars() {
+    public void UTF8DecodeAll_MatchesRuneScalars() {
         string s = "AÉ世🦖";
         var expected = new List<int>();
         foreach (var r in s.EnumerateRunes()) expected.Add(r.Value);
-        Assert.Equal(expected, Sz.DecodeAll(B(s)).ToList());
+        Assert.Equal(expected, Sz.UTF8DecodeAll(B(s)).ToList());
 
         byte[] truncated = { (byte)'a', 0xE2, 0x82 }; // "€" missing its last byte
-        Assert.Equal(new[] { 'a', 0xFFFD }, Sz.DecodeAll(truncated));
+        Assert.Equal(new[] { 'a', 0xFFFD }, Sz.UTF8DecodeAll(truncated));
         var enumerated = new List<int>();
-        foreach (var rune in Sz.EnumerateRunes(truncated)) enumerated.Add(rune.Value);
+        foreach (var rune in Sz.UTF8Runes(truncated)) enumerated.Add(rune.Value);
         Assert.Equal(new[] { 'a', 0xFFFD }, enumerated);
     }
 
     [Fact]
-    public void SeekRune_FindsCodepointOffsets() {
+    public void UTF8Seek_FindsCodepointOffsets() {
         byte[] u = B("aé世"); // a=1B, é=2B, 世=3B
-        Assert.Equal(0, Sz.SeekRune(u, 0));
-        Assert.Equal(1, Sz.SeekRune(u, 1));
-        Assert.Equal(3, Sz.SeekRune(u, 2));
-        Assert.Equal(-1, Sz.SeekRune(u, 3));
+        Assert.Equal(0, Sz.UTF8Seek(u, 0));
+        Assert.Equal(1, Sz.UTF8Seek(u, 1));
+        Assert.Equal(3, Sz.UTF8Seek(u, 2));
+        Assert.Equal(-1, Sz.UTF8Seek(u, 3));
     }
 
     #endregion
@@ -167,10 +167,10 @@ public class StringZillaTests {
     #region Segmentation
 
     [Fact]
-    public void Segment_Words_TilesMixedScriptText() {
+    public void Segment_Wordbreaks_TilesMixedScriptText() {
         byte[] u = B("Hello, 世界!"); // Latin word, punctuation, CJK run
         Span<long> lengths = stackalloc long[32];
-        int count = Sz.Segment(u, Sz.SegmentKind.Words, lengths);
+        int count = Sz.Segment(u, Sz.SegmentKind.Wordbreaks, lengths);
         var texts = new List<string>();
         int start = 0;
         for (int i = 0; i < count; i++) {
@@ -194,7 +194,7 @@ public class StringZillaTests {
         // count is strictly below the codepoint count; explicit escapes avoid editor re-normalization.
         byte[] flag = B("Hi \U0001F1FA\U0001F1F8");
         int flagClusters = Sz.Segment(flag, Sz.SegmentKind.Graphemes, lengths);
-        Assert.True(flagClusters < Sz.CountRunes(flag)); // clusters collapse multi-codepoint sequences
+        Assert.True(flagClusters < Sz.UTF8Count(flag)); // clusters collapse multi-codepoint sequences
     }
 
     #endregion
@@ -202,33 +202,33 @@ public class StringZillaTests {
     #region Case Folding and Uncased
 
     [Fact]
-    public void UncasedFold_FullFolding() {
-        Assert.Equal("ss", Encoding.UTF8.GetString(Sz.UncasedFold(B("ß"))));
-        Assert.Equal("hello", Encoding.UTF8.GetString(Sz.UncasedFold(B("HELLO"))));
-        Assert.Equal("strasse", Encoding.UTF8.GetString(Sz.UncasedFold(B("Straße")))); // ß folds to ss
+    public void UTF8UncasedFold_FullFolding() {
+        Assert.Equal("ss", Encoding.UTF8.GetString(Sz.UTF8UncasedFold(B("ß"))));
+        Assert.Equal("hello", Encoding.UTF8.GetString(Sz.UTF8UncasedFold(B("HELLO"))));
+        Assert.Equal("strasse", Encoding.UTF8.GetString(Sz.UTF8UncasedFold(B("Straße")))); // ß folds to ss
     }
 
     [Fact]
-    public void UncasedIndexOf_CaselessMatch() {
+    public void UTF8UncasedSearch_CaselessMatch() {
         byte[] hay = B("Hello WÖRLD");
-        long off = Sz.UncasedIndexOf(hay, B("wörld"), out long ml);
+        long off = Sz.UTF8UncasedSearch(hay, B("wörld"), out long ml);
         Assert.Equal(6, off);
         Assert.True(ml > 0);
-        Assert.Equal(-1, Sz.UncasedIndexOf(hay, B("xyz"), out _));
+        Assert.Equal(-1, Sz.UTF8UncasedSearch(hay, B("xyz"), out _));
     }
 
     [Fact]
-    public void UncasedNeedle_ReusableSearch() {
-        using var needle = new UncasedNeedle(B("fox"));
-        Assert.Equal(4, needle.IndexIn(B("the FOX"), out _));
-        Assert.Equal(0, needle.IndexIn(B("Fox!"), out _));
-        Assert.Equal(-1, needle.IndexIn(B("cat"), out _));
+    public void UTF8UncasedNeedle_ReusableSearch() {
+        using var needle = new UTF8UncasedNeedle(B("fox"));
+        Assert.Equal(4, needle.SearchIn(B("the FOX"), out _));
+        Assert.Equal(0, needle.SearchIn(B("Fox!"), out _));
+        Assert.Equal(-1, needle.SearchIn(B("cat"), out _));
     }
 
     [Fact]
-    public void UncasedCompare_IgnoresCase() {
-        Assert.Equal(0, Sz.UncasedCompare(B("HeLLo"), B("hello")));
-        Assert.True(Sz.UncasedCompare(B("apple"), B("BANANA")) < 0);
+    public void UTF8UncasedOrder_IgnoresCase() {
+        Assert.Equal(0, Sz.UTF8UncasedOrder(B("HeLLo"), B("hello")));
+        Assert.True(Sz.UTF8UncasedOrder(B("apple"), B("BANANA")) < 0);
     }
 
     #endregion
@@ -246,11 +246,11 @@ public class StringZillaTests {
     }
 
     [Fact]
-    public void Sha256_MatchesBcl() {
+    public void SHA256_MatchesBcl() {
         byte[] d = B("the quick brown fox");
         byte[] expected = System.Security.Cryptography.SHA256.HashData(d);
-        Assert.Equal(expected, Sha256.HashData(d));
-        using var h = new Sha256();
+        Assert.Equal(expected, SHA256.Hash(d));
+        using var h = new SHA256();
         h.Update(d.AsSpan(0, 5));
         h.Update(d.AsSpan(5));
         Assert.Equal(expected, h.Digest());
@@ -269,14 +269,14 @@ public class StringZillaTests {
     }
 
     [Fact]
-    public void Lookup_AppliesTable() {
+    public void StringsLookup_AppliesTable() {
         var lut = new byte[256];
         for (int i = 0; i < 256; i++) lut[i] = (byte)(i + 1);
         byte[] src = { 1, 2, 3, 254 };
         var dst = new byte[src.Length];
-        Sz.Lookup(dst, src, lut);
+        Sz.StringsLookup(dst, src, lut);
         Assert.Equal(new byte[] { 2, 3, 4, 255 }, dst);
-        Sz.Lookup(dst, dst, lut); // in place
+        Sz.StringsLookup(dst, dst, lut); // in place
         Assert.Equal(new byte[] { 3, 4, 5, 0 }, dst);
     }
 
@@ -285,46 +285,46 @@ public class StringZillaTests {
     #region Normalization
 
     [Fact]
-    public void Normalize_Nfc_Composes() {
+    public void UTF8Normalize_NFC_Composes() {
         byte[] decomposed = { (byte)'e', 0xCC, 0x81 }; // 'e' + U+0301
-        Assert.Equal(new byte[] { 0xC3, 0xA9 }, Sz.Normalize(decomposed, Sz.NormalForm.Nfc)); // é U+00E9
+        Assert.Equal(new byte[] { 0xC3, 0xA9 }, Sz.UTF8Normalize(decomposed, Sz.NormalForm.NFC)); // é U+00E9
     }
 
     [Fact]
-    public void Normalize_Nfd_Decomposes() {
+    public void UTF8Normalize_NFD_Decomposes() {
         byte[] precomposed = { 0xC3, 0xA9 }; // é U+00E9
-        Assert.Equal(new byte[] { (byte)'e', 0xCC, 0x81 }, Sz.Normalize(precomposed, Sz.NormalForm.Nfd));
+        Assert.Equal(new byte[] { (byte)'e', 0xCC, 0x81 }, Sz.UTF8Normalize(precomposed, Sz.NormalForm.NFD));
     }
 
     [Fact]
-    public void IsNormalized_DetectsForm() {
-        Assert.True(Sz.IsNormalized(new byte[] { 0xC3, 0xA9 }, Sz.NormalForm.Nfc));
-        Assert.False(Sz.IsNormalized(new byte[] { (byte)'e', 0xCC, 0x81 }, Sz.NormalForm.Nfc));
+    public void UTF8FindDenormalized_DetectsForm() {
+        Assert.Equal(-1, Sz.UTF8FindDenormalized(new byte[] { 0xC3, 0xA9 }, Sz.NormalForm.NFC));
+        Assert.Equal(1, Sz.UTF8FindDenormalized(new byte[] { (byte)'e', 0xCC, 0x81 }, Sz.NormalForm.NFC)); // the mark
     }
 
     [Fact]
-    public void Normalize_Nfkc_ExpandsCompatibilityLigature() {
+    public void UTF8Normalize_NFKC_ExpandsCompatibilityLigature() {
         byte[] ligature = { 0xEF, 0xAC, 0x81 }; // U+FB01 LATIN SMALL LIGATURE FI
-        Assert.Equal(new byte[] { (byte)'f', (byte)'i' }, Sz.Normalize(ligature, Sz.NormalForm.Nfkc));
+        Assert.Equal(new byte[] { (byte)'f', (byte)'i' }, Sz.UTF8Normalize(ligature, Sz.NormalForm.NFKC));
     }
 
     [Fact]
-    public void Normalize_NfkcCasefold_FoldsCase() {
-        Assert.Equal(B("strasse"), Sz.Normalize(B("Straße"), Sz.NormalForm.NfkcCasefold));
+    public void UTF8Normalize_NFKCCasefold_FoldsCase() {
+        Assert.Equal(B("strasse"), Sz.UTF8Normalize(B("Straße"), Sz.NormalForm.NFKCCasefold));
     }
 
     [Fact]
-    public void Normalize_NfcOfNfdRoundTrips() {
+    public void UTF8Normalize_NFCOfNFDRoundTrips() {
         byte[] precomposed = { 0xC3, 0xA9 }; // é U+00E9
-        byte[] decomposed = Sz.Normalize(precomposed, Sz.NormalForm.Nfd);
-        Assert.Equal(precomposed, Sz.Normalize(decomposed, Sz.NormalForm.Nfc)); // NFC ∘ NFD is identity here
+        byte[] decomposed = Sz.UTF8Normalize(precomposed, Sz.NormalForm.NFD);
+        Assert.Equal(precomposed, Sz.UTF8Normalize(decomposed, Sz.NormalForm.NFC)); // NFC ∘ NFD is identity here
     }
 
     [Fact]
-    public void Normalize_RejectsTextWhoseBoundOverflowsInt() {
+    public void UTF8Normalize_RejectsTextWhoseBoundOverflowsInt() {
         byte[] text = new byte[int.MaxValue / 11 + 1]; // text.Length * 11 wraps past int.MaxValue
-        Assert.Throws<ArgumentException>(() => Sz.Normalize(text, Sz.NormalForm.Nfkd, new byte[16]));
-        Assert.Throws<OverflowException>(() => Sz.Normalize(text, Sz.NormalForm.Nfkd));
+        Assert.Throws<ArgumentException>(() => Sz.UTF8Normalize(text, Sz.NormalForm.NFKD, new byte[16]));
+        Assert.Throws<OverflowException>(() => Sz.UTF8Normalize(text, Sz.NormalForm.NFKD));
     }
 
     #endregion
@@ -332,26 +332,26 @@ public class StringZillaTests {
     #region Collections
 
     [Fact]
-    public void ArgSort_SortsLexicographically() {
+    public void SortOrder_SortsLexicographically() {
         var items = new[] { B("banana"), B("apple"), B("cherry") };
-        Assert.Equal(new long[] { 1, 0, 2 }, Sz.ArgSort(items));
-        Assert.Equal(new long[] { 2, 0, 1 }, Sz.ArgSort(items, reverse: true));
+        Assert.Equal(new long[] { 1, 0, 2 }, Sz.SortOrder(items));
+        Assert.Equal(new long[] { 2, 0, 1 }, Sz.SortOrder(items, reverse: true));
     }
 
     [Fact]
-    public void ArgSort_Uncased() {
+    public void SortOrder_Uncased() {
         var items = new[] { B("Banana"), B("apple") };
-        Assert.Equal(new long[] { 1, 0 }, Sz.ArgSort(items, uncased: true));
+        Assert.Equal(new long[] { 1, 0 }, Sz.SortOrder(items, uncased: true));
     }
 
     [Fact]
-    public void ArgSort_TopK() {
+    public void SortOrder_TopK() {
         var items = new[] { B("d"), B("a"), B("c"), B("b") };
-        Assert.Equal(new long[] { 1, 3 }, Sz.ArgSort(items, top: 2));
+        Assert.Equal(new long[] { 1, 3 }, Sz.SortOrder(items, top: 2));
     }
 
     [Fact]
-    public void ArgSort_Segments_MatchesSortedCopies() {
+    public void SortOrder_Segments_MatchesSortedCopies() {
         // More segments than the 64 the native side reads per accessor call.
         var words = new List<byte[]>();
         for (int i = 0; i < 100; i++) words.Add(B(((i * 37) % 100).ToString()));
@@ -363,8 +363,8 @@ public class StringZillaTests {
             text.AddRange(words[i]);
         }
         long[] order = new long[words.Count];
-        Assert.Equal(words.Count, Sz.ArgSort(text.ToArray(), starts, lengths, order));
-        Assert.Equal(Sz.ArgSort(words), order);
+        Assert.Equal(words.Count, Sz.SortOrder(text.ToArray(), starts, lengths, order));
+        Assert.Equal(Sz.SortOrder(words), order);
     }
 
     [Fact]
@@ -385,21 +385,21 @@ public class StringZillaTests {
     #region Iteration
 
     [Fact]
-    public void EnumerateRunes_MatchesEnumerateRunes() {
+    public void UTF8Runes_MatchesEnumerateRunes() {
         string s = "héllo, 世界 🦖";
         var expected = new List<int>();
         foreach (var r in s.EnumerateRunes()) expected.Add(r.Value);
         var actual = new List<int>();
-        foreach (var r in Sz.EnumerateRunes(B(s))) actual.Add(r.Value);
+        foreach (var r in Sz.UTF8Runes(B(s))) actual.Add(r.Value);
         Assert.Equal(expected, actual);
     }
 
     [Fact]
-    public void EnumerateWords_TilesInput() {
+    public void UTF8Wordbreaks_TilesInput() {
         byte[] u = B("Hello, 世界 🦖"); // Latin, CJK, and an astral emoji
         var words = new List<string>();
         long covered = 0;
-        foreach (var w in Sz.EnumerateWords(u)) {
+        foreach (var w in Sz.UTF8Wordbreaks(u)) {
             words.Add(Encoding.UTF8.GetString(w));
             covered += w.Length;
         }
@@ -408,10 +408,10 @@ public class StringZillaTests {
     }
 
     [Fact]
-    public void EnumerateGraphemes_MatchesSegmentPrimitive() {
+    public void UTF8Graphemes_MatchesSegmentPrimitive() {
         byte[] u = B("éllo, world!");
         var viaEnumerator = new List<int>();
-        foreach (var g in Sz.EnumerateGraphemes(u)) viaEnumerator.Add(g.Length);
+        foreach (var g in Sz.UTF8Graphemes(u)) viaEnumerator.Add(g.Length);
         Span<long> lengths = stackalloc long[64];
         int count = Sz.Segment(u, Sz.SegmentKind.Graphemes, lengths);
         Assert.Equal(count, viaEnumerator.Count);
@@ -419,22 +419,22 @@ public class StringZillaTests {
     }
 
     [Fact]
-    public void EnumerateWords_RefillsAcrossBatches() {
+    public void UTF8Wordbreaks_RefillsAcrossBatches() {
         var builder = new StringBuilder();
         for (int i = 0; i < 200; i++) builder.Append('w').Append(i).Append(' ');
         byte[] u = B(builder.ToString());
         int wordCount = 0;
-        foreach (var word in Sz.EnumerateWords(u))
+        foreach (var word in Sz.UTF8Wordbreaks(u))
             if (word.Length > 0 && word[0] == (byte)'w') wordCount++;
         Assert.Equal(200, wordCount); // forces multiple 64-entry batch refills
     }
 
     [Fact]
-    public void EnumerateRunes_RefillsBeyondBatch() {
+    public void UTF8Runes_RefillsBeyondBatch() {
         var builder = new StringBuilder();
         for (int i = 0; i < 200; i++) builder.Append('世'); // 200 multibyte codepoints > one 64-rune batch
         int count = 0;
-        foreach (var rune in Sz.EnumerateRunes(B(builder.ToString()))) {
+        foreach (var rune in Sz.UTF8Runes(B(builder.ToString()))) {
             Assert.Equal(0x4E16, rune.Value);
             count++;
         }
@@ -483,53 +483,53 @@ public class StringZillaTests {
     }
 
     [Fact]
-    public void SplitAny_OnByteset() {
-        Assert.Equal(new[] { "a", "b", "c" }, SplitToList(Sz.SplitAny(B("a-b_c"), Byteset.FromBytes("-_"u8))));
+    public void SplitByteset_OnByteset() {
+        Assert.Equal(new[] { "a", "b", "c" }, SplitToList(Sz.SplitByteset(B("a-b_c"), Byteset.FromBytes("-_"u8))));
     }
 
     [Fact]
-    public void EnumerateMatches_FindsAllOffsets() {
+    public void Matches_FindsAllOffsets() {
         var offsets = new List<long>();
-        foreach (long at in Sz.EnumerateMatches(B("abababab"), "ab"u8)) offsets.Add(at);
+        foreach (long at in Sz.Matches(B("abababab"), "ab"u8)) offsets.Add(at);
         Assert.Equal(new long[] { 0, 2, 4, 6 }, offsets);
     }
 
     [Fact]
-    public void EnumerateMatches_OverlappingVsNot() {
+    public void Matches_OverlappingVsNot() {
         int nonOverlapping = 0;
-        foreach (var _ in Sz.EnumerateMatches(B("aaaa"), "aa"u8)) nonOverlapping++;
+        foreach (var _ in Sz.Matches(B("aaaa"), "aa"u8)) nonOverlapping++;
         int overlapping = 0;
-        foreach (var _ in Sz.EnumerateMatches(B("aaaa"), "aa"u8).Overlapping()) overlapping++;
+        foreach (var _ in Sz.Matches(B("aaaa"), "aa"u8).Overlapping()) overlapping++;
         Assert.Equal(2, nonOverlapping);
         Assert.Equal(3, overlapping);
     }
 
     [Fact]
-    public void SplitNewlines_YieldsLines() {
+    public void UTF8SplitNewlines_YieldsLines() {
         var lines = new List<string>();
-        foreach (var line in Sz.SplitNewlines(B("a\r\nbb\nc\n"))) lines.Add(Encoding.UTF8.GetString(line));
+        foreach (var line in Sz.UTF8SplitNewlines(B("a\r\nbb\nc\n"))) lines.Add(Encoding.UTF8.GetString(line));
         Assert.Equal(new[] { "a", "bb", "c", "" }, lines);
     }
 
     [Fact]
-    public void SplitWhitespaces_SkipEmptyDropsRuns() {
+    public void UTF8SplitWhitespaces_SkipEmptyDropsRuns() {
         var words = new List<string>();
-        foreach (var word in Sz.SplitWhitespaces(B("  the   quick  ")).SkipEmpty())
+        foreach (var word in Sz.UTF8SplitWhitespaces(B("  the   quick  ")).SkipEmpty())
             words.Add(Encoding.UTF8.GetString(word));
         Assert.Equal(new[] { "the", "quick" }, words);
     }
 
     [Fact]
-    public void SplitWhitespaces_WithSeparatorsRoundTrips() {
+    public void UTF8SplitWhitespaces_WithSeparatorsRoundTrips() {
         var builder = new StringBuilder();
         for (int i = 0; i < 200; i++) builder.Append('w').Append(i).Append(' '); // 4 token batches
         string text = builder.ToString();
         var rebuilt = new StringBuilder();
-        foreach (var part in Sz.SplitWhitespaces(B(text)).WithSeparators())
+        foreach (var part in Sz.UTF8SplitWhitespaces(B(text)).WithSeparators())
             rebuilt.Append(Encoding.UTF8.GetString(part));
         Assert.Equal(text, rebuilt.ToString());
         int fields = 0;
-        foreach (var _ in Sz.SplitWhitespaces(B(text))) fields++;
+        foreach (var _ in Sz.UTF8SplitWhitespaces(B(text))) fields++;
         Assert.Equal(201, fields);
     }
 
@@ -546,9 +546,9 @@ public class StringZillaTests {
     }
 
     [Fact]
-    public void SplitDelimiters_OnlySeparatorsYieldsEachDelimiter() {
+    public void UTF8SplitDelimiters_OnlySeparatorsYieldsEachDelimiter() {
         var separators = new List<string>();
-        foreach (var run in Sz.SplitDelimiters(B("a-b.c")).OnlySeparators())
+        foreach (var run in Sz.UTF8SplitDelimiters(B("a-b.c")).OnlySeparators())
             separators.Add(Encoding.UTF8.GetString(run));
         Assert.Equal(new[] { "-", "." }, separators);
     }
@@ -558,18 +558,18 @@ public class StringZillaTests {
     #region Uncased Matching, Partition, and Segment Sorting
 
     [Fact]
-    public void EnumerateUncasedMatches_FindsCaseInsensitive() {
+    public void UTF8UncasedMatches_FindsCaseInsensitive() {
         var offsets = new List<long>();
-        foreach (var match in Sz.EnumerateUncasedMatches(B("Hello hello HELLO"), "hello"u8))
+        foreach (var match in Sz.UTF8UncasedMatches(B("Hello hello HELLO"), "hello"u8))
             offsets.Add(match.Offset);
         Assert.Equal(new long[] { 0, 6, 12 }, offsets);
     }
 
     [Fact]
-    public void EnumerateUncasedMatches_ReportsFoldedLength() {
+    public void UTF8UncasedMatches_ReportsFoldedLength() {
         // "ß" (U+00DF, two bytes at offset 4) folds to "ss"; searching "SS" matches it.
         var matches = new List<(long Offset, long Length)>();
-        foreach (var match in Sz.EnumerateUncasedMatches(B("Straße"), "SS"u8))
+        foreach (var match in Sz.UTF8UncasedMatches(B("Straße"), "SS"u8))
             matches.Add((match.Offset, match.Length));
         Assert.Single(matches);
         Assert.Equal(4, matches[0].Offset);
@@ -577,33 +577,33 @@ public class StringZillaTests {
     }
 
     [Fact]
-    public void EnumerateUncasedMatches_OverlappingStaysCodepointAligned() {
+    public void UTF8UncasedMatches_OverlappingStaysCodepointAligned() {
         int overlapping = 0;
-        foreach (var _ in Sz.EnumerateUncasedMatches(B("AAAA"), "aa"u8).Overlapping()) overlapping++;
+        foreach (var _ in Sz.UTF8UncasedMatches(B("AAAA"), "aa"u8).Overlapping()) overlapping++;
         Assert.Equal(3, overlapping); // "aa" at 0,1,2
 
         // Multibyte (each Ä is two bytes): overlapping advances by a codepoint, so offsets stay aligned.
         var offsets = new List<long>();
-        foreach (var match in Sz.EnumerateUncasedMatches(B("ÄÄÄ"), "ä"u8).Overlapping()) offsets.Add(match.Offset);
+        foreach (var match in Sz.UTF8UncasedMatches(B("ÄÄÄ"), "ä"u8).Overlapping()) offsets.Add(match.Offset);
         Assert.Equal(new long[] { 0, 2, 4 }, offsets);
     }
 
     [Fact]
     public void EmptyNeedle_MatchesEveryBoundary() {
         var offsets = new List<long>();
-        foreach (long at in Sz.EnumerateMatches(B("abc"), default)) offsets.Add(at);
-        foreach (long at in Sz.EnumerateMatches(B("abc"), default).Overlapping()) offsets.Add(at);
+        foreach (long at in Sz.Matches(B("abc"), default)) offsets.Add(at);
+        foreach (long at in Sz.Matches(B("abc"), default).Overlapping()) offsets.Add(at);
         Assert.Equal(new long[] { 0, 1, 2, 3, 0, 1, 2, 3 }, offsets);
 
         // Uncased matches start on codepoint boundaries, and "é" takes two bytes.
         var matches = new List<(long, long)>();
-        foreach (var match in Sz.EnumerateUncasedMatches(B("aé"), default)) matches.Add((match.Offset, match.Length));
-        foreach (var match in Sz.EnumerateUncasedMatches(B("aé"), default).Overlapping())
+        foreach (var match in Sz.UTF8UncasedMatches(B("aé"), default)) matches.Add((match.Offset, match.Length));
+        foreach (var match in Sz.UTF8UncasedMatches(B("aé"), default).Overlapping())
             matches.Add((match.Offset, match.Length));
         Assert.Equal(new (long, long)[] { (0, 0), (1, 0), (3, 0), (0, 0), (1, 0), (3, 0) }, matches);
 
         offsets.Clear(); // a truncated three-byte rune is one step
-        foreach (var match in Sz.EnumerateUncasedMatches(new byte[] { (byte)'a', 0xE4, 0xB8 }, default))
+        foreach (var match in Sz.UTF8UncasedMatches(new byte[] { (byte)'a', 0xE4, 0xB8 }, default))
             offsets.Add(match.Offset);
         Assert.Equal(new long[] { 0, 1, 3 }, offsets);
     }
@@ -633,22 +633,22 @@ public class StringZillaTests {
     }
 
     [Fact]
-    public void ArgSort_SortsBufferSegments() {
+    public void SortOrder_SortsBufferSegments() {
         byte[] text = B("banana\napple\ncherry");
         Span<long> starts = stackalloc long[] { 0, 7, 13 };
         Span<long> lengths = stackalloc long[] { 6, 5, 6 };
         Span<long> order = stackalloc long[3];
-        int count = Sz.ArgSort(text, starts, lengths, order);
+        int count = Sz.SortOrder(text, starts, lengths, order);
         Assert.Equal(3, count);
         Assert.Equal(new long[] { 1, 0, 2 }, order.ToArray()); // apple, banana, cherry
     }
 
     [Fact]
-    public void ArgSort_RejectsSegmentsPastText() {
+    public void SortOrder_RejectsSegmentsPastText() {
         byte[] text = B("banana\napple");
         long[] order = new long[2];
-        Assert.Throws<ArgumentOutOfRangeException>(() => Sz.ArgSort(text, new long[] { 0, 7 }, new long[] { 6, 6 }, order));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Sz.ArgSort(text, new long[] { -1, 7 }, new long[] { 6, 5 }, order));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Sz.SortOrder(text, new long[] { 0, 7 }, new long[] { 6, 6 }, order));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Sz.SortOrder(text, new long[] { -1, 7 }, new long[] { 6, 5 }, order));
     }
 
     #endregion

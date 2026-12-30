@@ -385,13 +385,13 @@ def test_utf8_normalize_agrees_across_backends(backend_results, text, form):
     results = backend_results(lambda capabilities: sz.utf8_normalize(text, form, capabilities=capabilities, out=None))
     for vendor, gpu in enabled_gpus.items():
         stream = getattr(sz.Stream, vendor)(0)
-        source = memoryview(sz.copy(text.encode(), gpu, stream=stream))
+        source = memoryview(sz.memory_copy(text.encode(), gpu, stream=stream))
         growth = 3 if form in ("NFD", "NFC") else 11
-        out = sz.copy(len(text.encode()) * growth, gpu, memory=sz.MemoryKind.PINNED, stream=stream)
+        out = sz.memory_copy(len(text.encode()) * growth, gpu, memory=sz.MemoryKind.PINNED, stream=stream)
         length = sz.utf8_normalize(source, form, capabilities=gpu, out=out, stream=stream)
         with pytest.raises(ValueError, match="needs out="):
             sz.utf8_normalize(source, form, capabilities=gpu, stream=stream)
-        sz.synchronize(gpu, stream)
+        sz.stream_synchronize(gpu, stream)
         normalized = memoryview(out)
         results[gpu] = bytes(normalized[:length])
     assert_backends_agree(results, oracle=expected, format_inputs=lambda: f"{text!r} form={form}")
@@ -423,11 +423,11 @@ def test_strings_normalize_agrees_across_backends(backend_results, form: str):
     expected = [reference(text) for text in texts]
 
     def normalize(capabilities, stream=None):
-        whole = sz.Strings(texts).copy(capabilities, stream=stream)
-        padded = sz.Strings(["skipped"] + texts).copy(capabilities, stream=stream)
+        whole = sz.Strings(texts).to_tape(capabilities, stream=stream)
+        padded = sz.Strings(["skipped"] + texts).to_tape(capabilities, stream=stream)
         whole = whole.normalize(form, capabilities=capabilities, stream=stream)
         borrowed = padded[1:].normalize(form, capabilities=capabilities, stream=stream)
-        sz.synchronize(capabilities, stream)
+        sz.stream_synchronize(capabilities, stream)
         return [str(text) for text in whole], [str(text) for text in borrowed]
 
     results = backend_results(normalize)

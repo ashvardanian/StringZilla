@@ -11,13 +11,6 @@
  *  - @c sz_find_byteset_best and reverse-order @c sz_rfind_byteset_best
  *  - @c sz_find_strings_best for the first match in every string of a collection
  *
- *  Convenience functions for character-set matching over the serial kernels:
- *
- *  - @c sz_find_byte_from shortcut for @c sz_find_byteset_serial
- *  - @c sz_find_byte_not_from shortcut for @c sz_find_byteset_serial with inverted set
- *  - @c sz_rfind_byte_from shortcut for @c sz_rfind_byteset_serial
- *  - @c sz_rfind_byte_not_from shortcut for @c sz_rfind_byteset_serial with inverted set
- *
  *  Every SIMD kernel compares up to three bytes of the needle, picked for their variety, at all the
  *  starts a register holds, and checks the rest of the needle only where those match. The serial
  *  one runs SWAR over the shortest needles and Boyer-Moore-Horspool over the others, its shift
@@ -522,88 +515,6 @@ STRINGZILLA_API sz_status_t sz_find_find_kernel(sz_kernel_kind_t kind, sz_capabi
 
 #pragma endregion Core API
 
-#pragma region Helper Shortcuts
-
-/**
- *  @brief Finds the first byte in @p haystack that is present in @p needle.
- *
- *  @param[in] haystack String to be scanned.
- *  @param[in] haystack_length Number of bytes in the haystack.
- *  @param[in] needle String whose bytes form the accepted set.
- *  @param[in] needle_length Number of bytes in the needle.
- *  @return Pointer to the first matching byte, or NULL if not found.
- */
-STRINGZILLA_INLINE sz_cptr_t sz_find_byte_from(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
-                                               sz_size_t needle_length) {
-    sz_byteset_t set;
-    sz_byteset_init(&set);
-    for (; needle_length; ++needle, --needle_length) sz_byteset_add(&set, *needle);
-    sz_cptr_t match = STRINGZILLA_NULL_CHAR;
-    sz_unused_(sz_find_byteset_serial(haystack, haystack_length, &set, &match, STRINGZILLA_NULL));
-    return match;
-}
-
-/**
- *  @brief Finds the first byte in @p haystack that is not present in @p needle.
- *
- *  @param[in] haystack String to be scanned.
- *  @param[in] haystack_length Number of bytes in the haystack.
- *  @param[in] needle String whose bytes form the rejected set.
- *  @param[in] needle_length Number of bytes in the needle.
- *  @return Pointer to the first non-matching byte, or NULL if not found.
- */
-STRINGZILLA_INLINE sz_cptr_t sz_find_byte_not_from(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
-                                                   sz_size_t needle_length) {
-    sz_byteset_t set;
-    sz_byteset_init(&set);
-    for (; needle_length; ++needle, --needle_length) sz_byteset_add(&set, *needle);
-    sz_byteset_invert(&set);
-    sz_cptr_t match = STRINGZILLA_NULL_CHAR;
-    sz_unused_(sz_find_byteset_serial(haystack, haystack_length, &set, &match, STRINGZILLA_NULL));
-    return match;
-}
-
-/**
- *  @brief Finds the last byte in @p haystack that is present in @p needle.
- *
- *  @param[in] haystack String to be scanned.
- *  @param[in] haystack_length Number of bytes in the haystack.
- *  @param[in] needle String whose bytes form the accepted set.
- *  @param[in] needle_length Number of bytes in the needle.
- *  @return Pointer to the last matching byte, or NULL if not found.
- */
-STRINGZILLA_INLINE sz_cptr_t sz_rfind_byte_from(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
-                                                sz_size_t needle_length) {
-    sz_byteset_t set;
-    sz_byteset_init(&set);
-    for (; needle_length; ++needle, --needle_length) sz_byteset_add(&set, *needle);
-    sz_cptr_t match = STRINGZILLA_NULL_CHAR;
-    sz_unused_(sz_rfind_byteset_serial(haystack, haystack_length, &set, &match, STRINGZILLA_NULL));
-    return match;
-}
-
-/**
- *  @brief Finds the last byte in @p haystack that is not present in @p needle.
- *
- *  @param[in] haystack String to be scanned.
- *  @param[in] haystack_length Number of bytes in the haystack.
- *  @param[in] needle String whose bytes form the rejected set.
- *  @param[in] needle_length Number of bytes in the needle.
- *  @return Pointer to the last non-matching byte, or NULL if not found.
- */
-STRINGZILLA_INLINE sz_cptr_t sz_rfind_byte_not_from(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
-                                                    sz_size_t needle_length) {
-    sz_byteset_t set;
-    sz_byteset_init(&set);
-    for (; needle_length; ++needle, --needle_length) sz_byteset_add(&set, *needle);
-    sz_byteset_invert(&set);
-    sz_cptr_t match = STRINGZILLA_NULL_CHAR;
-    sz_unused_(sz_rfind_byteset_serial(haystack, haystack_length, &set, &match, STRINGZILLA_NULL));
-    return match;
-}
-
-#pragma endregion Helper Shortcuts
-
 #if STRINGZILLA_HEADER_ONLY
 #include "stringzilla/find/serial.h"      // `sz_find_serial`
 #include "stringzilla/find/westmere.h"    // `sz_find_westmere`
@@ -618,7 +529,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_rfind_byte_not_from(sz_cptr_t haystack, sz_size_
 #include "stringzilla/find/rvv.h"         // `sz_find_rvv`
 #include "stringzilla/find/loongsonasx.h" // `sz_find_loongsonasx`
 #include "stringzilla/find/powervsx.h"    // `sz_find_powervsx`
-#endif // STRINGZILLA_HEADER_ONLY
+#endif                                    // STRINGZILLA_HEADER_ONLY
 
 /*  Header-only builds link no library, so their dispatch points only report it missing. */
 #if STRINGZILLA_HEADER_ONLY

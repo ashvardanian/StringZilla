@@ -32,7 +32,7 @@ concept a_string_extractor = requires(extractor_type_ const &extract, container_
 
 /**
  *  @brief Internal data-structure wrapping arbitrary sequential containers for random lookups.
- *  @sa argsort, intersect
+ *  @sa sort_order, intersect
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_>
 struct strings_args_ {
@@ -62,7 +62,7 @@ struct strings_args_ {
     }
 };
 
-/** The order @c argsort arranges strings in. */
+/** The order @c sort_order arranges strings in. */
 enum class sort_direction_t : bool {
 
     /** Smallest first. */
@@ -92,9 +92,9 @@ enum class sort_direction_t : bool {
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
           a_host_accessible_allocator allocator_type_ = std::allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
-status_t argsort(container_type_ const &container, string_extractor_ const &extractor, std::span<sz_size_t> order,
-                 std::size_t top_count = 0, sort_direction_t direction = sort_direction_t::ascending_k,
-                 allocator_type_ allocator = {}, stream<vendor_> const &stream = {}) noexcept {
+status_t sort_order(container_type_ const &container, string_extractor_ const &extractor, std::span<sz_size_t> order,
+                    std::size_t top_count = 0, sort_direction_t direction = sort_direction_t::ascending_k,
+                    allocator_type_ allocator = {}, stream<vendor_> const &stream = {}) noexcept {
     if (order.size() < container.size()) return status_t::unexpected_dimensions_k;
 
     // Pack the arguments into a single structure to reference it from the callback.
@@ -111,15 +111,15 @@ status_t argsort(container_type_ const &container, string_extractor_ const &extr
 }
 
 /**
- *  @brief Uncased (Unicode case-folded) counterpart of @c argsort over an output span.
+ *  @brief Uncased (Unicode case-folded) counterpart of @c sort_order over an output span.
  *  @sa sz_sort_uncased_order_best
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
           a_host_accessible_allocator allocator_type_ = std::allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
-status_t argsort_utf8_uncased(container_type_ const &container, string_extractor_ const &extractor,
-                              std::span<sz_size_t> order, std::size_t top_count = 0,
-                              sort_direction_t direction = sort_direction_t::ascending_k,
-                              allocator_type_ allocator = {}, stream<vendor_> const &stream = {}) noexcept {
+status_t sort_uncased_order(container_type_ const &container, string_extractor_ const &extractor,
+                            std::span<sz_size_t> order, std::size_t top_count = 0,
+                            sort_direction_t direction = sort_direction_t::ascending_k, allocator_type_ allocator = {},
+                            stream<vendor_> const &stream = {}) noexcept {
     if (order.size() < container.size()) return status_t::unexpected_dimensions_k;
 
     using args_t = strings_args_<container_type_, string_extractor_>;
@@ -152,14 +152,15 @@ using sorted_indices =
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
           a_host_accessible_allocator allocator_type_ = std::allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<sorted_indices<allocator_type_>> argsort( //
+expected<sorted_indices<allocator_type_>> sort_order( //
     container_type_ const &container, string_extractor_ const &extractor, std::size_t top_count = 0,
     sort_direction_t direction = sort_direction_t::ascending_k, allocator_type_ allocator = {},
     stream<vendor_> const &stream = {}) noexcept {
     sorted_indices<allocator_type_> order(allocator);
     status_t status = order.resize_uninitialized(container.size());
     if (succeeded(status))
-        status = argsort(container, extractor, {order.data(), order.size()}, top_count, direction, allocator, stream);
+        status = sort_order(container, extractor, {order.data(), order.size()}, top_count, direction, allocator,
+                            stream);
     if (failed(status)) order.clear();
     return {std::move(order), status};
 }
@@ -168,12 +169,12 @@ expected<sorted_indices<allocator_type_>> argsort( //
 template <typename container_type_, a_host_accessible_allocator allocator_type_ = std::allocator<char>,
           sz_capability_t vendor_ = sz_cap_cpus_k>
     requires std::is_convertible_v<typename container_type_::value_type, string_view_t>
-expected<sorted_indices<allocator_type_>> argsort(container_type_ const &container, std::size_t top_count = 0,
-                                                  sort_direction_t direction = sort_direction_t::ascending_k,
-                                                  allocator_type_ allocator = {},
-                                                  stream<vendor_> const &stream = {}) noexcept {
+expected<sorted_indices<allocator_type_>> sort_order(container_type_ const &container, std::size_t top_count = 0,
+                                                     sort_direction_t direction = sort_direction_t::ascending_k,
+                                                     allocator_type_ allocator = {},
+                                                     stream<vendor_> const &stream = {}) noexcept {
     using string_like_type = typename container_type_::value_type;
-    return argsort(
+    return sort_order(
         container, [](string_like_type const &s) -> string_view_t { return s; }, top_count, direction, allocator,
         stream);
 }
@@ -190,15 +191,15 @@ expected<sorted_indices<allocator_type_>> argsort(container_type_ const &contain
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
           a_host_accessible_allocator allocator_type_ = std::allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<sorted_indices<allocator_type_>> argsort_utf8_uncased( //
+expected<sorted_indices<allocator_type_>> sort_uncased_order( //
     container_type_ const &container, string_extractor_ const &extractor, std::size_t top_count = 0,
     sort_direction_t direction = sort_direction_t::ascending_k, allocator_type_ allocator = {},
     stream<vendor_> const &stream = {}) noexcept {
     sorted_indices<allocator_type_> order(allocator);
     status_t status = order.resize_uninitialized(container.size());
     if (succeeded(status))
-        status = argsort_utf8_uncased(container, extractor, {order.data(), order.size()}, top_count, direction,
-                                      allocator, stream);
+        status = sort_uncased_order(container, extractor, {order.data(), order.size()}, top_count, direction, allocator,
+                                    stream);
     if (failed(status)) order.clear();
     return {std::move(order), status};
 }
@@ -207,12 +208,12 @@ expected<sorted_indices<allocator_type_>> argsort_utf8_uncased( //
 template <typename container_type_, a_host_accessible_allocator allocator_type_ = std::allocator<char>,
           sz_capability_t vendor_ = sz_cap_cpus_k>
     requires std::is_convertible_v<typename container_type_::value_type, string_view_t>
-expected<sorted_indices<allocator_type_>> argsort_utf8_uncased( //
+expected<sorted_indices<allocator_type_>> sort_uncased_order( //
     container_type_ const &container, std::size_t top_count = 0,
     sort_direction_t direction = sort_direction_t::ascending_k, allocator_type_ allocator = {},
     stream<vendor_> const &stream = {}) noexcept {
     using string_like_type = typename container_type_::value_type;
-    return argsort_utf8_uncased(
+    return sort_uncased_order(
         container, [](string_like_type const &s) -> string_view_t { return s; }, top_count, direction, allocator,
         stream);
 }

@@ -34,29 +34,29 @@ import {
 import {
     CapabilityName,
     DeviceKind,
-    FindResult,
+    UTF8UncasedMatch,
     MissingKernelError,
     SizeArray as AnySizeArray,
     StringsTape,
     TapeOffsets,
     ThreadsStream,
-    Utf8NormalFormValue,
+    NormalFormValue,
     requireBytes,
     requireTape,
     writeTape,
 } from "./types.js";
 
-export { Utf8NormalForm } from "./types.js";
+export { NormalForm } from "./types.js";
 export type {
     CapabilityName,
     DeviceKind,
-    FindResult,
+    UTF8UncasedMatch,
     MissingKernelError,
     TapeOffsets,
-    Utf8NormalFormValue,
+    NormalFormValue,
 };
 export type {
-    Bm25Options,
+    BM25Options,
     CallOptions,
     CaseSensitivity,
     DistancesOptions,
@@ -93,7 +93,7 @@ function deviceKindIndex(kind: DeviceKind): number {
 export class Device {
     /**
      *  @param kind - The runtime the device belongs to
-     *  @param ordinal - The runtime's own index of the device, below {@link Device.count}
+     *  @param ordinal - The runtime's own index of the device, below {@link Device.countDevices}
      *  @throws Without a device of `kind`, or past the last one
      */
     constructor(
@@ -103,7 +103,7 @@ export class Device {
         if (
             !Number.isInteger(ordinal) ||
             ordinal < 0 ||
-            ordinal >= Device.count(kind)
+            ordinal >= Device.countDevices(kind)
         )
             throw new RangeError(`No ${kind} device at ordinal ${ordinal}`);
     }
@@ -115,8 +115,8 @@ export class Device {
 
     /** How many devices of `kind` the process sees: one CPU, or the GPUs its runtime counts, zero
      *  without one. */
-    static count(kind: DeviceKind): number {
-        return addon.deviceCount(deviceKindIndex(kind));
+    static countDevices(kind: DeviceKind): number {
+        return addon.countDevices(deviceKindIndex(kind));
     }
 
     /** The capabilities this device runs, compiled in or not, as a bitmask. */
@@ -201,8 +201,8 @@ export const find: (haystack: Uint8Array, needle: Uint8Array) => number =
  *  @param needle - Bytes to search for
  *  @returns Index of the last match, or -1 if not found
  */
-export const findLast: (haystack: Uint8Array, needle: Uint8Array) => number =
-    addon.findLast;
+export const rfind: (haystack: Uint8Array, needle: Uint8Array) => number =
+    addon.rfind;
 
 /**
  *  Finds the first occurrence of a byte value.
@@ -221,32 +221,32 @@ export const findByte: (haystack: Uint8Array, byte: number) => number =
  *  @param byte - Byte value to search for, from 0 to 255
  *  @returns Index of the last match, or -1 if not found
  */
-export const findLastByte: (haystack: Uint8Array, byte: number) => number =
-    addon.findLastByte;
+export const rfindByte: (haystack: Uint8Array, byte: number) => number =
+    addon.rfindByte;
 
 /**
  *  Finds the first occurrence of any byte of a set.
  *
  *  @param haystack - Bytes to search in
- *  @param charset - The allowed byte values
+ *  @param byteset - The allowed byte values
  *  @returns Index of the first match, or -1 if not found
  */
-export const findByteFrom: (
+export const findByteset: (
     haystack: Uint8Array,
-    charset: Uint8Array,
-) => number = addon.findByteFrom;
+    byteset: Uint8Array,
+) => number = addon.findByteset;
 
 /**
  *  Finds the last occurrence of any byte of a set.
  *
  *  @param haystack - Bytes to search in
- *  @param charset - The allowed byte values
+ *  @param byteset - The allowed byte values
  *  @returns Index of the last match, or -1 if not found
  */
-export const findLastByteFrom: (
+export const rfindByteset: (
     haystack: Uint8Array,
-    charset: Uint8Array,
-) => number = addon.findLastByteFrom;
+    byteset: Uint8Array,
+) => number = addon.rfindByteset;
 
 /**
  *  Counts occurrences of a short text in a long one.
@@ -279,8 +279,8 @@ export const equal: (first: Uint8Array, second: Uint8Array) => boolean =
  *  @param second - Second bytes to compare
  *  @returns -1 if `first` goes before `second`, 0 if they are equal, 1 if it goes after
  */
-export const compare: (first: Uint8Array, second: Uint8Array) => number =
-    addon.compare;
+export const order: (first: Uint8Array, second: Uint8Array) => number =
+    addon.order;
 
 /**
  *  Sums all byte values.
@@ -288,7 +288,7 @@ export const compare: (first: Uint8Array, second: Uint8Array) => number =
  *  @param bytes - Bytes to sum
  *  @returns Sum of all byte values
  */
-export const byteSum: (bytes: Uint8Array) => number = addon.byteSum;
+export const bytesum: (bytes: Uint8Array) => number = addon.bytesum;
 
 /**
  *  Computes StringZilla's fast hash.
@@ -330,7 +330,7 @@ export const Hasher: new (seed?: number | bigint) => Hasher = addon.Hasher;
 export const sha256: (bytes: Uint8Array) => Buffer = addon.sha256;
 
 /** Stateful SHA-256 hasher for data that arrives in chunks. */
-export interface Sha256 {
+export interface SHA256 {
     /**
      *  Hashes one more chunk.
      *
@@ -349,8 +349,8 @@ export interface Sha256 {
     reset(): this;
 }
 
-/** Constructs a {@link Sha256}. */
-export const Sha256: new () => Sha256 = addon.Sha256;
+/** Constructs a {@link SHA256}. */
+export const SHA256: new () => SHA256 = addon.SHA256;
 
 /**
  *  Applies full Unicode case folding to UTF-8.
@@ -370,31 +370,31 @@ export const utf8UncasedFold: (
  *  @param haystack - UTF-8 encoded haystack
  *  @param needle - UTF-8 encoded needle
  *  @param validate - If true, validates UTF-8 and throws on invalid input
- *  @returns The byte `index` and the matched byte `length`; `index` is -1 if not found
+ *  @returns The byte `offset` and the matched byte `length`; `offset` is -1 if not found
  */
 export const utf8UncasedSearch: (
     haystack: Uint8Array,
     needle: Uint8Array,
     validate?: boolean,
-) => FindResult = addon.utf8UncasedSearch;
+) => UTF8UncasedMatch = addon.utf8UncasedSearch;
 
 /** Uncased UTF-8 needle prepared once, over its own copy of the bytes, for repeated searches. */
-export interface Utf8UncasedNeedle {
+export interface UTF8UncasedNeedle {
     /**
      *  Finds the first occurrence of the needle in `haystack` under full Unicode case folding.
      *
      *  @param haystack - UTF-8 encoded haystack
      *  @param validate - If true, validates UTF-8 and throws on invalid input
-     *  @returns The byte `index` and the matched byte `length`; `index` is -1 if not found
+     *  @returns The byte `offset` and the matched byte `length`; `offset` is -1 if not found
      */
-    findIn(haystack: Uint8Array, validate?: boolean): FindResult;
+    searchIn(haystack: Uint8Array, validate?: boolean): UTF8UncasedMatch;
 }
 
-/** Constructs a {@link Utf8UncasedNeedle} from a UTF-8 encoded needle, validated on request. */
-export const Utf8UncasedNeedle: new (
+/** Constructs a {@link UTF8UncasedNeedle} from a UTF-8 encoded needle, validated on request. */
+export const UTF8UncasedNeedle: new (
     needle: Uint8Array,
     validate?: boolean,
-) => Utf8UncasedNeedle = addon.Utf8UncasedNeedle;
+) => UTF8UncasedNeedle = addon.UTF8UncasedNeedle;
 
 /**
  *  Counts the Unicode codepoints in UTF-8.
@@ -424,13 +424,13 @@ export const utf8Seek: (bytes: Uint8Array, index: number) => number =
  *  Normalizes UTF-8 into a Unicode normal form.
  *
  *  @param bytes - UTF-8 encoded input
- *  @param form - One of the `Utf8NormalForm` constants
+ *  @param form - One of the `NormalForm` constants
  *  @param validate - If true, validates UTF-8 and throws on invalid input
  *  @returns Normalized UTF-8
  */
 export const utf8Normalize: (
     bytes: Uint8Array,
-    form: Utf8NormalFormValue,
+    form: NormalFormValue,
     validate?: boolean,
 ) => Buffer = addon.utf8Normalize;
 
@@ -438,16 +438,16 @@ export const utf8Normalize: (
  *  Finds the first byte violating a Unicode normal form.
  *
  *  @param bytes - UTF-8 encoded input
- *  @param form - One of the `Utf8NormalForm` constants
+ *  @param form - One of the `NormalForm` constants
  *  @returns Byte index of the first violation, or -1 if already normalized
  */
 export const utf8FindDenormalized: (
     bytes: Uint8Array,
-    form: Utf8NormalFormValue,
+    form: NormalFormValue,
 ) => number = addon.utf8FindDenormalized;
 
 /** Iterator over segments of UTF-8, as `subarray` views of the text it keeps alive. */
-export interface Utf8Segments<
+export interface UTF8Segments<
     Text extends Uint8Array = Uint8Array,
 > extends IterableIterator<Text> {
     /** The next segment, or `done` once the text is exhausted. */
@@ -458,22 +458,22 @@ export interface Utf8Segments<
 }
 
 /** Constructs a segment iterator over UTF-8, validated on request. */
-export type Utf8SegmentsConstructor = new <Text extends Uint8Array>(
+export type UTF8SegmentsConstructor = new <Text extends Uint8Array>(
     text: Text,
     validate?: boolean,
-) => Utf8Segments<Text>;
+) => UTF8Segments<Text>;
 
-/** Iterator over TR29 word segments: `for (const word of new Utf8Wordbreaks(text)) ...` */
-export const Utf8Wordbreaks: Utf8SegmentsConstructor = addon.Utf8Wordbreaks;
+/** Iterator over TR29 word segments: `for (const word of new UTF8Wordbreaks(text)) ...` */
+export const UTF8Wordbreaks: UTF8SegmentsConstructor = addon.UTF8Wordbreaks;
 
 /** Iterator over TR29 grapheme clusters, including multi-codepoint ZWJ emoji. */
-export const Utf8Graphemes: Utf8SegmentsConstructor = addon.Utf8Graphemes;
+export const UTF8Graphemes: UTF8SegmentsConstructor = addon.UTF8Graphemes;
 
 /** Iterator over TR29 sentence segments. */
-export const Utf8Sentences: Utf8SegmentsConstructor = addon.Utf8Sentences;
+export const UTF8Sentences: UTF8SegmentsConstructor = addon.UTF8Sentences;
 
 /** Iterator over UAX14 line-break opportunities. */
-export const Utf8Linebreaks: Utf8SegmentsConstructor = addon.Utf8Linebreaks;
+export const UTF8Linebreaks: UTF8SegmentsConstructor = addon.UTF8Linebreaks;
 
 /** Where the engines run: `Stream.cpu(8)` splits the texts of a call over 8 threads. */
 export class Stream extends ThreadsStream {

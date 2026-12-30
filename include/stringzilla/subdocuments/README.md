@@ -1,6 +1,6 @@
 # Subdocuments: Path Queries Without a Tree
 
-This directory holds the kernels behind `sz_subdocuments_engine_init`, `sz_subdocuments_counts` and `sz_subdocuments_find`.
+This directory holds the kernels behind `sz_subdocuments_engine_init`, `sz_subdocuments_counts` and `sz_subdocuments_search`.
 One immutable engine owns a compiled vocabulary of paths, and every call walks out of a workspace the caller sizes with `sz_subdocuments_workspace`, pulling every value those paths select out of a batch of documents in one pass per document, whatever the path count.
 A match is the subdocument's exact bytes inside its document: in JSON a string with its quotes, a number or literal without the blank space around it, or an object or array through its closing bracket; in XML an element, an attribute's value or a text node, as [XML and XPath](#xml-and-xpath) defines them.
 

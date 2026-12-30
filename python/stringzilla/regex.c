@@ -6,7 +6,7 @@
  */
 #include "stringzilla.h" // `sz_py_export_strings`, `sz_py_workspace_t`
 
-#include "parallel.h" // `sz_parallel_regex_find`
+#include "parallel.h" // `sz_parallel_regex_search`
 
 /** A vocabulary compiled once into two automata and never written again, streamed over any number
  *  of haystack collections from any number of threads, each call in its own workspace. */
@@ -241,7 +241,7 @@ static char const doc_RegexEngine_contains[] =                                  
     "Mark which haystacks hold a match, one bit per haystack, eight to a byte, the lowest first.\n"       //
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
-    "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                             //
+    "  haystacks (Strings): Texts to search, from `Strings.to_tape` on a GPU.\n"                          //
     "  out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.\n"                           //
     "  stream (Stream, optional): A stream of the engine's device, or None for the calling thread.\n"     //
     "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n" //
@@ -326,7 +326,7 @@ static char const doc_RegexEngine_counts[] =                                    
     "Count the leftmost-first matches of the vocabulary in every haystack, into `out`.\n"                 //
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
-    "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                             //
+    "  haystacks (Strings): Texts to search, from `Strings.to_tape` on a GPU.\n"                          //
     "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.\n"         //
     "  stream (Stream, optional): A stream of the engine's device, or None for the calling thread.\n"     //
     "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n" //
@@ -406,8 +406,8 @@ static PyObject *RegexEngine_counts(RegexEngine *self, PyObject *const *args, Py
     Py_RETURN_NONE;
 }
 
-static char const doc_RegexEngine_find[] =                                                                //
-    "find(haystacks, matches, offsets, *, stream=None, workspace=None,\n"                                 //
+static char const doc_RegexEngine_search[] =                                                              //
+    "search(haystacks, matches, offsets, *, stream=None, workspace=None,\n"                               //
     "    overflow=None) -> None\n"                                                                        //
     "\n"                                                                                                  //
     "Locate every leftmost-first match, writing one row per match and one boundary per haystack.\n"       //
@@ -415,7 +415,7 @@ static char const doc_RegexEngine_find[] =                                      
     "A capacity too small is not an error: `offsets` is filled either way, which sizes the next call.\n"  //
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
-    "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                             //
+    "  haystacks (Strings): Texts to search, from `Strings.to_tape` on a GPU.\n"                          //
     "  matches (buffer or None): Writable, fully contiguous 2-D buffer of pointer-width unsigned\n"       //
     "    integers, shaped `(capacity, 4)` - haystack index, pattern index, byte offset, byte length.\n"   //
     "    None makes the call a pure size query.\n"                                                        //
@@ -431,14 +431,14 @@ static char const doc_RegexEngine_find[] =                                      
     "  >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+']))\n"                                             //
     "  >>> matches = memoryview(bytearray(2 * 4 * 8)).cast('Q', (2, 4))\n"                                //
     "  >>> offsets = memoryview(bytearray(2 * 8)).cast('Q')\n"                                            //
-    "  >>> engine.find(sz.Strings(['a 12 b 345']), matches, offsets)\n"                                   //
+    "  >>> engine.search(sz.Strings(['a 12 b 345']), matches, offsets)\n"                                 //
     "  >>> matches[1, 2], matches[1, 3]\n"                                                                //
     "  (7, 3)";
 
-static PyObject *RegexEngine_find(RegexEngine *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                  PyObject *args_names_tuple) {
+static PyObject *RegexEngine_search(RegexEngine *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                    PyObject *args_names_tuple) {
     if (positional_args_count < 1 || positional_args_count > 3) {
-        PyErr_Format(PyExc_TypeError, "find() takes 1 to 3 positional arguments, got %zd", positional_args_count);
+        PyErr_Format(PyExc_TypeError, "search() takes 1 to 3 positional arguments, got %zd", positional_args_count);
         return NULL;
     }
     PyObject *const haystacks_obj = args[0];
@@ -451,14 +451,14 @@ static PyObject *RegexEngine_find(RegexEngine *self, PyObject *const *args, Py_s
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "matches") == 0) {
             if (matches_obj) {
-                PyErr_SetString(PyExc_TypeError, "find() got multiple values for argument 'matches'");
+                PyErr_SetString(PyExc_TypeError, "search() got multiple values for argument 'matches'");
                 return NULL;
             }
             matches_obj = value;
         }
         else if (PyUnicode_CompareWithASCIIString(key, "offsets") == 0) {
             if (offsets_obj) {
-                PyErr_SetString(PyExc_TypeError, "find() got multiple values for argument 'offsets'");
+                PyErr_SetString(PyExc_TypeError, "search() got multiple values for argument 'offsets'");
                 return NULL;
             }
             offsets_obj = value;
@@ -467,12 +467,12 @@ static PyObject *RegexEngine_find(RegexEngine *self, PyObject *const *args, Py_s
         else if (PyUnicode_CompareWithASCIIString(key, "workspace") == 0) { workspace_object = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "overflow") == 0) { overflow_object = value; }
         else {
-            PyErr_Format(PyExc_TypeError, "find() got an unexpected keyword argument '%U'", key);
+            PyErr_Format(PyExc_TypeError, "search() got an unexpected keyword argument '%U'", key);
             return NULL;
         }
     }
     if (!offsets_obj) {
-        PyErr_SetString(PyExc_TypeError, "find() needs an `offsets` buffer to write into");
+        PyErr_SetString(PyExc_TypeError, "search() needs an `offsets` buffer to write into");
         return NULL;
     }
     if (RegexEngine_ready_(self) != 0) return NULL;
@@ -520,11 +520,11 @@ static PyObject *RegexEngine_find(RegexEngine *self, PyObject *const *args, Py_s
     Py_BEGIN_ALLOW_THREADS;
     status = RegexRound_begin_(&round, capability, stream);
     if (status == sz_success_k)
-        status = sz_parallel_regex_find(&self->engine, &haystacks, matches, matches_capacity, offsets, round.overflow,
-                                        round.scratch.data, round.scratch.bytes, stream);
+        status = sz_parallel_regex_search(&self->engine, &haystacks, matches, matches_capacity, offsets, round.overflow,
+                                          round.scratch.data, round.scratch.bytes, stream);
     status = RegexRound_end_(&round, stream, status);
     Py_END_ALLOW_THREADS;
-    if (RegexRound_close_(&round, status, "find()") == 0) result = Py_NewRef(Py_None);
+    if (RegexRound_close_(&round, status, "search()") == 0) result = Py_NewRef(Py_None);
 
 cleanup:
     PyBuffer_Release(&offsets_view);
@@ -671,7 +671,7 @@ static char const doc_RegexEngine_extract[] =                                   
     "next call. `haystacks.matched(groups)` reads the rows as strings.\n"                                  //
     "\n"                                                                                                   //
     "Args:\n"                                                                                              //
-    "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                              //
+    "  haystacks (Strings): Texts to search, from `Strings.to_tape` on a GPU.\n"                           //
     "  pattern_index (int): The pattern whose groups to locate.\n"                                         //
     "  groups (buffer or None): Writable, fully contiguous 2-D buffer of pointer-width unsigned\n"         //
     "    integers, shaped `(capacity, 4)` - haystack index, group index, byte offset, byte length.\n"      //
@@ -825,7 +825,7 @@ static PyMethodDef RegexEngine_methods[] = {
     {"workspace", (PyCFunction)RegexEngine_workspace, STRINGZILLA_METHOD_FLAGS, doc_RegexEngine_workspace},
     {"contains", (PyCFunction)RegexEngine_contains, STRINGZILLA_METHOD_FLAGS, doc_RegexEngine_contains},
     {"counts", (PyCFunction)RegexEngine_counts, STRINGZILLA_METHOD_FLAGS, doc_RegexEngine_counts},
-    {"find", (PyCFunction)RegexEngine_find, STRINGZILLA_METHOD_FLAGS, doc_RegexEngine_find},
+    {"search", (PyCFunction)RegexEngine_search, STRINGZILLA_METHOD_FLAGS, doc_RegexEngine_search},
     {"replace", (PyCFunction)RegexEngine_replace, STRINGZILLA_METHOD_FLAGS, doc_RegexEngine_replace},
     {"extract", (PyCFunction)RegexEngine_extract, STRINGZILLA_METHOD_FLAGS, doc_RegexEngine_extract},
     {NULL, NULL, 0, NULL},

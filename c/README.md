@@ -36,8 +36,8 @@ Each family can also be included on its own when you only need a slice of the AP
 #include <stringzilla/levenshtein.h> // `sz_levenshtein_engine_init`, `sz_levenshtein_distances`
 #include <stringzilla/ngrams.h> // `sz_ngrams_engine_init`, `sz_ngrams_overlaps`, `sz_ngrams_sketches`
 #include <stringzilla/substrings.h> // `sz_substrings_engine_init`, `sz_substrings_counts`
-#include <stringzilla/regex.h> // `sz_regex_engine_init`, `sz_regex_counts`, `sz_regex_find`
-#include <stringzilla/subdocuments.h> // `sz_subdocuments_engine_init`, `sz_subdocuments_find`
+#include <stringzilla/regex.h> // `sz_regex_engine_init`, `sz_regex_counts`, `sz_regex_search`
+#include <stringzilla/subdocuments.h> // `sz_subdocuments_engine_init`, `sz_subdocuments_search`
 #include <stringzilla/cipher.h> // `sz_aes256_ctr_xor_best`, `sz_aes256_gcm_encrypt_best`
 #include <stringzilla/utf8_runes.h> // `sz_utf8_count_best`, `sz_utf8_decode_best`, `sz_utf8_seek_best`
 #include <stringzilla/utf8_tokens.h> // `sz_utf8_newlines_best`, `sz_utf8_whitespaces_best`, `sz_utf8_delimiters_best`
@@ -203,15 +203,6 @@ sz_status_t sz_find_byteset_best(sz_cptr_t haystack, sz_size_t haystack_length, 
                                  sz_cptr_t *match, sz_capability_t capabilities, sz_stream_t stream);
 sz_status_t sz_rfind_byteset_best(sz_cptr_t haystack, sz_size_t haystack_length, sz_byteset_t const *set, //
                                   sz_cptr_t *match, sz_capability_t capabilities, sz_stream_t stream);
-```
-
-Four header-only shortcuts build the set for you from a needle string, optionally inverting it:
-
-```c
-sz_cptr_t sz_find_byte_from(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle, sz_size_t needle_length);
-sz_cptr_t sz_find_byte_not_from(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle, sz_size_t needle_length);
-sz_cptr_t sz_rfind_byte_from(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle, sz_size_t needle_length);
-sz_cptr_t sz_rfind_byte_not_from(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle, sz_size_t needle_length);
 ```
 
 Example: find a substring, then count occurrences by re-scanning the tail.

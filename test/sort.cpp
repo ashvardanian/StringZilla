@@ -14,7 +14,7 @@
 /*  Include the StringZilla headers before anything else, to intercept missing @c #include
  *  directives and other issues. */
 #include "stringzilla/stringzilla.h"   // `sz_sort_order_best`, `sz_size_t`
-#include "stringzilla/stringzilla.hpp" // `sz::argsort`, `sz::intersect`
+#include "stringzilla/stringzilla.hpp" // `sz::sort_order`, `sz::intersect`
 
 #if defined(__SANITIZE_ADDRESS__)
 #include <sanitizer/asan_interface.h> // `__asan_poison_memory_region`
@@ -57,7 +57,7 @@ static sort_backend_t const sort_dispatched {"dispatched", cpu_best<sz_sort_orde
  *  @brief Known-answer and coverage tests for the strings sort and intersect family.
  *
  *  Exercises each function through the dispatched C API with automatic kernel resolution and
- *  through the C++ @c sz::argsort and @c sz::intersect wrappers, so a regression that the
+ *  through the C++ @c sz::sort_order and @c sz::intersect wrappers, so a regression that the
  *  serial-vs-SIMD agreement tests would miss - because both share the same wrong ordering - is
  *  still caught against an external ground truth. The randomized sweeps against @c std::stable_sort
  *  live in @c test_sort_reference_equivalence, as this tier costs the same at any multiplier.
@@ -68,8 +68,8 @@ void test_sort_unit() {
     // Byte arg-sort: {"banana","apple","cherry"} sorts lexicographically to {1, 0, 2}, and uncased
     // {"Banana","apple"} case-folds to {"banana","apple"}, ordering them {1, 0}.
     check_sort_unit_(sort_dispatched);
-    auto const [fruit_order, fruit_status] = sz::argsort(std::vector<std::string> {"banana", "apple", "cherry"});
-    auto const [uncased_order, uncased_status] = sz::argsort_utf8_uncased(std::vector<std::string> {"Banana", "apple"});
+    auto const [fruit_order, fruit_status] = sz::sort_order(std::vector<std::string> {"banana", "apple", "cherry"});
+    auto const [uncased_order, uncased_status] = sz::sort_uncased_order(std::vector<std::string> {"Banana", "apple"});
     expect_true(sz::succeeded(fruit_status) && sz::succeeded(uncased_status));
     expect_equal(order_t(fruit_order.begin(), fruit_order.end()), order_t({1u, 0u, 2u}));
     expect_equal(order_t(uncased_order.begin(), uncased_order.end()), order_t({1u, 0u}));
@@ -98,14 +98,14 @@ void test_sort_unit() {
 
         std::vector<std::string> const fruits = {"banana", "apple", "cherry"};
         order_t order(fruits.size());
-        expect_equal(sz::argsort(fruits, as_view, {order.data(), order.size()}), sz::status_t::success_k);
+        expect_equal(sz::sort_order(fruits, as_view, {order.data(), order.size()}), sz::status_t::success_k);
         expect_equal(order, order_t({1u, 0u, 2u}));
-        expect_equal(sz::argsort_utf8_uncased(fruits, as_view, {order.data(), order.size()}), sz::status_t::success_k);
+        expect_equal(sz::sort_uncased_order(fruits, as_view, {order.data(), order.size()}), sz::status_t::success_k);
         expect_equal(order, order_t({1u, 0u, 2u}));
 
         // An output shorter than the collection is refused in release builds too, not written past.
         order_t short_order(fruits.size() - 1);
-        expect_equal(sz::argsort(fruits, as_view, {short_order.data(), short_order.size()}),
+        expect_equal(sz::sort_order(fruits, as_view, {short_order.data(), short_order.size()}),
                      sz::status_t::unexpected_dimensions_k);
 
         std::vector<std::string> const first = {"apple", "banana", "cherry"};
@@ -125,9 +125,9 @@ void test_sort_unit() {
     }
 
     // Basic tests with predetermined orders.
-    auto const [sorted_order, sorted_status] = sz::argsort(std::vector<std::string>({"a", "b", "c", "d"}));
-    auto const [rotated_order, rotated_status] = sz::argsort(std::vector<std::string>({"b", "c", "d", "a"}));
-    auto const [swapped_order, swapped_status] = sz::argsort(std::vector<std::string>({"b", "a", "d", "c"}));
+    auto const [sorted_order, sorted_status] = sz::sort_order(std::vector<std::string>({"a", "b", "c", "d"}));
+    auto const [rotated_order, rotated_status] = sz::sort_order(std::vector<std::string>({"b", "c", "d", "a"}));
+    auto const [swapped_order, swapped_status] = sz::sort_order(std::vector<std::string>({"b", "a", "d", "c"}));
     expect_true(sz::succeeded(sorted_status) && sz::succeeded(rotated_status) && sz::succeeded(swapped_status));
     expect_equal(order_t(sorted_order.begin(), sorted_order.end()), order_t({0u, 1u, 2u, 3u}));
     expect_equal(order_t(rotated_order.begin(), rotated_order.end()), order_t({3u, 0u, 1u, 2u}));
@@ -135,19 +135,19 @@ void test_sort_unit() {
 
     // A failed sort answers nothing, never the strings in their original order.
     sz::cpu_stream_t const kernelless = sz::cpu_stream_t::from_raw(0, nullptr);
-    auto const [failed_order, failed_status] = sz::argsort(
+    auto const [failed_order, failed_status] = sz::sort_order(
         std::vector<std::string>({"b", "a"}), 0, sort_direction_t::ascending_k, std::allocator<char>(), kernelless);
     expect_equal(failed_status, sz::status_t::missing_kernel_k);
     expect_equal(failed_order.size(), 0u);
 
     // Single character vs multi-character strings
-    auto const [length_order, length_status] = sz::argsort(std::vector<std::string>({"aa", "a", "aaa", "aa"}));
+    auto const [length_order, length_status] = sz::sort_order(std::vector<std::string>({"aa", "a", "aaa", "aa"}));
     expect_true(sz::succeeded(length_status));
     expect_equal(order_t(length_order.begin(), length_order.end()), order_t({1u, 0u, 3u, 2u}));
 
     // Mix of short and long strings with common prefixes
     std::vector<std::string> const prefixed_words = {"test", "t", "testing", "te", "tests", "testify", "tea", "team"};
-    auto const [prefix_order, prefix_status] = sz::argsort(prefixed_words);
+    auto const [prefix_order, prefix_status] = sz::sort_order(prefixed_words);
     expect_true(sz::succeeded(prefix_status));
     expect_equal(order_t(prefix_order.begin(), prefix_order.end()), order_t({1u, 3u, 6u, 7u, 0u, 5u, 2u, 4u}));
 
@@ -159,10 +159,10 @@ void test_sort_unit() {
         std::iota(expected.begin(), expected.end(), 0u);
         std::sort(expected.begin(), expected.end(),
                   [&](sz_size_t first, sz_size_t second) { return shared_prefix[first] < shared_prefix[second]; });
-        auto const [ascending_order, ascending_status] = sz::argsort(shared_prefix);
-        auto const [folded_order, folded_status] = sz::argsort_utf8_uncased(shared_prefix);
-        auto const [descending_order, descending_status] = sz::argsort(shared_prefix, 0,
-                                                                       sort_direction_t::descending_k);
+        auto const [ascending_order, ascending_status] = sz::sort_order(shared_prefix);
+        auto const [folded_order, folded_status] = sz::sort_uncased_order(shared_prefix);
+        auto const [descending_order, descending_status] = sz::sort_order(shared_prefix, 0,
+                                                                          sort_direction_t::descending_k);
         expect_true(sz::succeeded(ascending_status) && sz::succeeded(folded_status) &&
                     sz::succeeded(descending_status));
         expect_equal(order_t(ascending_order.begin(), ascending_order.end()), expected);
@@ -172,7 +172,7 @@ void test_sort_unit() {
     }
 
     // Single character vs multi-character strings with varied patterns
-    auto const [pattern_order, pattern_status] = sz::argsort(std::vector<std::string>(
+    auto const [pattern_order, pattern_status] = sz::sort_order(std::vector<std::string>(
         {"zebra", "z", "zoo", "zip", "zap", "a", "apple", "ant", "ark", "mango", "m", "maple"}));
     expect_true(sz::succeeded(pattern_status));
     expect_equal(order_t(pattern_order.begin(), pattern_order.end()),
@@ -180,12 +180,12 @@ void test_sort_unit() {
 
     // Numeric-like strings of varying lengths
     std::vector<std::string> const numerals = {"100", "1", "10", "1000", "11", "111", "101", "110"};
-    auto const [numeric_order, numeric_status] = sz::argsort(numerals);
+    auto const [numeric_order, numeric_status] = sz::sort_order(numerals);
     expect_true(sz::succeeded(numeric_status));
     expect_equal(order_t(numeric_order.begin(), numeric_order.end()), order_t({1u, 2u, 0u, 3u, 6u, 4u, 7u, 5u}));
 
     // Real names with varied lengths and prefixes
-    auto const [name_order, name_status] = sz::argsort(
+    auto const [name_order, name_status] = sz::sort_order(
         std::vector<std::string>({"Anna", "Andrew", "Alex", "Bob", "Bobby", "Charlie", "Chris", "David", "Dan"}));
     expect_true(sz::succeeded(name_status));
     expect_equal(order_t(name_order.begin(), name_order.end()), order_t({2u, 1u, 0u, 3u, 4u, 5u, 6u, 8u, 7u}));
@@ -310,10 +310,10 @@ void test_sort_reference_equivalence() {
 
             for (std::size_t experiment_index = 0; experiment_index < experiment_count; ++experiment_index) {
                 std::shuffle(dataset.begin(), dataset.end(), generator);
-                auto const [order, sort_status] = sz::argsort(dataset);
+                auto const [order, sort_status] = sz::sort_order(dataset);
                 expect_true(sz::succeeded(sort_status));
                 for (std::size_t i = 1; i < dataset.size(); ++i)
-                    expect_true(dataset[order[i - 1]] <= dataset[order[i]], "argsort output is not sorted");
+                    expect_true(dataset[order[i - 1]] <= dataset[order[i]], "sort_order output is not sorted");
             }
         }
     }
@@ -327,10 +327,10 @@ void test_sort_reference_equivalence() {
 
         for (std::size_t experiment_index = 0; experiment_index < experiment_count; ++experiment_index) {
             std::shuffle(dataset.begin(), dataset.end(), generator);
-            auto const [order, sort_status] = sz::argsort(dataset);
+            auto const [order, sort_status] = sz::sort_order(dataset);
             expect_true(sz::succeeded(sort_status));
             for (std::size_t i = 1; i < dataset_size; ++i) {
-                expect_true(dataset[order[i - 1]] <= dataset[order[i]], "argsort output is not sorted");
+                expect_true(dataset[order[i - 1]] <= dataset[order[i]], "sort_order output is not sorted");
             }
         }
     }
@@ -345,10 +345,10 @@ void test_sort_reference_equivalence() {
 
         for (std::size_t experiment_index = 0; experiment_index < experiment_count; ++experiment_index) {
             std::shuffle(dataset.begin(), dataset.end(), generator);
-            auto const [order, sort_status] = sz::argsort(dataset);
+            auto const [order, sort_status] = sz::sort_order(dataset);
             expect_true(sz::succeeded(sort_status));
             for (std::size_t i = 1; i < dataset_size; ++i) {
-                expect_true(dataset[order[i - 1]] <= dataset[order[i]], "argsort output is not sorted");
+                expect_true(dataset[order[i - 1]] <= dataset[order[i]], "sort_order output is not sorted");
             }
         }
     }
@@ -362,10 +362,10 @@ void test_sort_reference_equivalence() {
 
         for (std::size_t experiment_index = 0; experiment_index < experiment_count; ++experiment_index) {
             std::shuffle(dataset.begin(), dataset.end(), generator);
-            auto const [order, sort_status] = sz::argsort(dataset);
+            auto const [order, sort_status] = sz::sort_order(dataset);
             expect_true(sz::succeeded(sort_status));
             for (std::size_t i = 1; i < dataset_size; ++i) {
-                expect_true(dataset[order[i - 1]] <= dataset[order[i]], "argsort output is not sorted");
+                expect_true(dataset[order[i - 1]] <= dataset[order[i]], "sort_order output is not sorted");
             }
         }
     }
@@ -417,24 +417,24 @@ void test_sort_reference_equivalence() {
     };
 
     // Ascending and descending must match a byte-key stable sort exactly.
-    auto const [ascending_order, ascending_status] = sz::argsort(mixed);
-    auto const [descending_order, descending_status] = sz::argsort(mixed, 0, sort_direction_t::descending_k);
+    auto const [ascending_order, ascending_status] = sz::sort_order(mixed);
+    auto const [descending_order, descending_status] = sz::sort_order(mixed, 0, sort_direction_t::descending_k);
     expect_true(sz::succeeded(ascending_status) && sz::succeeded(descending_status));
-    expect_true(is_permutation(ascending_order), "argsort output is not a permutation");
+    expect_true(is_permutation(ascending_order), "sort_order output is not a permutation");
     expect_equal(order_t(ascending_order.begin(), ascending_order.end()),
                  reference_order(mixed, sort_direction_t::ascending_k),
-                 "Ascending argsort disagrees with the stable-sort reference");
+                 "Ascending sort_order disagrees with the stable-sort reference");
     expect_equal(order_t(descending_order.begin(), descending_order.end()),
                  reference_order(mixed, sort_direction_t::descending_k),
-                 "Descending argsort disagrees with the stable-sort reference");
+                 "Descending sort_order disagrees with the stable-sort reference");
 
     // Top-K must reproduce the value-prefix of the full sort and stay a permutation.
     for (std::size_t top_count : {std::size_t(1), std::size_t(50), std::size_t(777), mixed_count}) {
         for (sort_direction_t direction : {sort_direction_t::ascending_k, sort_direction_t::descending_k}) {
-            auto const [got, top_status] = sz::argsort(mixed, top_count, direction);
+            auto const [got, top_status] = sz::sort_order(mixed, top_count, direction);
             expect_true(sz::succeeded(top_status));
             order_t const reference = reference_order(mixed, direction);
-            expect_true(is_permutation(got), "Top-K argsort output is not a permutation");
+            expect_true(is_permutation(got), "Top-K sort_order output is not a permutation");
             std::size_t const head = top_count < mixed_count ? top_count : mixed_count;
             for (std::size_t i = 0; i < head; ++i)
                 expect_equal(mixed[got[i]], mixed[reference[i]], "Top-K prefix disagrees with the full sort");
@@ -444,16 +444,16 @@ void test_sort_reference_equivalence() {
     // Uncased sort must match folding every string then byte-stable-sorting.
     std::vector<std::string> folded(mixed_count);
     for (std::size_t i = 0; i < mixed_count; ++i) folded[i] = fold_string(mixed[i]);
-    auto const [folded_ascending_order, folded_ascending_status] = sz::argsort_utf8_uncased(mixed);
-    auto const [folded_descending_order, folded_descending_status] = sz::argsort_utf8_uncased(
+    auto const [folded_ascending_order, folded_ascending_status] = sz::sort_uncased_order(mixed);
+    auto const [folded_descending_order, folded_descending_status] = sz::sort_uncased_order(
         mixed, 0, sort_direction_t::descending_k);
     expect_true(sz::succeeded(folded_ascending_status) && sz::succeeded(folded_descending_status));
     expect_equal(order_t(folded_ascending_order.begin(), folded_ascending_order.end()),
                  reference_order(folded, sort_direction_t::ascending_k),
-                 "Ascending uncased argsort disagrees with the folded stable-sort reference");
+                 "Ascending sort_uncased_order disagrees with the folded stable-sort reference");
     expect_equal(order_t(folded_descending_order.begin(), folded_descending_order.end()),
                  reference_order(folded, sort_direction_t::descending_k),
-                 "Descending uncased argsort disagrees with the folded stable-sort reference");
+                 "Descending sort_uncased_order disagrees with the folded stable-sort reference");
 }
 
 #pragma region Safety

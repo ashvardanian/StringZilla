@@ -29,31 +29,31 @@ import {
 import {
     CapabilityName,
     DeviceKind,
-    FindResult,
+    UTF8UncasedMatch,
     MissingKernelError,
     SizeArray as AnySizeArray,
     StringsTape,
     TapeOffsets,
     ThreadsStream,
-    Utf8NormalFormValue,
+    NormalFormValue,
     requireBytes,
     requireTape,
     writeTape,
 } from "./types.js";
 
-export { Utf8NormalForm } from "./types.js";
+export { NormalForm } from "./types.js";
 export type {
     CapabilityName,
     DeviceKind,
-    FindResult,
+    UTF8UncasedMatch,
     MissingKernelError,
     TapeOffsets,
-    Utf8NormalFormValue,
+    NormalFormValue,
 };
 
 /** A pointer or an `sz_size_t`, as the C exports take them: a number in a 32-bit module and a
  *  BigInt in a 64-bit one. */
-type WasmWord = number | bigint;
+type WASMWord = number | bigint;
 
 /** An instance of the Emscripten module `CMakeLists.txt` builds, which lists its exports. */
 interface EmscriptenModule {
@@ -66,7 +66,7 @@ interface EmscriptenModule {
 
 let Module: EmscriptenModule | undefined;
 
-/** Bytes of a {@link WasmWord}, 4 or 8. */
+/** Bytes of a {@link WASMWord}, 4 or 8. */
 let wordBytes = 4;
 
 /** Two 8-byte slots on the heap for what a C function writes through pointers. */
@@ -96,7 +96,7 @@ const noBytes = new Uint8Array(0);
 /** The initialized module, with the heap views current. */
 function requireModule(): EmscriptenModule {
     if (!Module)
-        throw new Error("WASM module not initialized. Call initWasm() first.");
+        throw new Error("WASM module not initialized. Call initWASM() first.");
     const { buffer } = Module.wasmMemory;
     if (HEAPU8?.buffer === buffer) return Module;
     heapBuffers.add(buffer);
@@ -120,7 +120,7 @@ function allocate(bytes: number): number {
     return pointer;
 }
 
-function toWord(value: number): WasmWord {
+function toWord(value: number): WASMWord {
     return wordBytes === 8 ? BigInt(value) : value;
 }
 
@@ -145,7 +145,7 @@ function checkStatus(status: number): void {
 }
 
 /** Calls the dispatch point `name` on the CPU, with its last two arguments added. */
-function call(name: string, ...parameters: (WasmWord | bigint)[]): void {
+function call(name: string, ...parameters: (WASMWord | bigint)[]): void {
     checkStatus(Module![name](...parameters, cpus, toWord(0)));
 }
 
@@ -232,7 +232,7 @@ function queryCapabilities(name: string): bigint {
  *
  *  @param instance - What the factory a module file exports resolves to
  */
-export function initWasm(instance: EmscriptenModule): void {
+export function initWASM(instance: EmscriptenModule): void {
     Module = instance;
     wordBytes =
         typeof instance._sz_wasm_hash_state_bytes() === "bigint" ? 8 : 4;
@@ -277,7 +277,7 @@ export let Capability: Readonly<Record<CapabilityName, bigint>>;
 export class Device {
     /**
      *  @param kind - The runtime the device belongs to
-     *  @param ordinal - The runtime's own index of the device, below {@link Device.count}
+     *  @param ordinal - The runtime's own index of the device, below {@link Device.countDevices}
      *  @throws Without a device of `kind`, or past the last one
      */
     constructor(
@@ -287,7 +287,7 @@ export class Device {
         if (
             !Number.isInteger(ordinal) ||
             ordinal < 0 ||
-            ordinal >= Device.count(kind)
+            ordinal >= Device.countDevices(kind)
         )
             throw new RangeError(`No ${kind} device at ordinal ${ordinal}`);
     }
@@ -298,7 +298,7 @@ export class Device {
     }
 
     /** How many devices of `kind` the module sees: one CPU, and zero of every GPU kind. */
-    static count(kind: DeviceKind): number {
+    static countDevices(kind: DeviceKind): number {
         if (!["cpu", "cuda", "rocm", "metal"].includes(kind))
             throw new TypeError(`Unknown device kind: ${kind}`);
         return kind === "cpu" ? 1 : 0;
@@ -526,7 +526,7 @@ export function find(haystack: Uint8Array, needle: Uint8Array): number {
  *  @param needle - Bytes to search for
  *  @returns Index of the last match, or -1 if not found
  */
-export function findLast(haystack: Uint8Array, needle: Uint8Array): number {
+export function rfind(haystack: Uint8Array, needle: Uint8Array): number {
     const { length } = haystack;
     if (!needle.length) return onHeap(haystack, needle, 0, () => length);
     return position("_sz_rfind_best", haystack, needle, needle.length);
@@ -557,15 +557,15 @@ export function findByte(haystack: Uint8Array, byte: number): number {
  *  @param byte - Byte value to search for, from 0 to 255
  *  @returns Index of the last match, or -1 if not found
  */
-export function findLastByte(haystack: Uint8Array, byte: number): number {
+export function rfindByte(haystack: Uint8Array, byte: number): number {
     return position("_sz_rfind_byte_best", haystack, byteOperand(byte));
 }
 
 /** The `sz_byteset_t` of the allowed byte values, one bit each. */
-function bytesetOperand(charset: Uint8Array): Uint8Array {
-    locate(requireBytes(charset));
+function bytesetOperand(byteset: Uint8Array): Uint8Array {
+    locate(requireBytes(byteset));
     const set = new Uint8Array(32);
-    for (const byte of charset) set[byte >> 3] |= 1 << (byte & 7);
+    for (const byte of byteset) set[byte >> 3] |= 1 << (byte & 7);
     return set;
 }
 
@@ -573,31 +573,35 @@ function bytesetOperand(charset: Uint8Array): Uint8Array {
  *  Finds the first occurrence of any byte of a set.
  *
  *  @param haystack - Bytes to search in
- *  @param charset - The allowed byte values
+ *  @param byteset - The allowed byte values
  *  @returns Index of the first match, or -1 if not found
  */
-export function findByteFrom(
+export function findByteset(
     haystack: Uint8Array,
-    charset: Uint8Array,
+    byteset: Uint8Array,
 ): number {
-    return position("_sz_find_byteset_best", haystack, bytesetOperand(charset));
+    return position(
+        "_sz_find_byteset_best",
+        haystack,
+        bytesetOperand(byteset),
+    );
 }
 
 /**
  *  Finds the last occurrence of any byte of a set.
  *
  *  @param haystack - Bytes to search in
- *  @param charset - The allowed byte values
+ *  @param byteset - The allowed byte values
  *  @returns Index of the last match, or -1 if not found
  */
-export function findLastByteFrom(
+export function rfindByteset(
     haystack: Uint8Array,
-    charset: Uint8Array,
+    byteset: Uint8Array,
 ): number {
     return position(
         "_sz_rfind_byteset_best",
         haystack,
-        bytesetOperand(charset),
+        bytesetOperand(byteset),
     );
 }
 
@@ -668,7 +672,7 @@ export function equal(first: Uint8Array, second: Uint8Array): boolean {
  *  @param second - Second bytes to compare
  *  @returns -1 if `first` goes before `second`, 0 if they are equal, 1 if it goes after
  */
-export function compare(first: Uint8Array, second: Uint8Array): number {
+export function order(first: Uint8Array, second: Uint8Array): number {
     const firstLength = first.length;
     const secondLength = second.length;
     return onHeap(first, second, 0, (firstPointer, secondPointer) => {
@@ -711,7 +715,7 @@ function measure(
  *  @param bytes - Bytes to sum
  *  @returns Sum of all byte values
  */
-export function byteSum(bytes: Uint8Array): number {
+export function bytesum(bytes: Uint8Array): number {
     measure("_sz_bytesum_best", bytes);
     return Number(HEAP64.getBigUint64(resultPointer, true));
 }
@@ -743,7 +747,7 @@ export function hash(bytes: Uint8Array, seed: number | bigint = 0n): bigint {
 function withState(
     state: Uint8Array,
     bytes: Uint8Array,
-    body: (state: WasmWord, bytes: WasmWord) => void,
+    body: (state: WASMWord, bytes: WASMWord) => void,
 ): void {
     onHeap(bytes, noBytes, state.length, (pointer, _, scratch) => {
         HEAPU8.set(state, scratch);
@@ -804,11 +808,11 @@ export class Hasher {
  *  @returns 32-byte SHA-256 digest
  */
 export function sha256(bytes: Uint8Array): Uint8Array {
-    return new Sha256().update(bytes).digest();
+    return new SHA256().update(bytes).digest();
 }
 
 /** Stateful SHA-256 hasher for data that arrives in chunks. */
-export class Sha256 {
+export class SHA256 {
     private readonly state: Uint8Array;
 
     constructor() {
@@ -915,9 +919,9 @@ function searchUncased(
     haystack: number,
     length: number,
     needle: number,
-): FindResult {
-    const matchedLength = resultPointer + 8;
-    const results = [toWord(resultPointer), toWord(matchedLength)];
+): UTF8UncasedMatch {
+    const matchLength = resultPointer + 8;
+    const results = [toWord(resultPointer), toWord(matchLength)];
     call(
         "_sz_utf8_uncased_search_best",
         toWord(haystack),
@@ -927,8 +931,8 @@ function searchUncased(
     );
     const found = readWord(resultPointer);
     return found
-        ? { index: found - haystack, length: readWord(matchedLength) }
-        : { index: -1, length: 0 };
+        ? { offset: found - haystack, length: readWord(matchLength) }
+        : { offset: -1, length: 0 };
 }
 
 /**
@@ -937,13 +941,13 @@ function searchUncased(
  *  @param haystack - UTF-8 encoded haystack
  *  @param needle - UTF-8 encoded needle
  *  @param validate - If true, validates UTF-8 and throws on invalid input
- *  @returns The byte `index` and the matched byte `length`; `index` is -1 if not found
+ *  @returns The byte `offset` and the matched byte `length`; `offset` is -1 if not found
  */
 export function utf8UncasedSearch(
     haystack: Uint8Array,
     needle: Uint8Array,
     validate = false,
-): FindResult {
+): UTF8UncasedMatch {
     const haystackLength = haystack.length;
     const needleLength = needle.length;
     const preparedBytes = Number(
@@ -968,7 +972,7 @@ export function utf8UncasedSearch(
 }
 
 /** Uncased UTF-8 needle prepared once, over its own copy of the bytes, for repeated searches. */
-export class Utf8UncasedNeedle {
+export class UTF8UncasedNeedle {
     /** The prepared struct and the needle's bytes after it, or zero once disposed. */
     private block: number;
 
@@ -1007,9 +1011,9 @@ export class Utf8UncasedNeedle {
      *
      *  @param haystack - UTF-8 encoded haystack
      *  @param validate - If true, validates UTF-8 and throws on invalid input
-     *  @returns The byte `index` and the matched byte `length`; `index` is -1 if not found
+     *  @returns The byte `offset` and the matched byte `length`; `offset` is -1 if not found
      */
-    findIn(haystack: Uint8Array, validate = false): FindResult {
+    searchIn(haystack: Uint8Array, validate = false): UTF8UncasedMatch {
         const { block } = this;
         if (!block) throw new Error("The needle is disposed");
         const { length } = haystack;
@@ -1069,12 +1073,10 @@ export function utf8Seek(bytes: Uint8Array, index: number): number {
     });
 }
 
-/** Returns `form`, or throws unless it is a `Utf8NormalForm`. */
-function requireForm(form: Utf8NormalFormValue): number {
+/** Returns `form`, or throws unless it is a `NormalForm`. */
+function requireForm(form: NormalFormValue): number {
     if (![0, 1, 2, 3].includes(form))
-        throw new RangeError(
-            "Expected a Utf8NormalForm: NFD, NFC, NFKD or NFKC",
-        );
+        throw new RangeError("Expected a NormalForm: NFD, NFC, NFKD or NFKC");
     return form;
 }
 
@@ -1082,13 +1084,13 @@ function requireForm(form: Utf8NormalFormValue): number {
  *  Normalizes UTF-8 into a Unicode normal form.
  *
  *  @param bytes - UTF-8 encoded input
- *  @param form - One of the `Utf8NormalForm` constants
+ *  @param form - One of the `NormalForm` constants
  *  @param validate - If true, validates UTF-8 and throws on invalid input
  *  @returns Normalized UTF-8
  */
 export function utf8Normalize(
     bytes: Uint8Array,
-    form: Utf8NormalFormValue,
+    form: NormalFormValue,
     validate = false,
 ): Uint8Array {
     const length = toWord(bytes.length);
@@ -1105,12 +1107,12 @@ export function utf8Normalize(
  *  Finds the first byte violating a Unicode normal form.
  *
  *  @param bytes - UTF-8 encoded input
- *  @param form - One of the `Utf8NormalForm` constants
+ *  @param form - One of the `NormalForm` constants
  *  @returns Byte index of the first violation, or -1 if already normalized
  */
 export function utf8FindDenormalized(
     bytes: Uint8Array,
-    form: Utf8NormalFormValue,
+    form: NormalFormValue,
 ): number {
     const { length } = bytes;
     requireForm(form);
@@ -1129,7 +1131,7 @@ export function utf8FindDenormalized(
 
 /** Iterator over segments of UTF-8, as `subarray` views of the text it keeps alive. A text from
  *  outside the module's memory is copied there once, for as long as the iterator lives. */
-abstract class Utf8Segments implements IterableIterator<Uint8Array> {
+abstract class UTF8Segments implements IterableIterator<Uint8Array> {
     /** The copied text on the heap, or zero for one read in place or already exhausted. */
     private block = 0;
 
@@ -1208,8 +1210,8 @@ abstract class Utf8Segments implements IterableIterator<Uint8Array> {
     }
 }
 
-/** Iterator over TR29 word segments: `for (const word of new Utf8Wordbreaks(text)) ...` */
-export class Utf8Wordbreaks extends Utf8Segments {
+/** Iterator over TR29 word segments: `for (const word of new UTF8Wordbreaks(text)) ...` */
+export class UTF8Wordbreaks extends UTF8Segments {
     /**
      *  @param text - UTF-8 encoded input
      *  @param validate - If true, validates UTF-8 and throws on invalid input
@@ -1220,7 +1222,7 @@ export class Utf8Wordbreaks extends Utf8Segments {
 }
 
 /** Iterator over TR29 grapheme clusters, including multi-codepoint ZWJ emoji. */
-export class Utf8Graphemes extends Utf8Segments {
+export class UTF8Graphemes extends UTF8Segments {
     /**
      *  @param text - UTF-8 encoded input
      *  @param validate - If true, validates UTF-8 and throws on invalid input
@@ -1231,7 +1233,7 @@ export class Utf8Graphemes extends Utf8Segments {
 }
 
 /** Iterator over TR29 sentence segments. */
-export class Utf8Sentences extends Utf8Segments {
+export class UTF8Sentences extends UTF8Segments {
     /**
      *  @param text - UTF-8 encoded input
      *  @param validate - If true, validates UTF-8 and throws on invalid input
@@ -1242,7 +1244,7 @@ export class Utf8Sentences extends Utf8Segments {
 }
 
 /** Iterator over UAX14 line-break opportunities. */
-export class Utf8Linebreaks extends Utf8Segments {
+export class UTF8Linebreaks extends UTF8Segments {
     /**
      *  @param text - UTF-8 encoded input
      *  @param validate - If true, validates UTF-8 and throws on invalid input
@@ -1270,7 +1272,7 @@ export type SizeArray = AnySizeArray;
 function withParameters<Result>(
     parameters: readonly EngineArgument[],
     outputs: readonly EngineArgument[],
-    body: (words: (WasmWord | bigint)[]) => Result,
+    body: (words: (WASMWord | bigint)[]) => Result,
 ): Result {
     const viewBytes = Number(requireModule()._sz_wasm_strings_view_bytes());
     let scratchBytes = 0;
@@ -1281,11 +1283,11 @@ function withParameters<Result>(
     };
     const copies: { array: Uint8Array; offset: number; isOutput: boolean }[] =
         [];
-    const tapes: { offset: number; words: (WasmWord | number)[] }[] = [];
+    const tapes: { offset: number; words: (WASMWord | number)[] }[] = [];
 
     // The scratch may grow the heap, so settle its offsets before and fill it after
     const writers = parameters.map(
-        (parameter): ((block: number) => WasmWord | bigint) => {
+        (parameter): ((block: number) => WASMWord | bigint) => {
             if (parameter === undefined) return () => toWord(0);
             if (typeof parameter === "number") return () => parameter;
             if (typeof parameter === "bigint") {
@@ -1372,9 +1374,9 @@ function withParameters<Result>(
 /** Calls a C function that may write two words for a verdict, and reads them back. */
 function judge(
     name: string,
-    words: (WasmWord | bigint)[],
+    words: (WASMWord | bigint)[],
     verdictWords: number,
-    ...rest: (WasmWord | bigint)[]
+    ...rest: (WASMWord | bigint)[]
 ) {
     requireModule();
     const pointers = [resultPointer, resultPointer + 8];

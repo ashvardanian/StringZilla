@@ -63,7 +63,7 @@ where
     Haystack: AsRef<[u8]>,
     Needle: UTF8UncasedNeedleArg,
 {
-    needle.find_uncased_in(haystack.as_ref())
+    needle.search_in(haystack.as_ref())
 }
 
 /// A needle prepared once for repeated uncased searches of UTF-8 text.
@@ -142,17 +142,17 @@ impl<'a> UTF8UncasedNeedle<'a> {
 /// - [`UTF8UncasedNeedle`] references for efficient repeated searches
 pub trait UTF8UncasedNeedleArg {
     /// Performs the uncased search in the given haystack.
-    fn find_uncased_in(self, haystack: &[u8]) -> Option<(usize, usize)>;
+    fn search_in(self, haystack: &[u8]) -> Option<(usize, usize)>;
 }
 
 impl<Source: AsRef<[u8]>> UTF8UncasedNeedleArg for Source {
-    fn find_uncased_in(self, haystack: &[u8]) -> Option<(usize, usize)> {
+    fn search_in(self, haystack: &[u8]) -> Option<(usize, usize)> {
         utf8_uncased_search(haystack, &UTF8UncasedNeedle::new(self.as_ref()))
     }
 }
 
 impl UTF8UncasedNeedleArg for &UTF8UncasedNeedle<'_> {
-    fn find_uncased_in(self, haystack: &[u8]) -> Option<(usize, usize)> {
+    fn search_in(self, haystack: &[u8]) -> Option<(usize, usize)> {
         let mut match_length: usize = 0;
         let mut result = core::ptr::null();
         unsafe {

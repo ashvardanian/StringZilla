@@ -9,7 +9,7 @@ from std.ffi import c_int
 
 from stringzilla.devices import Stream
 from stringzilla.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Output,
@@ -27,17 +27,17 @@ from stringzilla.types import (
 
 # region Signatures
 
-comptime UTF8CountKernel = def(Input, Size, Pointer[Size, MutAnyOrigin], Capabilities, StreamHandle) thin abi(
+comptime UTF8CountKernel = def(Input, Size, Pointer[Size, MutAnyOrigin], Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The text, its length, and its runes."""
 
 comptime UTF8CountStringsKernel = def(
-    Input, Optional[Input], Size, Optional[Output], Pointer[Size, MutAnyOrigin], Capabilities, StreamHandle
+    Input, Optional[Input], Size, Optional[Output], Pointer[Size, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The strings, their order, how many to count, the runes of each, and the first ill-formed one."""
 
-comptime UTF8SeekKernel = def(Input, Size, Size, Pointer[Int, MutAnyOrigin], Capabilities, StreamHandle) thin abi(
+comptime UTF8SeekKernel = def(Input, Size, Size, Pointer[Int, MutAnyOrigin], Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The text, its length, the runes to skip, and the address after them or zero."""
@@ -49,7 +49,7 @@ comptime UTF8DecodeKernel = def(
     Size,
     Pointer[Size, MutAnyOrigin],
     Pointer[Size, MutAnyOrigin],
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The text, its length, room for runes with its size, and the runes written and bytes read."""
@@ -77,7 +77,7 @@ def utf8_count(text: StringView[_], stream: Stream[_]) raises Error -> Int:
     return result
 
 
-def utf8_count(
+def utf8_count_strings(
     strings: StringsView[_], runes: Span[mut=True, Int, _], mut malformed_index: Int, stream: Stream[_]
 ) raises Error:
     """Validates every string and counts its runes. Calls `sz_utf8_count_strings_best`.

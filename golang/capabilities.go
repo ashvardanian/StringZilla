@@ -168,21 +168,21 @@ type Status int32
 
 // The statuses a failed call returns.
 const (
-	ErrBadAlloc             Status = C.sz_bad_alloc_k              // memory ran out
-	ErrInvalidUTF8          Status = C.sz_invalid_utf8_k           // the input is not valid UTF-8
-	ErrContainsDuplicates   Status = C.sz_contains_duplicates_k    // a collection of unique elements repeats one
-	ErrOverflowRisk         Status = C.sz_overflow_risk_k          // the input is too large for the integers that index it
-	ErrUnexpectedDimensions Status = C.sz_unexpected_dimensions_k  // lengths, counts or shapes contradict each other
-	ErrMissingGPU           Status = C.sz_missing_gpu_k            // no such GPU of this vendor answers
-	ErrDeviceCodeMismatch   Status = C.sz_device_code_mismatch_k   // device code lacks the kernel or failed to run it
-	ErrDeviceMemoryMismatch Status = C.sz_device_memory_mismatch_k // the device cannot address an operand
-	ErrMissingKernel        Status = C.sz_missing_kernel_k         // no capability in the mask has the kernel
-	ErrMisaligned           Status = C.sz_misaligned_k             // an operand breaks the alignment contract
-	ErrMissingLibrary       Status = C.sz_missing_library_k        // the build links no library
-	ErrUnsupported          Status = C.sz_unsupported_k            // the build leaves out the kernel
-	ErrAuthenticationFailed Status = C.sz_authentication_failed_k  // a tag does not match its ciphertext
-	ErrInvalidSyntax        Status = C.sz_invalid_syntax_k         // a pattern, path or document breaks its grammar
-	ErrUnknown              Status = C.sz_status_unknown_k         // no other status describes the failure
+	StatusBadAlloc             Status = C.sz_bad_alloc_k              // memory ran out
+	StatusInvalidUTF8          Status = C.sz_invalid_utf8_k           // the input is not valid UTF-8
+	StatusContainsDuplicates   Status = C.sz_contains_duplicates_k    // a collection of unique elements repeats one
+	StatusOverflowRisk         Status = C.sz_overflow_risk_k          // the input is too large for the integers that index it
+	StatusUnexpectedDimensions Status = C.sz_unexpected_dimensions_k  // lengths, counts or shapes contradict each other
+	StatusMissingGPU           Status = C.sz_missing_gpu_k            // no such GPU of this vendor answers
+	StatusDeviceCodeMismatch   Status = C.sz_device_code_mismatch_k   // device code lacks the kernel or failed to run it
+	StatusDeviceMemoryMismatch Status = C.sz_device_memory_mismatch_k // the device cannot address an operand
+	StatusMissingKernel        Status = C.sz_missing_kernel_k         // no capability in the mask has the kernel
+	StatusMisaligned           Status = C.sz_misaligned_k             // an operand breaks the alignment contract
+	StatusMissingLibrary       Status = C.sz_missing_library_k        // the build links no library
+	StatusUnsupported          Status = C.sz_unsupported_k            // the build leaves out the kernel
+	StatusAuthenticationFailed Status = C.sz_authentication_failed_k  // a tag does not match its ciphertext
+	StatusInvalidSyntax        Status = C.sz_invalid_syntax_k         // a pattern, path or document breaks its grammar
+	StatusUnknown              Status = C.sz_status_unknown_k         // no other status describes the failure
 )
 
 // Error describes the status, implementing the error interface.
@@ -204,8 +204,8 @@ func check(status C.sz_status_t) {
 	}
 }
 
-// Has reports whether any bit of capability is in c.
-func (c Capability) Has(capability Capability) bool { return c&capability != 0 }
+// Contains reports whether every bit of capability is in c.
+func (c Capability) Contains(capability Capability) bool { return c&capability == capability }
 
 // String names the capabilities in c, comma-separated, like "serial,haswell".
 func (c Capability) String() string {

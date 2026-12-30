@@ -11,7 +11,7 @@
 
 /*  Include the StringZilla headers before anything else, to intercept missing @c #include
  *  directives and other issues. */
-#include "stringzilla/stringzilla.h"   // `sz_find_byte_not_from`, `sz_size_t`
+#include "stringzilla/stringzilla.h"   // `sz_find_byteset_best`, `sz_size_t`
 #include "stringzilla/stringzilla.hpp" // `sz::string_view_t`, `sz::find_matches_view`
 
 #if defined(__SANITIZE_ADDRESS__)
@@ -103,25 +103,17 @@ void test_find_unit() {
     expect_equal(kernel_result<sz_cptr_t>((sz_kernel_find_t)kernel, hello, hello_length, "wor", 3),
                  kernel_result<sz_cptr_t>(cpu_best<sz_find_best>, hello, hello_length, "wor", 3));
 
-    // `sz_find_byte_from` / `sz_find_byte_not_from` / `sz_rfind_byte_from` /
-    // `sz_rfind_byte_not_from`: the `_from` family takes the needle bytes as the accepted set (the
-    // byteset built out of them), and the `_not_from` family inverts that set, so they are the
-    // byteset family above spelled with a needle string in place of an `sz_byteset_t`. Against
-    // "hello world" and the needle "helo" (accepts h, e, l, o): the first accepted byte is 'h' at
-    // offset 0 and the last is 'l' at offset 9; the first byte not in the set is ' ' at offset 5,
-    // and the last byte not in the set is 'd' at offset 10.
-    expect_equal(sz_find_byte_from(hello, hello_length, "helo", 4), hello + 0);       // First accepted: 'h'
-    expect_equal(sz_rfind_byte_from(hello, hello_length, "helo", 4), hello + 9);      // Last accepted: 'l'
-    expect_equal(sz_find_byte_not_from(hello, hello_length, "helo", 4), hello + 5);   // First rejected: ' '
-    expect_equal(sz_rfind_byte_not_from(hello, hello_length, "helo", 4), hello + 10); // Last rejected: 'd'
-    // An empty needle accepts nothing, so `_from` must miss everywhere and `_not_from` must hit immediately.
-    expect_equal(sz_find_byte_from(hello, hello_length, "", 0), STRINGZILLA_NULL_CHAR);
-    expect_equal(sz_rfind_byte_from(hello, hello_length, "", 0), STRINGZILLA_NULL_CHAR);
-    expect_equal(sz_find_byte_not_from(hello, hello_length, "", 0), hello + 0);
-    expect_equal(sz_rfind_byte_not_from(hello, hello_length, "", 0), hello + hello_length - 1);
-    // A needle covering the whole alphabet present in the haystack leaves `_not_from` with nothing to reject.
-    expect_equal(sz_find_byte_not_from(hello, hello_length, hello, hello_length), STRINGZILLA_NULL_CHAR);
-    expect_equal(sz_rfind_byte_not_from(hello, hello_length, hello, hello_length), STRINGZILLA_NULL_CHAR);
+    // A caller inverts an `sz_byteset_t` to find the bytes outside it. Against "hello world" and
+    // the set of "helo", the first member is 'h' at offset 0 and the last is 'l' at offset 9, while
+    // the first byte outside it is ' ' at offset 5 and the last is 'd' at offset 10.
+    sz_byteset_t set;
+    sz_byteset_init(&set);
+    for (char const member : "helo"_sv) sz_byteset_add(&set, member);
+    expect_equal(kernel_result<sz_cptr_t>(find_dispatched.find_byteset, hello, hello_length, &set), hello + 0);
+    expect_equal(kernel_result<sz_cptr_t>(find_dispatched.rfind_byteset, hello, hello_length, &set), hello + 9);
+    sz_byteset_invert(&set);
+    expect_equal(kernel_result<sz_cptr_t>(find_dispatched.find_byteset, hello, hello_length, &set), hello + 5);
+    expect_equal(kernel_result<sz_cptr_t>(find_dispatched.rfind_byteset, hello, hello_length, &set), hello + 10);
 
     // `sz_order_best` / `sz_equal_best`: ordering and byte-equality on hand-verifiable pairs.
     check_compare_unit_(compare_dispatched);
@@ -263,24 +255,24 @@ void check_find_misaligned_(std::string_view haystack_pattern, std::string_view 
         sz::rfind_matches_view<sz::string_view_t, sz::matcher_rfind<sz::string_view_t>>>( //
         haystack_pattern, {needle_stl}, {needle_sz}, misalignment);
 
-    check_find_misaligned_<                                                                      //
-        sz::find_matches_view<std::string_view, stl_matcher_bytes_<stl_first_of_>>,              //
-        sz::find_matches_view<sz::string_view_t, sz::matcher_find_first_of<sz::string_view_t>>>( //
+    check_find_misaligned_<                                                                     //
+        sz::find_matches_view<std::string_view, stl_matcher_bytes_<stl_first_of_>>,             //
+        sz::find_matches_view<sz::string_view_t, sz::matcher_find_byteset<sz::string_view_t>>>( //
         haystack_pattern, {needle_stl}, {set}, misalignment);
 
-    check_find_misaligned_<                                                                      //
-        sz::rfind_matches_view<std::string_view, stl_matcher_bytes_<stl_last_of_>>,              //
-        sz::rfind_matches_view<sz::string_view_t, sz::matcher_find_last_of<sz::string_view_t>>>( //
+    check_find_misaligned_<                                                                       //
+        sz::rfind_matches_view<std::string_view, stl_matcher_bytes_<stl_last_of_>>,               //
+        sz::rfind_matches_view<sz::string_view_t, sz::matcher_rfind_byteset<sz::string_view_t>>>( //
         haystack_pattern, {needle_stl}, {set}, misalignment);
 
-    check_find_misaligned_<                                                                      //
-        sz::find_matches_view<std::string_view, stl_matcher_bytes_<stl_first_not_of_>>,          //
-        sz::find_matches_view<sz::string_view_t, sz::matcher_find_first_of<sz::string_view_t>>>( //
+    check_find_misaligned_<                                                                     //
+        sz::find_matches_view<std::string_view, stl_matcher_bytes_<stl_first_not_of_>>,         //
+        sz::find_matches_view<sz::string_view_t, sz::matcher_find_byteset<sz::string_view_t>>>( //
         haystack_pattern, {needle_stl}, {set.inverted()}, misalignment);
 
-    check_find_misaligned_<                                                                      //
-        sz::rfind_matches_view<std::string_view, stl_matcher_bytes_<stl_last_not_of_>>,          //
-        sz::rfind_matches_view<sz::string_view_t, sz::matcher_find_last_of<sz::string_view_t>>>( //
+    check_find_misaligned_<                                                                       //
+        sz::rfind_matches_view<std::string_view, stl_matcher_bytes_<stl_last_not_of_>>,           //
+        sz::rfind_matches_view<sz::string_view_t, sz::matcher_rfind_byteset<sz::string_view_t>>>( //
         haystack_pattern, {needle_stl}, {set.inverted()}, misalignment);
 }
 
@@ -295,7 +287,7 @@ void check_find_misaligned_(std::string_view haystack_pattern, std::string_view 
     check_find_misaligned_(haystack_pattern, needle_stl, 33);
 }
 
-/** Extensively tests the string class search methods, such as @c find and @c find_first_of,
+/** Extensively tests the string class search methods, such as @c find and @c find_byteset,
  *  covering alignment cases within a cache line, repetitive patterns, and overlapping matches. */
 void test_find_misaligned_equivalence() {
     // When haystack is only formed of needles:
@@ -367,8 +359,8 @@ void test_lookup_equivalence(std::size_t lookup_tables_to_try, std::size_t slice
         std::uniform_int_distribution<std::size_t> length_distribution(0, body_length - slice_offset - 1);
         std::size_t const slice_length = length_distribution(generator);
 
-        expect_true(sz::succeeded(sz::lookup(sz::string_view_t(body.data() + slice_offset, slice_length), lut,
-                                             &transformed[0] + slice_offset)));
+        expect_true(sz::succeeded(sz::strings_lookup(sz::string_view_t(body.data() + slice_offset, slice_length), lut,
+                                                     &transformed[0] + slice_offset)));
         for (std::size_t index = 0; index != slice_length; ++index)
             expect_equal(transformed[slice_offset + index], lut[body[slice_offset + index]]);
     }

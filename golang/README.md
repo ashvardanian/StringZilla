@@ -40,9 +40,9 @@ Every call runs on the CPU and dispatches to the best kernel of its enabled capa
 
 ```go
 cpu := sz.CPU()
-enabled, _ := cpu.CapabilitiesEnabled() // what dispatch uses: detected on this CPU and compiled in
-fmt.Println(enabled)                    // like "serial,neon,neonaes,neonsha"
-fmt.Println(enabled.Has(sz.CapNEON))    // test one capability
+enabled, _ := cpu.CapabilitiesEnabled()   // what dispatch uses: detected on this CPU and compiled in
+fmt.Println(enabled)                      // like "serial,neon,neonaes,neonsha"
+fmt.Println(enabled.Contains(sz.CapNEON)) // test one capability
 ```
 
 These signatures count and open devices, query their capabilities, and prepare a thread:
@@ -55,7 +55,7 @@ func (d Device) CapabilitiesDetected() (Capability, error)
 func (d Device) CapabilitiesCompiled() (Capability, error)
 func (d Device) CapabilitiesEnabled() (Capability, error)
 func (d Device) ConfigureThread(capabilities Capability) (func(), error)
-func (c Capability) Has(capability Capability) bool
+func (c Capability) Contains(capability Capability) bool
 func (c Capability) String() string
 ```
 
@@ -65,36 +65,36 @@ A `Device` is the host CPU or one GPU of a runtime, `DeviceCUDA`, `DeviceROCm` o
 `CapabilitiesEnabled` is both at once, and on the CPU always keeps `CapSerial`.
 `ConfigureThread` pins the goroutine to an OS thread and prepares it for the kernels of its argument, returning the function that unpins it; it fails on a GPU, which has no thread state to configure.
 Every capability is a typed `Capability` constant, like `CapSerial`, `CapHaswell`, `CapNEON`, `CapSVE2` or `CapCUDA`, and `CapCPUs`, `CapGPUs` and `CapAny` group them.
-Verbs that allocate or take a device return an `error`, a `Status` such as `ErrMissingKernel`, `ErrMissingGPU` or `ErrInvalidUTF8` that `errors.Is` matches.
-Verbs that only read their strings, such as `Index` and `Hash`, return plain values, and panic when the build leaves their kernel out.
+Verbs that allocate or take a device return an `error`, a `Status` such as `StatusMissingKernel`, `StatusMissingGPU` or `StatusInvalidUTF8` that `errors.Is` matches.
+Verbs that only read their strings, such as `Find` and `Hash`, return plain values, and panic when the build leaves their kernel out.
 
 ## Searching and Counting
 
 These functions mirror the corresponding helpers in the standard `strings` package, but operate on raw bytes.
 
 ```go
-func Contains(str string, substr string) bool
-func Index(str string, substr string) int64
-func LastIndex(str string, substr string) int64
-func IndexByte(str string, c byte) int64
-func LastIndexByte(str string, c byte) int64
-func IndexAny(str string, substr string) int64
-func LastIndexAny(str string, substr string) int64
-func Count(str string, substr string, overlap bool) int64
+func Contains(haystack string, needle string) bool
+func Find(haystack string, needle string) int64
+func RFind(haystack string, needle string) int64
+func FindByte(haystack string, needle byte) int64
+func RFindByte(haystack string, needle byte) int64
+func FindByteset(haystack string, byteset string) int64
+func RFindByteset(haystack string, byteset string) int64
+func Count(haystack string, needle string, overlap bool) int64
 ```
 
-`Index` / `LastIndex` return the byte offset of the first / last match, or `-1` if absent.
-`IndexByte` / `LastIndexByte` do the same for a single byte.
-`IndexAny` / `LastIndexAny` find the first / last byte that belongs to the byte set `substr`; note this is byte-set based, not Unicode-rune based like `strings.IndexAny`.
-`Count` returns the number of matches, with `overlap` selecting overlapping versus non-overlapping counting; an empty `substr` yields `1 + len(str)`.
+`Find` / `RFind` return the byte offset of the first / last match, or `-1` if absent.
+`FindByte` / `RFindByte` do the same for a single byte.
+`FindByteset` / `RFindByteset` find the first / last byte that belongs to the byte set `byteset`; note this is byte-set based, not Unicode-rune based like `strings.IndexAny`.
+`Count` returns the number of matches, with `overlap` selecting overlapping versus non-overlapping counting; an empty `needle` yields `1 + len(haystack)`.
 
 ```go
 haystack := "the quick brown fox"
-sz.Contains(haystack, "brown")   // true
-sz.Index(haystack, "brown")      // 10
-sz.LastIndexByte(haystack, 'o')  // 17
-sz.IndexAny(haystack, "aeiou")   // 2
-sz.Count(haystack, "o", false)   // 2
+sz.Contains(haystack, "brown")    // true
+sz.Find(haystack, "brown")        // 10
+sz.RFindByte(haystack, 'o')       // 17
+sz.FindByteset(haystack, "aeiou") // 2
+sz.Count(haystack, "o", false)    // 2
 ```
 
 ## Hashing and Checksums
@@ -120,13 +120,12 @@ func NewHasher(seed uint64) *Hasher
 func (h *Hasher) Write(p []byte) (n int, err error)
 func (h *Hasher) Sum(b []byte) []byte
 func (h *Hasher) Sum64() uint64
-func (h *Hasher) Digest() uint64
 func (h *Hasher) Reset()
 func (h *Hasher) Size() int
 func (h *Hasher) BlockSize() int
 ```
 
-`Sum64` and its alias `Digest` return the current digest without consuming the state.
+`Sum64` returns the current digest without consuming the state.
 Create a `Hasher` with `NewHasher(seed)`; its zero value is not ready to use.
 
 ```go
@@ -141,7 +140,7 @@ digest := h.Sum64()
 A cryptographic SHA-256 is available both as a one-shot and as a streaming hasher implementing `hash.Hash` and `io.Writer`:
 
 ```go
-func HashSHA256(data []byte) [32]byte
+func SHA256Hash(data []byte) [32]byte
 
 func NewSHA256() *SHA256
 func (h *SHA256) Write(p []byte) (n int, err error)
@@ -157,7 +156,7 @@ func (h *SHA256) BlockSize() int
 Create a `SHA256` with `NewSHA256()`; its zero value is not ready to use.
 
 ```go
-sum := sz.HashSHA256([]byte("hello"))
+sum := sz.SHA256Hash([]byte("hello"))
 
 h := sz.NewSHA256()
 h.Write([]byte("hello"))
@@ -180,15 +179,15 @@ compatible, _ := sz.UTF8Normalize("ﬁ", sz.NFKC) // ligature "ﬁ" → "fi"
 ### Case Folding
 
 These helpers apply full Unicode case folding.
-Each takes a `validate` flag; when set, inputs are checked and `ErrInvalidUTF8` is returned for malformed UTF-8.
+Each takes a `validate` flag; when set, inputs are checked and `StatusInvalidUTF8` is returned for malformed UTF-8.
 
 ```go
 func UTF8UncasedFold(str string, validate bool) (string, error)
-func UTF8UncasedSearch(haystack, needle string, validate bool) (index int64, length int64, err error)
+func UTF8UncasedSearch(haystack, needle string, validate bool) (offset int64, length int64, err error)
 ```
 
 `UTF8UncasedFold` returns the case-folded string; folding may expand the output, so `"ß"` becomes `"ss"`.
-`UTF8UncasedSearch` returns the byte `index` and matched byte `length` of the first uncased match, or `index == -1` when no match is found; an empty needle returns `0, 0`.
+`UTF8UncasedSearch` returns the byte `offset` and matched byte `length` of the first uncased match, or `offset == -1` when no match is found; an empty needle returns `0, 0`.
 
 ```go
 folded, _ := sz.UTF8UncasedFold("Straße", false) // "strasse"
@@ -203,12 +202,12 @@ It is safe for concurrent use, since searches only read it.
 type UTF8UncasedNeedle struct { /* ... */ }
 
 func NewUTF8UncasedNeedle(needle string, validate bool) (*UTF8UncasedNeedle, error)
-func (n *UTF8UncasedNeedle) FindIn(haystack string, validate bool) (index int64, length int64, err error)
+func (n *UTF8UncasedNeedle) SearchIn(haystack string, validate bool) (offset int64, length int64, err error)
 ```
 
 Prepare the needle once, then search any number of haystacks with it:
 
 ```go
 needle, _ := sz.NewUTF8UncasedNeedle("wörld", false)
-idx, length, _ := needle.FindIn("Hello WÖRLD", false)
+idx, length, _ := needle.SearchIn("Hello WÖRLD", false)
 ```

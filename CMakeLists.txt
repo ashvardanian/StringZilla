@@ -798,14 +798,14 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
         _sz_substrings_workspace
         _sz_substrings_contains
         _sz_substrings_counts
-        _sz_substrings_find
+        _sz_substrings_search
         _sz_substrings_replace
         _sz_regex_engine_init
         _sz_regex_engine_free
         _sz_regex_workspace
         _sz_regex_contains
         _sz_regex_counts
-        _sz_regex_find
+        _sz_regex_search
         _sz_regex_replace
         _sz_regex_extract
         _sz_subdocuments_engine_init
@@ -813,7 +813,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
         _sz_subdocuments_workspace
         _sz_subdocuments_contains
         _sz_subdocuments_counts
-        _sz_subdocuments_find
+        _sz_subdocuments_search
         _sz_capabilities_detected_cpu
         _sz_capabilities_compiled_cpu
         _sz_capabilities_enabled_cpu

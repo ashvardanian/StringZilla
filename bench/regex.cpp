@@ -75,8 +75,8 @@ void bench_regex(environment_t &env) {
         regex_prepared_t engine = compiled_regex(vocabulary, regex_engine_init_cpu_, allocator);
         print(bench_unary(env, corpus, "sz_regex_counts" + label,
                           regex_counts_from_sz {sz_regex_counts, engine, staged, staged.haystacks()}));
-        print(bench_unary(env, corpus, "sz_regex_find" + label,
-                          regex_find_from_sz {sz_regex_find, engine, staged, staged.haystacks()}));
+        print(bench_unary(env, corpus, "sz_regex_search" + label,
+                          regex_search_from_sz {sz_regex_search, engine, staged, staged.haystacks()}));
         print(bench_unary(env, corpus, "sz_regex_replace" + label,
                           regex_replace_from_sz {sz_regex_replace, engine, staged, staged.haystacks(),
                                                  regex_replacements(vocabulary)}));

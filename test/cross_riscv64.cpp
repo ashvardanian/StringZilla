@@ -79,7 +79,7 @@ void test_cross_riscv64() {
     constexpr substrings_tier_t substrings_rvv {
         .init = sz_substrings_engine_init_rvv,
         .counts = sz_substrings_counts_rvv,
-        .find = sz_substrings_find_rvv,
+        .search = sz_substrings_search_rvv,
         .replace = sz_substrings_replace_rvv,
         .bm25_scores = sz_substrings_bm25_scores_rvv,
         .workspace = sz_substrings_workspace_rvv,
@@ -92,7 +92,7 @@ void test_cross_riscv64() {
         .init = sz_subdocuments_engine_init_rvv,
         .workspace = sz_subdocuments_workspace_rvv,
         .counts = sz_subdocuments_counts_rvv,
-        .find = sz_subdocuments_find_rvv,
+        .search = sz_subdocuments_search_rvv,
         .contains = sz_subdocuments_contains_rvv,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_rvv)", rvv,

@@ -2,6 +2,7 @@
 //
 // File: bench/stringzilla.go
 // Author: Ash Vardanian
+// Date: February 23, 2025
 
 package main
 
@@ -113,20 +114,20 @@ func main() {
 	runBenchmark("strings.Index", func() int {
 		return strings.Index(data, randomItem())
 	})
-	runBenchmark("sz.Index", func() int64 {
-		return sz.Index(data, randomItem())
+	runBenchmark("sz.Find", func() int64 {
+		return sz.Find(data, randomItem())
 	})
 	runBenchmark("strings.LastIndex", func() int {
 		return strings.LastIndex(data, randomItem())
 	})
-	runBenchmark("sz.LastIndex", func() int64 {
-		return sz.LastIndex(data, randomItem())
+	runBenchmark("sz.RFind", func() int64 {
+		return sz.RFind(data, randomItem())
 	})
 	runBenchmark("strings.IndexAny", func() int {
 		return strings.IndexAny(randomItem(), "*^")
 	})
-	runBenchmark("sz.IndexAny", func() int64 {
-		return sz.IndexAny(randomItem(), "*^")
+	runBenchmark("sz.FindByteset", func() int64 {
+		return sz.FindByteset(randomItem(), "*^")
 	})
 	runBenchmark("strings.Count", func() int {
 		return strings.Count(data, randomItem())

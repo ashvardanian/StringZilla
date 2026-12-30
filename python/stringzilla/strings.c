@@ -508,7 +508,7 @@ static PyObject *Strings_sorted(Strings *self, PyObject *const *args, Py_ssize_t
     if (!order) return PyErr_NoMemory();
 
     // Skip an empty collection: the kernels report its zero-byte scratch as a failed allocation.
-    sz_status_t status = strings.count ? Strings_run_argsort_(uncased, &strings, order, top, reverse, capabilities)
+    sz_status_t status = strings.count ? Strings_run_sort_order_(uncased, &strings, order, top, reverse, capabilities)
                                        : sz_success_k;
     if (status != sz_success_k) {
         PyMem_Free(order);
@@ -1022,7 +1022,7 @@ static int Strings_init(Strings *self, PyObject *args, PyObject *kwargs) {
 }
 
 /** The allocator of one vendor and the stream naming the device its blocks belong to, which the
- *  host gathers a @c Strings.copy through, since host kernels pass no stream of their own. */
+ *  host gathers a @c Strings.to_tape through, since host kernels pass no stream of their own. */
 typedef struct sz_py_placement_t {
 
     /** The allocator of the copy's capabilities, which the copy keeps to free its tape. */
@@ -1051,8 +1051,8 @@ static void sz_py_placement_free_(void *pointer, sz_size_t bytes, void *handle, 
     placement->policy.free(pointer, bytes, placement->policy.handle, placement->stream);
 }
 
-static char const doc_Strings_copy[] =                                                                   //
-    "copy(capabilities, *, memory=MemoryKind.PINNED, stream=None) -> Strings\n"                          //
+static char const doc_Strings_to_tape[] =                                                                //
+    "to_tape(capabilities, *, memory=MemoryKind.PINNED, stream=None) -> Strings\n"                       //
     "\n"                                                                                                 //
     "Copy the strings into a tape in the pinned or unified memory of `capabilities`, which engines of\n" //
     "those capabilities read in place and the host reads as a normal read-only Strings. A tape an\n"     //
@@ -1067,14 +1067,14 @@ static char const doc_Strings_copy[] =                                          
     "Returns:\n"                                                                                         //
     "  Strings: A tape owning its memory, freed with it.\n"                                              //
     "Example:\n"                                                                                         //
-    "  >>> tape = sz.Strings(['kitten', 'sitting']).copy(sz.capabilities_enabled_cpu)\n"                 //
+    "  >>> tape = sz.Strings(['kitten', 'sitting']).to_tape(sz.capabilities_enabled_cpu)\n"              //
     "  >>> [str(text) for text in tape]\n"                                                               //
     "  ['kitten', 'sitting']";
 
-static PyObject *Strings_copy(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                              PyObject *args_names_tuple) {
+static PyObject *Strings_to_tape(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                 PyObject *args_names_tuple) {
     if (positional_args_count > 1) {
-        PyErr_Format(PyExc_TypeError, "copy() takes at most 1 positional argument, got %zd", positional_args_count);
+        PyErr_Format(PyExc_TypeError, "to_tape() takes at most 1 positional argument, got %zd", positional_args_count);
         return NULL;
     }
     PyObject *capabilities_object = positional_args_count > 0 ? args[0] : NULL;
@@ -1086,12 +1086,12 @@ static PyObject *Strings_copy(Strings *self, PyObject *const *args, Py_ssize_t p
                           : PyUnicode_CompareWithASCIIString(key, "memory") == 0     ? &memory_object
                           : PyUnicode_CompareWithASCIIString(key, "stream") == 0     ? &stream_object
                                                                                      : NULL;
-        if (!slot) return PyErr_Format(PyExc_TypeError, "copy() got an unexpected keyword argument '%U'", key);
-        if (*slot) return PyErr_Format(PyExc_TypeError, "copy() got multiple values for argument '%U'", key);
+        if (!slot) return PyErr_Format(PyExc_TypeError, "to_tape() got an unexpected keyword argument '%U'", key);
+        if (*slot) return PyErr_Format(PyExc_TypeError, "to_tape() got multiple values for argument '%U'", key);
         *slot = args[positional_args_count + keyword_index];
     }
     if (!capabilities_object) {
-        PyErr_SetString(PyExc_TypeError, "copy() missing required argument 'capabilities'");
+        PyErr_SetString(PyExc_TypeError, "to_tape() missing required argument 'capabilities'");
         return NULL;
     }
     unsigned long long const bits = PyLong_AsUnsignedLongLong(capabilities_object);
@@ -1101,10 +1101,10 @@ static PyObject *Strings_copy(Strings *self, PyObject *const *args, Py_ssize_t p
     sz_py_allocator_init_t const init = sz_py_export_memory_kind(memory_object);
     if (!init) return NULL;
     if (init == sz_allocator_init_device_best)
-        return PyErr_Format(PyExc_ValueError, "copy() makes no device tape, as the host reads every Strings");
+        return PyErr_Format(PyExc_ValueError, "to_tape() makes no device tape, as the host reads every Strings");
 
     if (!(bits & sz_cap_gpus_k) && stream) {
-        sz_py_raise_status(sz_device_memory_mismatch_k, "copy() with a stream on CPU capabilities");
+        sz_py_raise_status(sz_device_memory_mismatch_k, "to_tape() with a stream on CPU capabilities");
         return NULL;
     }
 
@@ -1133,7 +1133,7 @@ static PyObject *Strings_copy(Strings *self, PyObject *const *args, Py_ssize_t p
         status = sz_py_tape_fill_(&call, &placed, gatherer, gatherer == sz_cap_cpus_k ? NULL : stream, &tape,
                                   &malformed);
     Py_END_ALLOW_THREADS;
-    return Strings_from_tape_(status, &tape, &placement.policy, "copy()");
+    return Strings_from_tape_(status, &tape, &placement.policy, "to_tape()");
 }
 
 static char const doc_Strings_to_rows[] =                                                            //
@@ -1146,8 +1146,8 @@ static char const doc_Strings_to_rows[] =                                       
     "  out (buffer): Writable 2-D buffer of bytes, at least len(self) rows, contiguous along its\n"  //
     "    column axis; its column count is the row width.\n"                                          //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
-    "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy` and\n"    //
-    "    writes into an `out` from `sz.copy`.\n"                                                     //
+    "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.to_tape` and\n" //
+    "    writes into an `out` from `sz.memory_copy`.\n"                                              //
     "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"             //
     "    on the CPU.\n"                                                                              //
     "Returns:\n"                                                                                     //
@@ -1274,7 +1274,7 @@ static char const doc_Strings_matched[] =                                       
     "matched(matches) -> Strings\n"                                                               //
     "\n"                                                                                          //
     "Return a new Strings holding the bytes each match row spans, in row order, gathering what\n" //
-    "a `find` of `SubstringsEngine` or `SubdocumentsEngine` located in this collection.\n"        //
+    "a `search` of `SubstringsEngine` or `SubdocumentsEngine` located in this collection.\n"      //
     "\n"                                                                                          //
     "Args:\n"                                                                                     //
     "  matches (buffer): Contiguous 2-D buffer of pointer-width unsigned integers shaped\n"       //
@@ -1288,21 +1288,21 @@ static char const doc_Strings_matched[] =                                       
     "  >>> engine = sz.SubdocumentsEngine(sz.Strings(['$.a[*]']))\n"                              //
     "  >>> matches = memoryview(bytearray(2 * 4 * 8)).cast('Q', (2, 4))\n"                        //
     "  >>> offsets = memoryview(bytearray(2 * 8)).cast('Q')\n"                                    //
-    "  >>> engine.find(documents, matches, offsets)\n"                                            //
+    "  >>> engine.search(documents, matches, offsets)\n"                                          //
     "  >>> list(map(bytes, documents.matched(matches)))\n"                                        //
     "  [b'1', b'\"x\"']";
 
 static PyMethodDef Strings_methods[] = {
     {"shuffled", Strings_shuffled, STRINGZILLA_METHOD_FLAGS, doc_Strings_shuffled}, //
     {"sorted", Strings_sorted, STRINGZILLA_METHOD_FLAGS, doc_sorted},               //
-    {"argsort", Strings_argsort, STRINGZILLA_METHOD_FLAGS, doc_argsort},            //
+    {"sort_order", Strings_sort_order, STRINGZILLA_METHOD_FLAGS, doc_sort_order},   //
     {"find", Strings_find, STRINGZILLA_METHOD_FLAGS, doc_Strings_find},
-    {"hashes", Strings_hashes, STRINGZILLA_METHOD_FLAGS, doc_Strings_hashes},
+    {"hash", Strings_hash, STRINGZILLA_METHOD_FLAGS, doc_Strings_hash},
     {"utf8_count", Strings_utf8_count, STRINGZILLA_METHOD_FLAGS, doc_Strings_utf8_count},
     {"sample", Strings_sample, STRINGZILLA_METHOD_FLAGS, doc_Strings_sample},          //
     {"matched", Strings_matched, STRINGZILLA_METHOD_FLAGS, doc_Strings_matched},       //
     {"intersect", Strings_intersect, STRINGZILLA_METHOD_FLAGS, doc_Strings_intersect}, //
-    {"copy", Strings_copy, STRINGZILLA_METHOD_FLAGS, doc_Strings_copy},                //
+    {"to_tape", Strings_to_tape, STRINGZILLA_METHOD_FLAGS, doc_Strings_to_tape},       //
     {"to_rows", Strings_to_rows, STRINGZILLA_METHOD_FLAGS, doc_Strings_to_rows},       //
     {"translate", Strings_translate, STRINGZILLA_METHOD_FLAGS, doc_Strings_translate}, //
     {"escape", Strings_escape, STRINGZILLA_METHOD_FLAGS, doc_Strings_escape},          //
@@ -1312,27 +1312,27 @@ static PyMethodDef Strings_methods[] = {
     {NULL, NULL, 0, NULL}                                                              // Sentinel
 };
 
-static char const doc_Strings[] =                                                                    //
-    "Strings(sequence=())\n"                                                                         //
-    "\n"                                                                                             //
-    "An immutable sequence of byte strings on one tape - their bytes back to back and an array of\n" //
-    "offsets, the Apache Arrow `string` or `large_string` layout - like a `tuple` of `bytes` that\n" //
-    "costs two allocations rather than one per element.\n"                                           //
-    "\n"                                                                                             //
-    "Args:\n"                                                                                        //
-    "  sequence (iterable | pyarrow.Array, optional): The strings to hold. An Arrow string or\n"     //
-    "    binary array is borrowed in place; any other iterable of `str` or bytes-like objects\n"     //
-    "    is copied once.\n"                                                                          //
-    "\n"                                                                                             //
-    "Slicing with a step of one borrows the tape, while any other step, `sorted`, `shuffled` and\n"  //
-    "`sample` gather into a new one, and `argsort` returns the order without copying, as `find`,\n"  //
-    "`hashes` and `utf8_count` return one number per string in a single pass over the tape.\n"       //
-    "\n"                                                                                             //
-    "Example:\n"                                                                                     //
-    "  >>> names = sz.Strings(['banana', 'apple', 'cherry', 'date'])\n"                              //
-    "  >>> [str(x) for x in names.sorted()]\n"                                                       //
-    "  ['apple', 'banana', 'cherry', 'date']\n"                                                      //
-    "  >>> [str(x) for x in names.sorted(top=2)]  # partial top-k is cheaper than a full sort\n"     //
+static char const doc_Strings[] =                                                                      //
+    "Strings(sequence=())\n"                                                                           //
+    "\n"                                                                                               //
+    "An immutable sequence of byte strings on one tape - their bytes back to back and an array of\n"   //
+    "offsets, the Apache Arrow `string` or `large_string` layout - like a `tuple` of `bytes` that\n"   //
+    "costs two allocations rather than one per element.\n"                                             //
+    "\n"                                                                                               //
+    "Args:\n"                                                                                          //
+    "  sequence (iterable | pyarrow.Array, optional): The strings to hold. An Arrow string or\n"       //
+    "    binary array is borrowed in place; any other iterable of `str` or bytes-like objects\n"       //
+    "    is copied once.\n"                                                                            //
+    "\n"                                                                                               //
+    "Slicing with a step of one borrows the tape, while any other step, `sorted`, `shuffled` and\n"    //
+    "`sample` gather into a new one, and `sort_order` returns the order without copying, as `find`,\n" //
+    "`hash` and `utf8_count` return one number per string in a single pass over the tape.\n"           //
+    "\n"                                                                                               //
+    "Example:\n"                                                                                       //
+    "  >>> names = sz.Strings(['banana', 'apple', 'cherry', 'date'])\n"                                //
+    "  >>> [str(x) for x in names.sorted()]\n"                                                         //
+    "  ['apple', 'banana', 'cherry', 'date']\n"                                                        //
+    "  >>> [str(x) for x in names.sorted(top=2)]  # partial top-k is cheaper than a full sort\n"       //
     "  ['apple', 'banana']";
 
 PyTypeObject *StringsType;
@@ -1732,7 +1732,7 @@ char const doc_Strings_translate[] =                                            
     "Args:\n"                                                                                        //
     "  table (str or bytes or dict): A 256-byte table, or a dict mapping characters below U+0100.\n" //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
-    "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.\n"       //
+    "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.to_tape`.\n"    //
     "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"             //
     "    on the CPU.\n"                                                                              //
     "Returns:\n"                                                                                     //
@@ -1834,7 +1834,7 @@ char const doc_Strings_escape[] =                                               
     "Args:\n"                                                                                             //
     "  kind (str, optional): One of the kinds above, defaulting to 'json'.\n"                             //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"      //
-    "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.\n"            //
+    "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.to_tape`.\n"         //
     "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"                  //
     "    on the CPU.\n"                                                                                   //
     "Returns:\n"                                                                                          //
@@ -1892,7 +1892,7 @@ char const doc_Strings_unescape[] =                                             
     "Args:\n"                                                                                        //
     "  kind (str, optional): One of the kinds `escape` takes, defaulting to 'json'.\n"               //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
-    "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.\n"       //
+    "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.to_tape`.\n"    //
     "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"             //
     "    on the CPU.\n"                                                                              //
     "Returns:\n"                                                                                     //
@@ -1958,7 +1958,7 @@ char const doc_Strings_normalize[] =                                            
     "Args:\n"                                                                                            //
     "  form (str, optional): 'NFC', 'NFD', 'NFKC', 'NFKD' or 'NFKC_Casefold', defaulting to 'NFC'.\n"    //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"     //
-    "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.\n"           //
+    "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.to_tape`.\n"        //
     "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"                 //
     "    on the CPU.\n"                                                                                  //
     "Returns:\n"                                                                                         //

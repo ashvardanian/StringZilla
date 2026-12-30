@@ -33,7 +33,7 @@ async function loadStringZilla() {
             const { default: StringZillaModule } = await import(
                 `stringzilla/${runtime}`
             );
-            wrapper.initWasm(await StringZillaModule());
+            wrapper.initWASM(await StringZillaModule());
             return wrapper;
         }
     }
@@ -59,16 +59,16 @@ test("Named Exports Only", () => {
 test("Find - Present, Missing, and Empty Needles", () => {
     const haystack = encode("hello world, hello john");
     assert.equal(stringzilla.find(haystack, encode("hello")), 0);
-    assert.equal(stringzilla.findLast(haystack, encode("hello")), 13);
+    assert.equal(stringzilla.rfind(haystack, encode("hello")), 13);
     assert.equal(stringzilla.find(haystack, encode("xyz")), -1);
-    assert.equal(stringzilla.findLast(haystack, encode("xyz")), -1);
+    assert.equal(stringzilla.rfind(haystack, encode("xyz")), -1);
 
     // An empty needle matches at the start or the end, even of an empty haystack
     const empty = encode("");
     assert.equal(stringzilla.find(haystack, empty), 0);
-    assert.equal(stringzilla.findLast(haystack, empty), haystack.length);
+    assert.equal(stringzilla.rfind(haystack, empty), haystack.length);
     assert.equal(stringzilla.find(empty, haystack), -1);
-    assert.equal(stringzilla.findLast(empty, haystack), -1);
+    assert.equal(stringzilla.rfind(empty, haystack), -1);
     assert.equal(stringzilla.find(empty, empty), 0);
 });
 
@@ -76,7 +76,7 @@ test("Find - Pattern at Boundaries", () => {
     const haystack = encode("abcdefghijk");
     assert.equal(stringzilla.find(haystack, encode("abc")), 0);
     assert.equal(stringzilla.find(haystack, encode("ijk")), 8);
-    assert.equal(stringzilla.findLast(haystack, encode("ijk")), 8);
+    assert.equal(stringzilla.rfind(haystack, encode("ijk")), 8);
     assert.equal(stringzilla.find(haystack, haystack), 0);
 });
 
@@ -121,7 +121,7 @@ test("Count - Occurrences With and Without Overlap", () => {
 test("Find Byte - Values, Boundaries, and Refusals", () => {
     const haystack = encode("hello world");
     assert.equal(stringzilla.findByte(haystack, 0x6f), 4);
-    assert.equal(stringzilla.findLastByte(haystack, 0x6f), 7);
+    assert.equal(stringzilla.rfindByte(haystack, 0x6f), 7);
 
     const boundaries = Uint8Array.of(0, 127, 128, 255);
     assert.equal(stringzilla.findByte(boundaries, 0), 0);
@@ -135,26 +135,26 @@ test("Find Byte - Values, Boundaries, and Refusals", () => {
 
 test("Find Byte From - Sets, Empty, Full, and Repeated", () => {
     assert.equal(
-        stringzilla.findByteFrom(encode("hello world"), encode("aeiou")),
+        stringzilla.findByteset(encode("hello world"), encode("aeiou")),
         1,
     );
     assert.equal(
-        stringzilla.findLastByteFrom(encode("hello world"), encode("aeiou")),
+        stringzilla.rfindByteset(encode("hello world"), encode("aeiou")),
         7,
     );
 
     const digits = encode("1234567890");
-    assert.equal(stringzilla.findByteFrom(digits, encode("")), -1);
+    assert.equal(stringzilla.findByteset(digits, encode("")), -1);
     assert.equal(
-        stringzilla.findByteFrom(
+        stringzilla.findByteset(
             digits,
             Uint8Array.from({ length: 256 }, (_, byte) => byte),
         ),
         0,
     );
-    assert.equal(stringzilla.findByteFrom(digits, encode("2222")), 1);
+    assert.equal(stringzilla.findByteset(digits, encode("2222")), 1);
     assert.equal(
-        stringzilla.findByteFrom(Uint8Array.of(1, 255), Uint8Array.of(255)),
+        stringzilla.findByteset(Uint8Array.of(1, 255), Uint8Array.of(255)),
         1,
     );
 });
@@ -165,23 +165,23 @@ test("Equal and Compare", () => {
     assert.equal(stringzilla.equal(encode("hello"), encode("hell")), false);
     assert.equal(stringzilla.equal(encode(""), encode("")), true);
 
-    assert.equal(stringzilla.compare(encode("abc"), encode("abc")), 0);
-    assert.equal(stringzilla.compare(encode("abc"), encode("def")), -1);
-    assert.equal(stringzilla.compare(encode("def"), encode("abc")), 1);
-    assert.equal(stringzilla.compare(encode("ab"), encode("abc")), -1);
-    assert.equal(stringzilla.compare(encode(""), encode("")), 0);
-    assert.equal(stringzilla.compare(encode(""), encode("a")), -1);
+    assert.equal(stringzilla.order(encode("abc"), encode("abc")), 0);
+    assert.equal(stringzilla.order(encode("abc"), encode("def")), -1);
+    assert.equal(stringzilla.order(encode("def"), encode("abc")), 1);
+    assert.equal(stringzilla.order(encode("ab"), encode("abc")), -1);
+    assert.equal(stringzilla.order(encode(""), encode("")), 0);
+    assert.equal(stringzilla.order(encode(""), encode("a")), -1);
     assert.equal(
-        stringzilla.compare(Uint8Array.of(0, 1, 2), Uint8Array.of(0, 1, 3)),
+        stringzilla.order(Uint8Array.of(0, 1, 2), Uint8Array.of(0, 1, 3)),
         -1,
     );
 });
 
 test("Byte Sum", () => {
-    assert.equal(stringzilla.byteSum(Uint8Array.of(1, 2, 3, 4, 5)), 15);
-    assert.equal(stringzilla.byteSum(encode("")), 0);
+    assert.equal(stringzilla.bytesum(Uint8Array.of(1, 2, 3, 4, 5)), 15);
+    assert.equal(stringzilla.bytesum(encode("")), 0);
     assert.equal(
-        stringzilla.byteSum(new Uint8Array(100000).fill(255)),
+        stringzilla.bytesum(new Uint8Array(100000).fill(255)),
         25500000,
     );
 });
@@ -189,7 +189,7 @@ test("Byte Sum", () => {
 test("Binary Data Handling", () => {
     const binary = Uint8Array.of(0, 1, 2, 0, 3, 0);
     assert.equal(stringzilla.find(binary, Uint8Array.of(0)), 0);
-    assert.equal(stringzilla.findLast(binary, Uint8Array.of(0)), 5);
+    assert.equal(stringzilla.rfind(binary, Uint8Array.of(0)), 5);
     assert.equal(stringzilla.count(binary, Uint8Array.of(0)), 3);
 
     const large = Uint8Array.from(
@@ -244,7 +244,7 @@ test("SHA-256 - Test Vectors and Chunks", () => {
         "": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         abc: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     };
-    const hasher = new stringzilla.Sha256();
+    const hasher = new stringzilla.SHA256();
     for (const [text, hexadecimal] of Object.entries(vectors)) {
         const digest = stringzilla.sha256(encode(text));
         assert.equal(digest.length, 32);
@@ -273,41 +273,44 @@ test("UTF-8 Uncased Find - Full Case Folding", () => {
             "Typografisch sieht man auch: ein Maß von etwa 20 μK.",
     );
     const needle = encode("EIN MASS VON ETWA 20 μK");
-    const prepared = new stringzilla.Utf8UncasedNeedle(needle);
+    const prepared = new stringzilla.UTF8UncasedNeedle(needle);
 
     const first = stringzilla.utf8UncasedSearch(haystack, needle);
-    const end = first.index + first.length;
+    const end = first.offset + first.length;
     assert.equal(
-        decode(haystack.subarray(first.index, end)),
+        decode(haystack.subarray(first.offset, end)),
         "ein Maß von etwa 20 µK",
     );
-    assert.deepEqual(prepared.findIn(haystack), first);
+    assert.deepEqual(prepared.searchIn(haystack), first);
 
     const rest = haystack.subarray(end);
     const second = stringzilla.utf8UncasedSearch(rest, needle);
     assert.equal(
-        decode(rest.subarray(second.index, second.index + second.length)),
+        decode(rest.subarray(second.offset, second.offset + second.length)),
         "ein Maß von etwa 20 μK",
     );
-    assert.deepEqual(prepared.findIn(rest), second);
+    assert.deepEqual(prepared.searchIn(rest), second);
 
     assert.deepEqual(stringzilla.utf8UncasedSearch(haystack, encode("xyz")), {
-        index: -1,
+        offset: -1,
         length: 0,
     });
-    assert.deepEqual(prepared.findIn(encode("")), { index: -1, length: 0 });
+    assert.deepEqual(prepared.searchIn(encode("")), { offset: -1, length: 0 });
 
     // The needle keeps its own copy, so later writes to its source cannot reach it
     needle.fill(0x20);
-    assert.deepEqual(prepared.findIn(haystack), first);
+    assert.deepEqual(prepared.searchIn(haystack), first);
 
     // An empty needle matches at the start with zero length, like the one-shot search
-    const empty = { index: 0, length: 0 };
+    const empty = { offset: 0, length: 0 };
     assert.deepEqual(
-        new stringzilla.Utf8UncasedNeedle(encode("")).findIn(haystack),
+        new stringzilla.UTF8UncasedNeedle(encode("")).searchIn(haystack),
         empty,
     );
-    assert.deepEqual(stringzilla.utf8UncasedSearch(haystack, encode("")), empty);
+    assert.deepEqual(
+        stringzilla.utf8UncasedSearch(haystack, encode("")),
+        empty,
+    );
 });
 
 test("UTF-8 Codepoints - Count and Seek", () => {
@@ -323,18 +326,15 @@ test("UTF-8 Codepoints - Count and Seek", () => {
 });
 
 test("UTF-8 Normalization - Every Form Matches JavaScript's", () => {
-    const { Utf8NormalForm, utf8Normalize, utf8FindDenormalized } = stringzilla;
+    const { NormalForm, utf8Normalize, utf8FindDenormalized } = stringzilla;
     const sample = "Ångström: ﬁt ½ ℕ 가각 cafe\u0301 caf\u00e9";
-    for (const [name, form] of Object.entries(Utf8NormalForm)) {
+    for (const [name, form] of Object.entries(NormalForm)) {
         const normalized = utf8Normalize(encode(sample), form);
         assert.equal(decode(normalized), sample.normalize(name));
         assert.equal(utf8FindDenormalized(normalized, form), -1);
     }
-    assert.equal(
-        utf8FindDenormalized(encode("cafe\u0301"), Utf8NormalForm.NFC),
-        4,
-    );
-    assert.equal(utf8Normalize(encode(""), Utf8NormalForm.NFC).length, 0);
+    assert.equal(utf8FindDenormalized(encode("cafe\u0301"), NormalForm.NFC), 4);
+    assert.equal(utf8Normalize(encode(""), NormalForm.NFC).length, 0);
     for (const form of [-1, 4, 0.5, undefined]) {
         assert.throws(() => utf8Normalize(encode("a"), form), RangeError);
         assert.throws(
@@ -345,24 +345,25 @@ test("UTF-8 Normalization - Every Form Matches JavaScript's", () => {
 });
 
 test("UTF-8 Validation - Malformed Input Throws on Request", () => {
-    const { Utf8NormalForm } = stringzilla;
+    const { NormalForm } = stringzilla;
     const malformed = Uint8Array.of(0x61, 0xff);
     const valid = encode("a");
     for (const attempt of [
         () => stringzilla.utf8UncasedFold(malformed, true),
         () => stringzilla.utf8UncasedSearch(malformed, valid, true),
         () => stringzilla.utf8UncasedSearch(valid, malformed, true),
-        () => new stringzilla.Utf8UncasedNeedle(malformed, true),
-        () => new stringzilla.Utf8UncasedNeedle(valid).findIn(malformed, true),
-        () => stringzilla.utf8Normalize(malformed, Utf8NormalForm.NFC, true),
-        () => new stringzilla.Utf8Wordbreaks(malformed, true),
+        () => new stringzilla.UTF8UncasedNeedle(malformed, true),
+        () =>
+            new stringzilla.UTF8UncasedNeedle(valid).searchIn(malformed, true),
+        () => stringzilla.utf8Normalize(malformed, NormalForm.NFC, true),
+        () => new stringzilla.UTF8Wordbreaks(malformed, true),
     ])
         assert.throws(attempt, /not valid UTF-8/);
     assert.equal(decode(stringzilla.utf8UncasedFold(encode("Ä"), true)), "ä");
 });
 
 test("UTF-8 Segmentation - Words, Graphemes, Sentences, Linebreaks", () => {
-    const { Utf8Wordbreaks, Utf8Graphemes, Utf8Sentences, Utf8Linebreaks } =
+    const { UTF8Wordbreaks, UTF8Graphemes, UTF8Sentences, UTF8Linebreaks } =
         stringzilla;
     const text = encode("Hello world! Пример текста.");
     const words = [
@@ -376,18 +377,18 @@ test("UTF-8 Segmentation - Words, Graphemes, Sentences, Linebreaks", () => {
         "текста",
         ".",
     ];
-    assert.deepEqual([...new Utf8Wordbreaks(text)].map(decode), words);
-    assert.deepEqual([...new Utf8Sentences(text)].map(decode), [
+    assert.deepEqual([...new UTF8Wordbreaks(text)].map(decode), words);
+    assert.deepEqual([...new UTF8Sentences(text)].map(decode), [
         "Hello world! ",
         "Пример текста.",
     ]);
     assert.deepEqual(
-        [...new Utf8Linebreaks(encode("one two\nthree"))].map(decode),
+        [...new UTF8Linebreaks(encode("one two\nthree"))].map(decode),
         ["one ", "two\n", "three"],
     );
 
     // A ZWJ family emoji is a single grapheme cluster
-    assert.deepEqual([...new Utf8Graphemes(encode("a👩‍👩‍👧‍👦b"))].map(decode), [
+    assert.deepEqual([...new UTF8Graphemes(encode("a👩‍👩‍👧‍👦b"))].map(decode), [
         "a",
         "👩‍👩‍👧‍👦",
         "b",
@@ -395,14 +396,14 @@ test("UTF-8 Segmentation - Words, Graphemes, Sentences, Linebreaks", () => {
 
     // Segments are views of the source
     const source = encode("live view");
-    const first = new Utf8Wordbreaks(source).next().value;
+    const first = new UTF8Wordbreaks(source).next().value;
     source[0] = "L".charCodeAt(0);
     assert.equal(decode(first), "Live");
     assert.equal(first.buffer, source.buffer);
 
     // Empty input yields nothing, and an exhausted segmenter stays exhausted
-    assert.deepEqual([...new Utf8Wordbreaks(encode(""))], []);
-    const segmenter = new Utf8Graphemes(encode("ab"));
+    assert.deepEqual([...new UTF8Wordbreaks(encode(""))], []);
+    const segmenter = new UTF8Graphemes(encode("ab"));
     assert.equal(segmenter[Symbol.iterator](), segmenter);
     assert.equal([...segmenter].length, 2);
     assert.equal(segmenter.next().done, true);
@@ -413,7 +414,7 @@ test("UTF-8 Segmentation - Refill Beyond One Batch of 64 Segments", () => {
     const text = Array.from({ length: count }, (_, index) => `w${index}`).join(
         " ",
     );
-    const words = [...new stringzilla.Utf8Wordbreaks(encode(text))].map(decode);
+    const words = [...new stringzilla.UTF8Wordbreaks(encode(text))].map(decode);
     assert.equal(words.length, 2 * count - 1); // words interleaved with single spaces
     assert.equal(words.join(""), text);
 });
@@ -498,11 +499,11 @@ test("Inputs - Only Attached Byte Arrays", () => {
         assert.throws(() => stringzilla.find(refused, bytes), TypeError);
         assert.throws(() => stringzilla.find(bytes, refused), TypeError);
         assert.throws(() => stringzilla.hash(refused), TypeError);
-        assert.throws(() => new stringzilla.Utf8Wordbreaks(refused), TypeError);
+        assert.throws(() => new stringzilla.UTF8Wordbreaks(refused), TypeError);
     }
 
     // A detached array reads as empty, and an empty needle would match
-    const segments = new stringzilla.Utf8Wordbreaks(bytes);
+    const segments = new stringzilla.UTF8Wordbreaks(bytes);
     structuredClone(bytes.buffer, { transfer: [bytes.buffer] });
     assert.throws(() => stringzilla.find(encode("hello"), bytes), TypeError);
     assert.throws(() => stringzilla.find(bytes, encode("hello")), TypeError);
@@ -513,7 +514,7 @@ test("Memory - Views From Before a Growth Throw", () => {
     const { Strings } = stringzilla;
     const strings = Strings.from(["hello world", "world"]);
     const [haystack, needle] = strings;
-    const segments = new stringzilla.Utf8Wordbreaks(haystack);
+    const segments = new stringzilla.UTF8Wordbreaks(haystack);
     assert.equal(decode(segments.next().value), "hello");
     assert.equal(stringzilla.find(haystack, needle), 6);
 
@@ -535,7 +536,7 @@ test("Memory - Views From Before a Growth Throw", () => {
         assert.throws(() => stringzilla.count(haystack, needle), TypeError);
         assert.throws(() => stringzilla.hash(haystack), TypeError);
         assert.throws(
-            () => stringzilla.findByteFrom(encode("hello"), needle),
+            () => stringzilla.findByteset(encode("hello"), needle),
             TypeError,
         );
         assert.throws(() => Strings.from([haystack]), TypeError);
@@ -585,11 +586,11 @@ test("Memory - Calls Free What They Copy", { skip: isNative }, () => {
         () => stringzilla.utf8UncasedFold(haystack.subarray(0, 1 << 20)),
         () => Strings.from([haystack]).dispose(),
         () => new Strings(haystack, Uint32Array.of(0, 5)).dispose(),
-        () => new stringzilla.Utf8UncasedNeedle(haystack).dispose(),
-        () => new stringzilla.Utf8Wordbreaks(haystack).dispose(),
+        () => new stringzilla.UTF8UncasedNeedle(haystack).dispose(),
+        () => new stringzilla.UTF8Wordbreaks(haystack).dispose(),
         () => new stringzilla.SubstringsEngine(needles).dispose(),
         () => engine.counts(texts),
-        () => engine.find(texts),
+        () => engine.search(texts),
         () =>
             assert.throws(
                 () => stringzilla.utf8UncasedFold(malformed, true),
@@ -606,7 +607,7 @@ test("Memory - Calls Free What They Copy", { skip: isNative }, () => {
 
 test("Memory - Disposed Owners Throw", { skip: isNative }, () => {
     const strings = stringzilla.Strings.from(["hello"]);
-    const needle = new stringzilla.Utf8UncasedNeedle(encode("hello"));
+    const needle = new stringzilla.UTF8UncasedNeedle(encode("hello"));
     const engine = new stringzilla.RegexEngine(strings);
     for (const owner of [strings, needle, engine, strings, needle, engine])
         owner.dispose();
@@ -615,7 +616,7 @@ test("Memory - Disposed Owners Throw", { skip: isNative }, () => {
         /disposed/,
     );
     assert.throws(() => strings.at(0), /disposed/);
-    assert.throws(() => needle.findIn(encode("hello")), /disposed/);
+    assert.throws(() => needle.searchIn(encode("hello")), /disposed/);
 });
 
 /** The items of a typed array as plain numbers, the same for either width of a size. */
@@ -657,7 +658,8 @@ function batchVerbs() {
             substrings.contains(texts, options),
         "substrings counts": (texts, options) =>
             substrings.counts(texts, options),
-        "substrings find": (texts, options) => substrings.find(texts, options),
+        "substrings search": (texts, options) =>
+            substrings.search(texts, options),
         "substrings replace": (texts, options) =>
             substrings.replace(texts, words, options),
         bm25Scores: (texts, options) =>
@@ -667,7 +669,7 @@ function batchVerbs() {
             }),
         "regex contains": (texts, options) => regex.contains(texts, options),
         "regex counts": (texts, options) => regex.counts(texts, options),
-        "regex find": (texts, options) => regex.find(texts, options),
+        "regex search": (texts, options) => regex.search(texts, options),
         "regex replace": (texts, options) =>
             regex.replace(texts, digits, options),
         "regex extract": (texts, options) => regex.extract(texts, 0, options),
@@ -675,8 +677,8 @@ function batchVerbs() {
             subdocuments.contains(documents(texts), options),
         "subdocuments counts": (texts, options) =>
             subdocuments.counts(documents(texts), options),
-        "subdocuments find": (texts, options) =>
-            subdocuments.find(documents(texts), options),
+        "subdocuments search": (texts, options) =>
+            subdocuments.search(documents(texts), options),
     };
 }
 
@@ -765,7 +767,7 @@ test("Substrings Engine - Every Verb", () => {
     const haystacks = Strings.from(["hershey", "sky", "she"]);
     assert.deepEqual([...engine.contains(haystacks)], [0b101]);
     assert.deepEqual(numbers(engine.counts(haystacks)), [3, 0, 2]);
-    const { matches, offsets } = engine.find(haystacks);
+    const { matches, offsets } = engine.search(haystacks);
     assert.deepEqual(numbers(offsets), [0, 3, 3, 5]);
     assert.deepEqual(
         numbers(matches),
@@ -802,7 +804,7 @@ test("Substrings Engine - Every Verb", () => {
 
     // Matches past a short array are counted, not written
     const short = { matches: new SizeArray(4), offsets: new SizeArray(4) };
-    assert.equal(engine.find(haystacks, { out: short }).matches, short.matches);
+    assert.equal(engine.search(haystacks, { out: short }).matches, short.matches);
     assert.deepEqual(numbers(short.matches), [0, 0, 0, 2]);
     assert.deepEqual(numbers(short.offsets), [0, 3, 3, 5]);
 });
@@ -815,7 +817,7 @@ test("Regex Engine - Every Verb", () => {
     const haystacks = Strings.from(["a 12 b 345", "bob@host", "-"]);
     assert.deepEqual([...engine.contains(haystacks)], [0b011]);
     assert.deepEqual(numbers(engine.counts(haystacks)), [2, 1, 0]);
-    const { matches, offsets } = engine.find(haystacks);
+    const { matches, offsets } = engine.search(haystacks);
     assert.deepEqual(numbers(offsets), [0, 2, 3, 3]);
     assert.deepEqual(numbers(matches), [0, 0, 2, 2, 0, 0, 7, 3, 1, 1, 0, 8]);
     const rewritten = engine.replace(
@@ -859,7 +861,7 @@ test("Subdocuments Engine - Every Verb", () => {
     ]);
     assert.deepEqual([...engine.contains(documents)], [0b101]);
     assert.deepEqual(numbers(engine.counts(documents)), [2, 0, 1]);
-    const { matches, offsets } = engine.find(documents);
+    const { matches, offsets } = engine.search(documents);
     assert.deepEqual(numbers(offsets), [0, 2, 2, 3]);
     assert.deepEqual(numbers(matches), [0, 0, 10, 1, 0, 0, 13, 1, 2, 1, 15, 3]);
 
@@ -875,7 +877,7 @@ test("Subdocuments Engine - Every Verb", () => {
         /Path 1 breaks/,
     );
     const malformed = Strings.from(["{}", "{", "{"]);
-    for (const verb of ["counts", "find"])
+    for (const verb of ["counts", "search"])
         assert.throws(() => engine[verb](malformed), /Text 1 breaks/);
     assert.throws(() => engine.counts(malformed), SyntaxError);
 });
@@ -976,10 +978,10 @@ test("Capabilities - Enabled Is Detected and Compiled, With Serial", () => {
         Capability.serial,
     );
     if (/^wasm\d/.test(runtime)) {
-        const [, tier] = runtime.split("-");
+        const [, capability] = runtime.split("-");
         assert.equal(
-            cpu.capabilitiesEnabled & Capability[tier],
-            Capability[tier],
+            cpu.capabilitiesEnabled & Capability[capability],
+            Capability[capability],
         );
     }
 });
@@ -994,11 +996,11 @@ test("Capabilities - Names, Groups, and Devices", () => {
     assert.equal(Capability.any, (1n << 64n) - 1n);
 
     // One CPU, refusing the ordinal past it, and GPUs counted by their runtimes where any exist
-    assert.equal(Device.count("cpu"), 1);
+    assert.equal(Device.countDevices("cpu"), 1);
     assert.throws(() => new Device("cpu", 1), RangeError);
-    assert.throws(() => Device.count("tpu"), TypeError);
+    assert.throws(() => Device.countDevices("tpu"), TypeError);
     for (const kind of ["cuda", "rocm", "metal"]) {
-        const count = Device.count(kind);
+        const count = Device.countDevices(kind);
         assert.throws(() => new Device(kind, count), RangeError);
         if (count)
             assert.equal(

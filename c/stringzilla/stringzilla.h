@@ -118,9 +118,9 @@
 #include "stringzilla/intersect.h"    // `sz_intersect_best`
 #include "stringzilla/levenshtein.h"  // `sz_levenshtein_engine_init`, `sz_levenshtein_distances`
 #include "stringzilla/ngrams.h"       // `sz_ngrams_engine_init`, `sz_ngrams_overlaps`, `sz_ngrams_sketches`
-#include "stringzilla/substrings.h"   // `sz_substrings_engine_init`, `sz_substrings_find`
-#include "stringzilla/regex.h"        // `sz_regex_engine_init`, `sz_regex_find`
-#include "stringzilla/subdocuments.h" // `sz_subdocuments_engine_init`, `sz_subdocuments_find`
+#include "stringzilla/substrings.h"   // `sz_substrings_engine_init`, `sz_substrings_search`
+#include "stringzilla/regex.h"        // `sz_regex_engine_init`, `sz_regex_search`
+#include "stringzilla/subdocuments.h" // `sz_subdocuments_engine_init`, `sz_subdocuments_search`
 
 #include "stringzilla/utf8_runes.h"        // `sz_utf8_count_best`, `sz_utf8_seek_best`, `sz_utf8_decode_best`
 #include "stringzilla/utf8_tokens.h"       // `sz_utf8_{newlines,whitespaces,delimiters}_best`

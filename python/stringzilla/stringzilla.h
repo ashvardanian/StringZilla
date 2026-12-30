@@ -157,8 +157,8 @@ extern PyTypeObject *UTF8SentencesType;
 extern PyType_Spec UTF8SentencesType_spec;
 extern PyTypeObject *UTF8LinebreaksType;
 extern PyType_Spec UTF8LinebreaksType_spec;
-extern PyTypeObject *UTF8CodepointsType;
-extern PyType_Spec UTF8CodepointsType_spec;
+extern PyTypeObject *UTF8RunesType;
+extern PyType_Spec UTF8RunesType_spec;
 extern PyTypeObject *UTF8UncasedMatchesType;
 extern PyType_Spec UTF8UncasedMatchesType_spec;
 extern PyTypeObject *HasherMetaType;
@@ -167,8 +167,8 @@ extern PyTypeObject *HasherType;
 extern PyType_Spec HasherType_spec;
 extern PyTypeObject *SHA256Type;
 extern PyType_Spec SHA256Type_spec;
-extern PyTypeObject *SHA256sType;
-extern PyType_Spec SHA256sType_spec;
+extern PyTypeObject *SHA256MultistateType;
+extern PyType_Spec SHA256MultistateType_spec;
 extern PyTypeObject *AES256CTRKeyType;
 extern PyType_Spec AES256CTRKeyType_spec;
 extern PyTypeObject *AES256GCMKeyType;
@@ -479,10 +479,10 @@ extern PyObject *String_join(String *self, PyObject *const *args, Py_ssize_t pos
 
 /* `hash.c` */
 extern char const doc_like_hash[], doc_hash_multiseed[], doc_fill_random[], doc_random[], doc_like_bytesum[],
-    doc_like_sha256[], doc_hmac_sha256[], doc_Strings_hashes[];
+    doc_like_sha256[], doc_hmac_sha256[], doc_Strings_hash[];
 extern Py_hash_t String_hash(String *self);
-extern PyObject *Strings_hashes(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                PyObject *args_names_tuple);
+extern PyObject *Strings_hash(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                              PyObject *args_names_tuple);
 extern PyObject *String_like_hash(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                   PyObject *args_names_tuple);
 extern PyObject *String_like_hash_multiseed(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -512,8 +512,8 @@ extern PyObject *String_richcompare(PyObject *self, PyObject *other, int op);
 
 /* `find.c` */
 extern char const doc_contains[], doc_find[], doc_index[], doc_rfind[], doc_rindex[], doc_partition[], doc_rpartition[],
-    doc_count[], doc_startswith[], doc_endswith[], doc_find_first_of[], doc_find_first_not_of[], doc_find_last_of[],
-    doc_find_last_not_of[], doc_count_byteset[], doc_split[], doc_rsplit[], doc_split_byteset[], doc_rsplit_byteset[],
+    doc_count[], doc_starts_with[], doc_ends_with[], doc_find_byteset[], doc_find_not_byteset[], doc_rfind_byteset[],
+    doc_rfind_not_byteset[], doc_count_byteset[], doc_split[], doc_rsplit[], doc_split_byteset[], doc_rsplit_byteset[],
     doc_split_iter[], doc_rsplit_iter[], doc_split_byteset_iter[], doc_rsplit_byteset_iter[], doc_lstrip[],
     doc_rstrip[], doc_strip[], doc_splitlines[], doc_Strings_find[];
 extern int String_in(String *self, PyObject *needle_obj);
@@ -535,18 +535,18 @@ extern PyObject *String_like_rpartition(PyObject *self, PyObject *const *args, P
                                         PyObject *args_names_tuple);
 extern PyObject *String_like_count(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                    PyObject *args_names_tuple);
-extern PyObject *String_like_startswith(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                        PyObject *args_names_tuple);
-extern PyObject *String_like_endswith(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                      PyObject *args_names_tuple);
-extern PyObject *String_like_find_first_of(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                           PyObject *args_names_tuple);
-extern PyObject *String_like_find_first_not_of(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                               PyObject *args_names_tuple);
-extern PyObject *String_like_find_last_of(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+extern PyObject *String_like_starts_with(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                         PyObject *args_names_tuple);
+extern PyObject *String_like_ends_with(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                       PyObject *args_names_tuple);
+extern PyObject *String_like_find_byteset(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                           PyObject *args_names_tuple);
-extern PyObject *String_like_find_last_not_of(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+extern PyObject *String_like_find_not_byteset(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                               PyObject *args_names_tuple);
+extern PyObject *String_like_rfind_byteset(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                           PyObject *args_names_tuple);
+extern PyObject *String_like_rfind_not_byteset(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                               PyObject *args_names_tuple);
 extern PyObject *String_like_count_byteset(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                            PyObject *args_names_tuple);
 extern PyObject *String_like_split(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -575,11 +575,11 @@ extern PyObject *String_like_splitlines(PyObject *self, PyObject *const *args, P
                                         PyObject *args_names_tuple);
 
 /* `sort.c` */
-extern char const doc_argsort[];
-extern sz_status_t Strings_run_argsort_(sz_bool_t uncased, sz_strings_view_t const *strings, sz_size_t *order,
-                                        sz_size_t top, sz_bool_t reverse, sz_capability_t capabilities);
-extern PyObject *Strings_argsort(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                 PyObject *args_names_tuple);
+extern char const doc_sort_order[];
+extern sz_status_t Strings_run_sort_order_(sz_bool_t uncased, sz_strings_view_t const *strings, sz_size_t *order,
+                                           sz_size_t top, sz_bool_t reverse, sz_capability_t capabilities);
+extern PyObject *Strings_sort_order(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                    PyObject *args_names_tuple);
 
 /* `intersect.c` */
 extern char const doc_Strings_intersect[];
@@ -587,13 +587,13 @@ extern PyObject *Strings_intersect(Strings *self, PyObject *const *args, Py_ssiz
                                    PyObject *args_names_tuple);
 
 /* `utf8_runes.c` */
-extern char const doc_utf8_count[], doc_utf8_codepoints[], doc_Strings_utf8_count[];
+extern char const doc_utf8_count[], doc_utf8_runes[], doc_Strings_utf8_count[];
 extern PyObject *String_like_utf8_count(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                         PyObject *args_names_tuple);
 extern PyObject *Strings_utf8_count(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                     PyObject *args_names_tuple);
-extern PyObject *String_like_utf8_codepoints(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                             PyObject *args_names_tuple);
+extern PyObject *String_like_utf8_runes(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                        PyObject *args_names_tuple);
 
 /* `utf8_tokens.c` */
 extern char const doc_utf8_split_newlines[], doc_utf8_newlines[], doc_utf8_split_whitespaces[], doc_utf8_whitespaces[],
@@ -699,7 +699,7 @@ extern char const doc_MissingKernelError[];
 extern void sz_py_raise_status(sz_status_t status, char const *context);
 
 /** Views the @c Strings @p object in place, or raises a @c TypeError naming @p name. Device engines
- *  read only tapes in memory their device reaches, as from @c Strings.copy, and refuse the rest. */
+ *  read tapes in memory their device reaches, as from @c Strings.to_tape, and refuse the rest. */
 extern int sz_py_export_strings(PyObject *object, char const *name, sz_strings_view_t *strings);
 
 /** Reads the handle of a @c stringzilla.Stream, or @c NULL for None and for a CPU one. */
@@ -741,7 +741,7 @@ extern int sz_py_export_output_buffer(PyObject *object, char const *name, Py_ssi
                                       sz_size_t const *extents, Py_buffer *view, sz_size_t *strides);
 
 /** Binds @p object as a contiguous buffer of at least @p count items, read-only for a @p request of
- *  @c PyBUF_CONTIG_RO and writable for @c PyBUF_CONTIG, like the `out=` of `Strings.argsort`. */
+ *  @c PyBUF_CONTIG_RO and writable for @c PyBUF_CONTIG, as the <tt>out=</tt> of @c Strings.sort_order. */
 extern int sz_py_export_contiguous_buffer(PyObject *object, char const *name, int request, Py_ssize_t itemsize,
                                           sz_size_t count, Py_buffer *view);
 

@@ -48,7 +48,7 @@ unsafe extern "C" {
         workspace_bytes: sz_size_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
-    fn sz_regex_find(
+    fn sz_regex_search(
         engine: *const RegexEngine,
         haystacks: *const sz_strings_view_t,
         matches: *mut Match,
@@ -111,7 +111,7 @@ unsafe extern "C" {
 /// let workspace_bytes = engine.workspace(2, 11, &cpu).unwrap().device.fastest_bytes;
 /// let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
 /// let (mut matches, mut offsets, mut overflow) = ([Match::default(); 4], [0usize; 3], 0usize);
-/// cpu.scope(|scope| engine.find(documents, &mut matches, &mut offsets, &mut overflow, &mut workspace, scope)).unwrap();
+/// cpu.scope(|scope| engine.search(documents, &mut matches, &mut offsets, &mut overflow, &mut workspace, scope)).unwrap();
 /// assert_eq!(offsets, [0, 3, 3]);
 /// assert_eq!((matches[1].needle_index, matches[1].byte_offset, matches[1].byte_length), (0, 4, 3));
 /// ```
@@ -312,7 +312,7 @@ impl<V: Vendor> RegexEngine<V> {
     ///
     /// `matches_offsets` holds one boundary per haystack plus a final total, filled whether or not
     /// the matches fit, which sizes the next call; an empty `matches` makes the call a size query.
-    pub fn find<'scope>(
+    pub fn search<'scope>(
         &'scope self,
         haystacks: StringsView<'scope>,
         matches: &'scope mut [Match],
@@ -330,7 +330,7 @@ impl<V: Vendor> RegexEngine<V> {
         let offsets = matches_offsets.as_mut_ptr();
         let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         unsafe {
-            sz_regex_find(
+            sz_regex_search(
                 (self as *const Self).cast(),
                 &haystacks.view,
                 output,

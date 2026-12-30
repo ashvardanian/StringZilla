@@ -21,6 +21,9 @@ settings(
     # Names the word lists above let pass: spellings of the languages and libraries called, qualified as `fu::pool_t`
     # or ending in `*` for a prefix.
     identifier_words_exempt = [],
+    # Retired spellings an SDK still declares because an interface of its language demands the name, as `IndexOf`
+    # would be for a C# `IList<T>`; the Shared Vocabulary part of CONTRIBUTING.md names the word for every other.
+    sdk_interface_names = [],
     # Patterns that start the names of the third-party APIs the code calls: no vocabulary check judges such a name, nor
     # a member of a value declared with its type.
     third_party_identifier_prefixes = ["vec_", "c_str", "Py_"],
@@ -59,7 +62,7 @@ settings(
     types_header_paths = ["include/stringzilla/*.hpp", "include/stringzilla/small_string.h"],
     # Test and bench units waived to include a private header or source, each explained under CONTRIBUTING's
     # "Private Surface Waivers"; adding one is a decision for review, so it lands with the include it waives.
-    private_surface_tests = ["test/cross.hpp", "test/parallel.cpp"],
+    private_surface_tests = ["test/cross.hpp", "test/parallel.cpp", "bench/cross.hpp"],
     # The Python test files that are scaffolding, the only ones that may skip from inside a function.
     python_test_scaffolding_paths = ["test/conftest.py", "test/base.py", "test/utf8_helpers.py"],
     # The GPU vendors whose `<PREFIX>_ARCH_<VENDOR>_` switches one unit may carry together, empty without GPU code.
@@ -182,9 +185,9 @@ check("binding_call_subscript", paths = BINDING_SOURCES + ["*.md"], exclude = ["
       message = "{path} subscripts a call result; add an accessor taking the position, like strings[index],\n" +
                 "            or name the result first:")
 example(rejects = "binding_call_subscript", path = "python/probe.py",
-        text = source_file("python/probe.py", "first = strings.split(\"#\")[0]\n"))
+        text = source_file("python/probe.py", "\ndef _first(strings):\n    return strings.split(\"#\")[0]\n"))
 example(accepts = "binding_call_subscript", path = "python/probe.py",
-        text = source_file("python/probe.py", "first, *_ = strings.split(\"#\")\nstring = strings[0]\n"))
+        text = source_file("python/probe.py", "\ndef _first(strings):\n    first, *_ = strings.split(\"#\")\n    return first, strings[0]\n"))
 example(accepts = "binding_call_subscript", path = "README.md",
         text = source_file("README.md", "[Tapes](python/README.md)[^1] read one string as `strings[0]`.\n"))
 
@@ -1823,6 +1826,280 @@ check("helpers_end_in_capability", _helpers_end_in_capability, paths = KERNEL_HE
 example(rejects = "helpers_end_in_capability", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""STRINGZILLA_INLINE int sz_probe_validate_(void) { return 1; }
 """))
 example(accepts = "helpers_end_in_capability", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""STRINGZILLA_INLINE int sz_probe_validate_haswell_(void) { return 1; }
+"""))
+
+SDK_SOURCES = ["c/*", "cpp/*", "python/*", "rust/*", "golang/*", "java/*", "csharp/*", "swift/*", "javascript/*", "mojo/*",
+               "include/stringzilla/*.hpp"]
+
+def _sdk_names_use_shared_words(c):
+    demanded = c.setting("sdk_interface_names")
+    retired = [hit for hit in c.hits(["retired", "native"])
+               if not re.search("[A-Za-z0-9_]+", hit.text[hit.start:hit.end]).group(0) in demanded]
+    denials = []
+    if retired:
+        denials.append(c.deny(retired, "%s spells a name with a word every SDK retired; `r` marks the reversed form, a set of bytes\n" % c.path() +
+                                       "            is a byteset or a not_byteset, and code points are counted by utf8_count, in each language's casing:"))
+    if c.path().endswith(".swift") and c.hits("prefixed"):
+        denials.append(c.deny(c.hits("prefixed"), "%s prefixes a public type with the library's name; callers tell it from a standard type\n" % c.path() +
+                                                  "            by the module, as StringZilla.Hasher and Swift.Hasher:"))
+    borrowed = [] if c.path().endswith(".rs") else c.hits("newed")
+    borrowed += [] if c.path().endswith((".hpp", ".cpp")) else c.hits("made")
+    if borrowed:
+        denials.append(c.deny(borrowed, "%s names a constructor with another language's word; an SDK makes a thing the way it already does, with make\n" % c.path() +
+                                        "            in C++, new and new_in in Rust, the type in Python, init in Swift, from in JavaScript, New<Type> in Go and __init__ in Mojo:"))
+    return denials
+
+# The `native` words are also spelled by the languages' own libraries, so a call through a receiver passes.
+check("sdk_names_use_shared_words", _sdk_names_use_shared_words, paths = SDK_SOURCES, exclude = ["*.md"],
+      patterns = {"retired": r"[A-Za-z0-9_]*(find_(first|last)_of|(first|last)_not_of|[Ff]ind(First|Last)Of|([Ff]irst|[Ll]ast)NotOf|" +
+                             r"[Cc]ountRunes|(find_all|split)_(other_)?characters)[A-Za-z0-9_]*",
+                  "native": r"(^|[^A-Za-z0-9_.#:])[A-Za-z0-9_]*([Ii]ndexOf|LastIndex|IndexAny|IndexByte|find(First|Last))[A-Za-z0-9_]*(\s*\(|<)",
+                  "prefixed": r"^\s*public\s+(final\s+)?(struct|class|enum|protocol|actor|typealias)\s+StringZilla[A-Za-z0-9_]",
+                  "newed": r"(^|[^A-Za-z0-9_:.])(new_in|newIn)\s*\(|(^|[^A-Za-z0-9_])(def|func|function|static)\s+(\([^)]*\)\s*)?new\s*[(<]",
+                  "made": r"(^|[^A-Za-z0-9_])(def|func|fn|function|static)\s+(\([^)]*\)\s*)?[Mm]ake\s*[(<]|" +
+                          r"(^|\s)(public|private|protected|internal)\s[^;=(]*\s[Mm]ake\s*\("})
+example(rejects = "sdk_names_use_shared_words", path = "c/stringzilla/probe.h", text = source_file("c/stringzilla/probe.h", r"""/** Probes the last byte of a set. */
+STRINGZILLA_API sz_status_t sz_find_last_of_serial(sz_cptr_t haystack, sz_size_t haystack_length);
+"""))
+example(rejects = "sdk_names_use_shared_words", path = "include/stringzilla/probe.hpp", text = source_file("include/stringzilla/probe.hpp", r"""template <typename haystack_type_> auto rsplit_other_characters(haystack_type_ &&haystack) noexcept;
+"""))
+example(rejects = "sdk_names_use_shared_words", path = "golang/probe.go", text = source_file("golang/probe.go", r"""package sz
+
+// LastIndexAny returns the last byte of the set.
+func LastIndexAny(str string, byteset string) int64 { return -1 }
+"""))
+example(rejects = "sdk_names_use_shared_words", path = "java/Probe.java",
+        text = "public final class Probe {\n    public static long uncasedIndexOf(byte[] haystack, byte[] needle) { return -1; }\n}\n")
+example(rejects = "sdk_names_use_shared_words", path = "javascript/probe.ts", text = source_file("javascript/probe.ts", r"""export function findLastOf(haystack: Uint8Array, byteset: Uint8Array): bigint {
+  return -1n;
+}
+"""))
+example(rejects = "sdk_names_use_shared_words", path = "swift/Probe.swift", text = source_file("swift/Probe.swift", r"""extension String {
+    public func findFirst(substring needle: String) -> Index? { return nil }
+    public var runes: Int { return self.utf8.countRunes() }
+}
+"""))
+example(rejects = "sdk_names_use_shared_words", path = "swift/Probe.swift", text = source_file("swift/Probe.swift", r"""public final class StringZillaHasher {}
+"""))
+example(accepts = "sdk_names_use_shared_words", path = "swift/Probe.swift", text = source_file("swift/Probe.swift", r"""public final class Hasher {}
+public struct Error: Swift.Error {}
+extension String {
+    public func rfindByteset(_ byteset: String) -> Index? { return nil }
+}
+"""))
+example(accepts = "sdk_names_use_shared_words", path = "golang/probe_test.go", text = source_file("golang/probe_test.go", r"""package sz
+
+// TestRFindByteset compares RFindByteset against strings.LastIndexAny, see https://pkg.go.dev/strings#LastIndexAny.
+func TestRFindByteset(t *testing.T) {
+	if int(RFindByteset("abc", "c")) != strings.LastIndexAny("abc", "c") {
+		t.Fail()
+	}
+}
+"""))
+example(accepts = "sdk_names_use_shared_words", path = "javascript/probe.ts", text = source_file("javascript/probe.ts", r"""export function rfindByteset(haystack: Uint8Array, kinds: string[], kind: string): number {
+  return kinds.indexOf(kind) + haystack.findLastIndex((byte) => byte === 0);
+}
+"""))
+example(rejects = "sdk_names_use_shared_words", path = "swift/Probe.swift", text = source_file("swift/Probe.swift", r"""extension Probe {
+    public static func make(_ text: String) -> Probe { return Probe() }
+}
+"""))
+example(rejects = "sdk_names_use_shared_words", path = "javascript/probe.ts", text = source_file("javascript/probe.ts", r"""export class Probe {
+  static newIn(allocator: Allocator): Probe {
+    return new Probe(allocator);
+  }
+}
+"""))
+example(accepts = "sdk_names_use_shared_words", path = "rust/probe.rs", text = source_file("rust/probe.rs", r"""impl<A: Allocator> Probe<A> {
+    pub fn new_in(allocator: A) -> Self {
+        Self { bytes: Vec::new_in(allocator) }
+    }
+}
+"""))
+example(accepts = "sdk_names_use_shared_words", path = "include/stringzilla/probe.hpp", text = source_file("include/stringzilla/probe.hpp", r"""struct probe_t {
+    static expected<probe_t> make(string_view_t text) noexcept;
+};
+"""))
+example(accepts = "sdk_names_use_shared_words", path = "golang/probe.go", text = source_file("golang/probe.go", r"""package sz
+
+// NewProbe makes a probe over eight bytes.
+func NewProbe() *Probe { return &Probe{bytes: make([]byte, 8)} }
+"""))
+example(accepts = "sdk_names_use_shared_words", path = "csharp/Probe.cs", settings = {"sdk_interface_names": ["IndexOf"]},
+        text = "public sealed class Probe {\n    public int IndexOf(byte item) { return -1; }\n}\n")
+example(rejects = "sdk_names_use_shared_words", path = "csharp/Probe.cs",
+        text = "public sealed class Probe {\n    public int IndexOf(byte item) { return -1; }\n}\n")
+
+C_FUNCTION = r"^(STRINGZILLA_[A-Z_]+|static|inline)\s[^(=;]*[^A-Za-z0-9_]sz_[a-z0-9_]+\s*\("
+
+def _c_function_name(declaration):
+    return re.search(r"(sz_[a-z0-9_]+)\s*\($", re.search(C_FUNCTION, declaration).group(0)).group(1)
+
+def _c_functions(t):
+    """Where the C headers first declare each function, as `name: [path, line]`."""
+    declared = {}
+    for path, number, line in t.grep("proposed", C_FUNCTION, ["c/*.h"]):
+        name = _c_function_name(line)
+        if not name in declared:
+            declared[name] = [path, number]
+    return declared
+
+fact("c_functions", _c_functions)
+
+def _parameter_types(c, name):
+    """The types a C function takes, its capabilities aside, which a dispatch point adds to its kernels' arguments,
+    or nothing for a declaration this cannot read."""
+    path, number = c.fact("c_functions")[name]
+    declaration = " ".join((c.read("proposed", path) or "").split("\n")[number - 1:number + 15])
+    listed = re.search(name + r"\s*\((([^()]|\([^()]*\))*)\)", declaration)
+    if listed == None:
+        return []
+    types = [re.sub(r"\s*[A-Za-z_][A-Za-z0-9_]*$", "", " ".join(parameter.split()), 1) for parameter in listed.group(1).split(",")]
+    return [kind for kind in types if kind != "sz_capability_t"]
+
+def _base_names_have_one_signature(c):
+    declared = c.fact("c_functions")
+    clashes = {}
+    for hit in c.hits("function"):
+        base = re.sub("_(best|serial)$", "", _c_function_name(hit.text), 1)
+        twin = base + ("_serial" if base + "_serial" in declared else "_best")
+        if not (base in declared and twin in declared) or base in clashes:
+            continue
+        own, kernels = _parameter_types(c, base), _parameter_types(c, twin)
+        if own and kernels and own != kernels:
+            clashes[base] = "line %d: %s beside %s" % (hit.line, base, twin)
+    if not clashes:
+        return []
+    return [c.deny(list(clashes.values()), "%s declares a function that shares its base name with a kernel family and takes other arguments;\n" % c.path() +
+                                           "            a name without a capability suffix is that family's dispatch point, so name the helper for what it does:")]
+
+check("base_names_have_one_signature", _base_names_have_one_signature, paths = ["c/*.h"], patterns = {"function": C_FUNCTION})
+PROBE_FAMILY = r"""/** Probes a set, picking the kernel by @p capabilities. */
+STRINGZILLA_API sz_status_t sz_probe_best(sz_cptr_t haystack, sz_size_t haystack_length, sz_byteset_t const *set,
+                                          sz_capability_t capabilities, sz_stream_t stream);
+
+/** @copydoc sz_probe_best */
+STRINGZILLA_API sz_status_t sz_probe_serial(sz_cptr_t haystack, sz_size_t haystack_length, sz_byteset_t const *set,
+                                            sz_stream_t stream);
+
+"""
+example(rejects = "base_names_have_one_signature", path = "c/stringzilla/probe.h", text = source_file("c/stringzilla/probe.h", PROBE_FAMILY + r"""/** Probes the bytes of a string. */
+STRINGZILLA_INLINE sz_cptr_t sz_probe(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
+                                      sz_size_t needle_length) {
+    return haystack + haystack_length + needle_length - (needle != haystack);
+}
+"""))
+example(accepts = "base_names_have_one_signature", path = "c/stringzilla/probe.h", text = source_file("c/stringzilla/probe.h", PROBE_FAMILY + r"""/** Probes a set, picking the kernel by the stream. */
+STRINGZILLA_API sz_status_t sz_probe(sz_cptr_t haystack, sz_size_t haystack_length, sz_byteset_t const *set,
+                                     sz_stream_t stream);
+
+/** Probes the bytes of a string. */
+STRINGZILLA_INLINE sz_cptr_t sz_probe_bytes(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
+                                            sz_size_t needle_length) {
+    return haystack + haystack_length + needle_length - (needle != haystack);
+}
+"""))
+
+HARNESS_SOURCES = within(["test", "bench"], C_SOURCES)
+CAPABILITY_UNIT = r"\.(cu|hip)$|(/cross_[^/]*|_metal)\.cpp$"
+EXTERN_DECLARATION = r'(^|[^A-Za-z0-9_])extern\s+[^"\s]'
+NAMESPACE_VARIABLE = r"^[A-Za-z_][A-Za-z0-9_:<>,*& \[\]]*[ *&][A-Za-z_][A-Za-z0-9_]*\s*(\[[^\]]*\]\s*)*(=|;|\{)"
+NAMESPACE_OPENER = r'(inline\s+)?namespace(\s+[A-Za-z_][A-Za-z0-9_:]*)?\s*\{\s*$|extern\s*"\s*"\s*\{\s*$'
+
+def _has_external_linkage(line):
+    """Whether a line at namespace scope declares a variable other units can name: no constant, and nothing `static`."""
+    declared = re.match(NAMESPACE_VARIABLE, line)
+    if declared == None:
+        return False
+    typed = re.sub(r"[A-Za-z_][A-Za-z0-9_]*\s*(\[[^\]]*\]\s*)*(=|;|\{)$", "", declared.group(0), 1)
+    internal = r"(^|[^A-Za-z0-9_])(static|inline|constexpr|using|typedef|template|concept|struct|class|union|enum|namespace|friend|extern|operator|typename|return)([^A-Za-z0-9_]|$)"
+    return not re.search(internal, typed) and not re.search(r"(^|[^A-Za-z0-9_])const([^A-Za-z0-9_]|$)", typed[typed.rfind("*") + 1:])
+
+def _lines_in_named_namespaces(lines, wanted):
+    """The wanted lines at namespace scope outside every unnamed namespace, told by counting braces."""
+    kept = []
+    depth = 0
+    opened = []
+    for index, line in enumerate(lines):
+        if re.match(NAMESPACE_OPENER, line):
+            opened.append([depth, re.match(r"namespace\s*\{", line) != None])
+        elif (index + 1) in wanted and depth == len(opened) and not any([unnamed for _, unnamed in opened]):
+            kept.append(index + 1)
+        depth += line.count("{") - line.count("}")
+        opened = [scope for scope in opened if scope[0] < depth]
+    return kept
+
+def _harness_adds_no_externs(c):
+    suspects = [hit.line for hit in c.hits("extern")]
+    if re.search(CAPABILITY_UNIT, c.path()):
+        suspects += [hit.line for hit in c.hits("variable") if _has_external_linkage(hit.text)]
+    if not suspects:
+        return []
+    code = blank(c.lines(view = "code"), "literals")
+    variables = {line: True for line in suspects if _has_external_linkage(code[line - 1])}
+    added = [line for line in suspects if re.search(EXTERN_DECLARATION, code[line - 1])] + _lines_in_named_namespaces(code, variables)
+    if not added:
+        return []
+    return [c.deny(sorted(added), "%s adds an external symbol to the harness; name a kernel directly where it is called, and keep a\n" % c.path() +
+                                  "            constant `static`, `constexpr` or in an unnamed namespace:")]
+
+# The runners own the state of a run, and a header defining a variable fails to link once two units include it.
+check("harness_adds_no_externs", _harness_adds_no_externs, paths = HARNESS_SOURCES, exclude = ["test/main_*.*", "bench/main.*"],
+      patterns = {"extern": EXTERN_DECLARATION, "variable": NAMESPACE_VARIABLE})
+example(rejects = "harness_adds_no_externs", path = "bench/probe.hpp", text = source_file("bench/probe.hpp", r"""namespace ashvardanian::stringzilla::bench {
+extern sz_kernel_find_t const probe_find;
+} // namespace ashvardanian::stringzilla::bench
+"""))
+example(rejects = "harness_adds_no_externs", path = "bench/cross_serial.cpp", text = source_file("bench/cross_serial.cpp", r"""namespace ashvardanian::stringzilla::bench {
+std::size_t probes_made = 0;
+} // namespace ashvardanian::stringzilla::bench
+"""))
+example(rejects = "harness_adds_no_externs", path = "test/cross_serial.cpp", text = source_file("test/cross_serial.cpp", r"""namespace ashvardanian::stringzilla::test {
+char const *probe_names[] = {"first", "second"};
+} // namespace ashvardanian::stringzilla::test
+"""))
+example(accepts = "harness_adds_no_externs", path = "bench/cross_serial.cpp", text = source_file("bench/cross_serial.cpp", r"""extern "C" void openblas_set_num_threads(int) __attribute__((weak));
+namespace ashvardanian::stringzilla::bench {
+static constexpr std::size_t probe_rounds_k = 4;
+char const *const probe_name = "extern int probes_made;";
+namespace {
+std::size_t probes_made = 0;
+} // namespace
+template <sz_kernel_find_t find_> std::size_t probe(std::size_t count) {
+    std::size_t made = count;
+    return made + probes_made;
+}
+std::size_t probe_serial(std::size_t count) { return probe<sz_find_serial>(count); }
+} // namespace ashvardanian::stringzilla::bench
+"""))
+example(accepts = "harness_adds_no_externs", path = "bench/main.cpp", text = source_file("bench/main.cpp", r"""extern std::size_t probes_made;
+"""))
+
+def _engines_search_and_strings_find(c):
+    misnamed = [hit for hit in c.hits("find") if not re.search(r"_find_(kernel|byte|prefixes)(_|$)", hit.text[hit.start:hit.end])]
+    misnamed += [hit for hit in c.hits("search")
+                 if not re.match("sz_(kernel_|parallel_)?(substrings|regex|subdocuments|utf8_uncased)_", hit.text[hit.start:hit.end])]
+    if not misnamed:
+        return []
+    return [c.deny(misnamed, "%s names an engine's verb find, or a search over plain bytes; the substrings, regex and subdocuments\n" % c.path() +
+                             "            engines search with prepared state, as utf8_uncased_search does with its needle's metadata, and the rest find:")]
+
+check("engines_search_and_strings_find", _engines_search_and_strings_find, paths = C_SOURCES + BINDING_SOURCES + ["*.java", "*.cs"],
+      patterns = {"find": r"(substrings|regex|subdocuments)_find[a-z0-9_]*|(Substrings|Regex|Subdocuments)(Engine(_|::|\.)r?find|Find)",
+                  "search": r"\bsz_[a-z0-9_]*search[a-z0-9_]*"})
+example(rejects = "engines_search_and_strings_find", path = "src/probe.c", text = source_file("src/probe.c", r"""sz_status_t probe(sz_regex_engine_t const *engine) { return sz_regex_find_serial(engine); }
+"""))
+example(rejects = "engines_search_and_strings_find", path = "src/probe.c", text = source_file("src/probe.c", r"""sz_cptr_t probe(sz_cptr_t haystack, sz_size_t length) { return sz_rsearch_byte_serial(haystack, length); }
+"""))
+example(rejects = "engines_search_and_strings_find", path = "python/probe.c", text = source_file("python/probe.c", r"""static PyObject *SubstringsEngine_find(PyObject *self) { return self; }
+"""))
+example(accepts = "engines_search_and_strings_find", path = "src/probe.c", text = source_file("src/probe.c", r"""sz_status_t probe(sz_regex_engine_t const *engine, sz_cptr_t haystack, sz_size_t length) {
+    sz_kernel_regex_search_t search = &sz_regex_search_serial;
+    sz_regex_find_prefixes_serial_(haystack, length);
+    sz_regex_find_kernel(sz_kernel_regex_search_k, sz_cap_serial_k);
+    sz_utf8_uncased_search_serial(haystack, length);
+    return search(engine) + sz_substrings_search(engine) + (sz_find_byteset_serial(haystack, length) != 0);
+}
 """))
 
 check("vector_casts_use_portable_helpers", paths = KERNEL_HEADERS, exclude = ["include/stringzilla/*/loongsonasx.h"],

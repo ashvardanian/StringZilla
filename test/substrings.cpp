@@ -47,7 +47,7 @@ static sz_status_t substrings_engine_init_dispatched_(sz_substrings_engine_t *en
 
 /** The dispatched builder and the verbs that walk whatever capability it prepared for. */
 static substrings_tier_t const substrings_dispatched {
-    substrings_engine_init_dispatched_, sz_substrings_counts,   sz_substrings_find, sz_substrings_replace,
+    substrings_engine_init_dispatched_, sz_substrings_counts,   sz_substrings_search, sz_substrings_replace,
     sz_substrings_bm25_scores,          sz_substrings_workspace};
 
 /** Compiles @p needles, so a refusal can be asserted on without naming a collection of its own. */
@@ -191,8 +191,8 @@ void test_substrings_safety() {
     // and a host round has no budget to overflow.
     {
         std::vector<sz_size_t> offsets(haystacks.size() + 1, STRINGZILLA_SIZE_MAX);
-        expect_equal(sz_substrings_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), &workspace.overflow,
-                                        workspace.data(), workspace.bytes(), nullptr),
+        expect_equal(sz_substrings_search(&engine, &haystack_strings, nullptr, 0, offsets.data(), &workspace.overflow,
+                                          workspace.data(), workspace.bytes(), nullptr),
                      sz_success_k);
         expect_true(offsets[haystacks.size()] == 2 && workspace.overflow == 0);
     }
@@ -203,17 +203,17 @@ void test_substrings_safety() {
         char *const block = static_cast<char *>(workspace.data());
         for (auto [start, bytes] : {std::pair<char *, sz_size_t> {nullptr, workspace.bytes()},
                                     std::pair<char *, sz_size_t> {block, workspace.bytes() - 1}})
-            expect_equal(sz_substrings_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), &workspace.overflow,
-                                            start, bytes, nullptr),
+            expect_equal(sz_substrings_search(&engine, &haystack_strings, nullptr, 0, offsets.data(),
+                                              &workspace.overflow, start, bytes, nullptr),
                          sz_unexpected_dimensions_k);
         std::vector<sz_u64_t> padded((workspace.bytes() + sz_default_alignment_k) / sizeof(sz_u64_t) + 1);
         sz_size_t const padding = (0 - reinterpret_cast<sz_size_t>(padded.data())) & (sz_default_alignment_k - 1);
         char *const misaligned = reinterpret_cast<char *>(padded.data()) + padding + sizeof(sz_u64_t);
-        expect_equal(sz_substrings_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), &workspace.overflow,
-                                        misaligned, workspace.bytes(), nullptr),
+        expect_equal(sz_substrings_search(&engine, &haystack_strings, nullptr, 0, offsets.data(), &workspace.overflow,
+                                          misaligned, workspace.bytes(), nullptr),
                      sz_misaligned_k);
-        expect_equal(sz_substrings_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), nullptr,
-                                        workspace.data(), workspace.bytes(), nullptr),
+        expect_equal(sz_substrings_search(&engine, &haystack_strings, nullptr, 0, offsets.data(), nullptr,
+                                          workspace.data(), workspace.bytes(), nullptr),
                      sz_unexpected_dimensions_k);
         expect_equal(offsets[0], STRINGZILLA_SIZE_MAX);
     }

@@ -9,7 +9,7 @@ from std.ffi import c_int
 
 from stringzilla.devices import Stream
 from stringzilla.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Ordering,
@@ -23,15 +23,15 @@ from stringzilla.types import (
     _slot,
 )
 
-comptime UTF8UncasedNeedleInitKernel = def(Input, Size, Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime UTF8UncasedNeedleInitKernel = def(Input, Size, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """The needle, its length, and where it is prepared."""
 
 comptime UTF8UncasedSearchKernel = def(
-    Input, Size, Input, Pointer[Int, MutAnyOrigin], Pointer[Size, MutAnyOrigin], Capabilities, StreamHandle
+    Input, Size, Input, Pointer[Int, MutAnyOrigin], Pointer[Size, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The haystack, its length, the prepared needle, the address of the match or zero, and its bytes."""
 
-comptime UTF8FindCasedKernel = def(Input, Size, Pointer[Int, MutAnyOrigin], Capabilities, StreamHandle) thin abi(
+comptime UTF8FindCasedKernel = def(Input, Size, Pointer[Int, MutAnyOrigin], Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The text, its length, and the address of the first cased rune or zero."""
@@ -67,7 +67,7 @@ struct UTF8UncasedNeedle[origin: ImmOrigin](Movable):
 
 
 @fieldwise_init
-struct SizedMatch(Equatable, ImplicitlyCopyable, TrivialRegisterPassable):
+struct UTF8UncasedMatch(Equatable, ImplicitlyCopyable, TrivialRegisterPassable):
     """A match whose length folding may change."""
 
     var offset: Int
@@ -78,7 +78,7 @@ struct SizedMatch(Equatable, ImplicitlyCopyable, TrivialRegisterPassable):
 
 def utf8_uncased_search(
     haystack: StringView[_], needle: UTF8UncasedNeedle[_], stream: Stream[_]
-) raises Error -> Optional[SizedMatch]:
+) raises Error -> Optional[UTF8UncasedMatch]:
     """Finds the first occurrence of a needle, ignoring case. Calls `sz_utf8_uncased_search_best`.
 
     Args:
@@ -107,7 +107,7 @@ def utf8_uncased_search(
     )
     if found == 0:
         return None
-    return SizedMatch(found - Int(haystack._start), match_length)
+    return UTF8UncasedMatch(found - Int(haystack._start), match_length)
 
 
 def utf8_uncased_order(first: StringView[_], second: StringView[_], stream: Stream[_]) raises Error -> Ordering:

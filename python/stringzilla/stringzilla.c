@@ -115,7 +115,7 @@ sz_py_allocator_init_t sz_py_export_memory_kind(PyObject *memory_object) {
     if (is_memory_kind < 0) return NULL;
     long const kind = is_memory_kind ? PyLong_AsLong(memory_object) : -1;
     if (kind >= 0 && kind < memory_kinds_count_k) return memory_kind_allocators[kind];
-    if (!PyErr_Occurred()) PyErr_Format(PyExc_TypeError, "copy() memory must be a MemoryKind, got %R", memory_object);
+    if (!PyErr_Occurred()) PyErr_Format(PyExc_TypeError, "memory must be a MemoryKind, got %R", memory_object);
     return NULL;
 }
 
@@ -298,14 +298,14 @@ static char const doc_capabilities_compiled_gpu[] =                             
     "Signature:\n"                                                                                      //
     "    >>> def capabilities_compiled_cuda(ordinal, /) -> sz.Capability: ...";
 
-static char const doc_capabilities_enabled_gpu[] =                                                         //
-    "Get the capabilities kernels run with on a GPU, by its runtime's ordinal, both detected and\n"        //
-    "compiled: `capabilities_enabled_cuda`, and the `_rocm` and `_metal` ones alike. Engines,\n"           //
-    "`Strings.copy` and `synchronize` take this mask, which names the vendor, and a stream, which names\n" //
-    "the device.\n\n"                                                                                      //
-    "Raises:\n"                                                                                            //
-    "    ValueError: No device with that ordinal answers.\n\n"                                             //
-    "Signature:\n"                                                                                         //
+static char const doc_capabilities_enabled_gpu[] =                                                       //
+    "Get the capabilities kernels run with on a GPU, by its runtime's ordinal, both detected and\n"      //
+    "compiled: `capabilities_enabled_cuda`, and the `_rocm` and `_metal` ones alike. Engines,\n"         //
+    "`Strings.to_tape` and `stream_synchronize` take this mask, which names the vendor, and a stream,\n" //
+    "which names the device.\n\n"                                                                        //
+    "Raises:\n"                                                                                          //
+    "    ValueError: No device with that ordinal answers.\n\n"                                           //
+    "Signature:\n"                                                                                       //
     "    >>> def capabilities_enabled_cuda(ordinal, /) -> sz.Capability: ...";
 
 static PyObject *count_devices_cuda(PyObject *unused_module, PyObject *unused_args) {
@@ -371,7 +371,7 @@ static PyObject *capabilities_enabled_metal(PyObject *unused_module, PyObject *o
     return capabilities_of_ordinal_(sz_capabilities_enabled_metal, ordinal, "capabilities_enabled_metal()");
 }
 
-static char const doc_synchronize[] =                                                                    //
+static char const doc_stream_synchronize[] =                                                             //
     "Wait for everything enqueued on one stream, releasing the GIL meanwhile.\n\n"                       //
     "A GPU engine's verbs enqueue and return, so their outputs are read, and their inputs freed, only\n" //
     "after this returns. Returns at once for CPU capabilities.\n\n"                                      //
@@ -382,13 +382,13 @@ static char const doc_synchronize[] =                                           
     "    BufferError: The stream belongs to another device.\n"                                           //
     "    RuntimeError: A launch on the stream failed, or the device does not answer.\n\n"                //
     "Signature:\n"                                                                                       //
-    "    >>> def synchronize(capabilities, stream=None) -> None: ...";
+    "    >>> def stream_synchronize(capabilities, stream=None) -> None: ...";
 
-static PyObject *module_synchronize(PyObject *unused_module, PyObject *const *args, Py_ssize_t positional_args_count,
-                                    PyObject *args_names_tuple) {
+static PyObject *module_stream_synchronize(PyObject *unused_module, PyObject *const *args,
+                                           Py_ssize_t positional_args_count, PyObject *args_names_tuple) {
     sz_unused_(unused_module);
     if (positional_args_count > 2) {
-        PyErr_Format(PyExc_TypeError, "synchronize() takes at most 2 positional arguments, got %zd",
+        PyErr_Format(PyExc_TypeError, "stream_synchronize() takes at most 2 positional arguments, got %zd",
                      positional_args_count);
         return NULL;
     }
@@ -400,12 +400,14 @@ static PyObject *module_synchronize(PyObject *unused_module, PyObject *const *ar
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
                           : PyUnicode_CompareWithASCIIString(key, "stream") == 0     ? &stream_object
                                                                                      : NULL;
-        if (!slot) return PyErr_Format(PyExc_TypeError, "synchronize() got an unexpected keyword argument '%U'", key);
-        if (*slot) return PyErr_Format(PyExc_TypeError, "synchronize() got multiple values for argument '%U'", key);
+        if (!slot)
+            return PyErr_Format(PyExc_TypeError, "stream_synchronize() got an unexpected keyword argument '%U'", key);
+        if (*slot)
+            return PyErr_Format(PyExc_TypeError, "stream_synchronize() got multiple values for argument '%U'", key);
         *slot = args[positional_args_count + keyword_index];
     }
     if (!capabilities_object) {
-        PyErr_SetString(PyExc_TypeError, "synchronize() missing required argument 'capabilities'");
+        PyErr_SetString(PyExc_TypeError, "stream_synchronize() missing required argument 'capabilities'");
         return NULL;
     }
     unsigned long long const bits = PyLong_AsUnsignedLongLong(capabilities_object);
@@ -417,7 +419,7 @@ static PyObject *module_synchronize(PyObject *unused_module, PyObject *const *ar
     status = sz_stream_synchronize_best((sz_capability_t)bits, stream);
     Py_END_ALLOW_THREADS;
     if (status != sz_success_k) {
-        sz_py_raise_status(status, "synchronize()");
+        sz_py_raise_status(status, "stream_synchronize()");
         return NULL;
     }
     Py_RETURN_NONE;
@@ -448,7 +450,7 @@ static char const doc_Stream[] =                                                
 static char const doc_Stream_cpu[] =                                                              //
     "Open a stream that splits each call's strings over CPU threads.\n\n"                         //
     "A call given no stream runs on the calling thread alone. Outputs match for any count, but\n" //
-    "`find`, `replace` and `extract` walk the strings twice when more than one runs.\n\n"         //
+    "`search`, `replace` and `extract` walk the strings twice when more than one runs.\n\n"       //
     "Args:\n"                                                                                     //
     "    threads (int): The most threads a call runs on, or 0 for every core allowed.\n\n"        //
     "Example:\n"                                                                                  //
@@ -543,8 +545,8 @@ static PyType_Spec StreamType_spec = {
     .slots = StreamType_slots,
 };
 
-/** Bytes in unified, device or pinned memory of one capability group, made by @c copy, freed by
- *  @c allocator on @c stream. */
+/** Bytes in unified, device or pinned memory of one capability group, made by @c memory_copy, freed
+ *  by @c allocator on @c stream. */
 typedef struct {
     PyObject ob_base;
 
@@ -578,13 +580,13 @@ static int Buffer_getbuffer(Buffer *self, Py_buffer *view, int flags) {
 
 static char const doc_Buffer[] =                                                                       //
     "Writable bytes in unified, device or pinned memory of one capability group, which only\n"         //
-    "`copy` makes.\n\n"                                                                                //
+    "`memory_copy` makes.\n\n"                                                                         //
     "Engines of those capabilities read and write it in place. The host reads and writes a unified\n"  //
     "or pinned one through `memoryview`, cast to the shape a verb takes, while a device one on CUDA\n" //
     "or ROCm refuses the buffer protocol. The block is freed with the object and may outlive its\n"    //
     "stream.\n\n"                                                                                      //
     "Example:\n"                                                                                       //
-    "    >>> distances = sz.copy(bytearray(16), sz.capabilities_enabled_cpu)\n"                        //
+    "    >>> distances = sz.memory_copy(bytearray(16), sz.capabilities_enabled_cpu)\n"                 //
     "    >>> memoryview(distances).cast('Q', (1, 2)).tolist()\n"                                       //
     "    [[0, 0]]";
 
@@ -604,7 +606,7 @@ static PyType_Spec BufferType_spec = {
     .slots = BufferType_slots,
 };
 
-static char const doc_copy[] =                                                                            //
+static char const doc_memory_copy[] =                                                                     //
     "Copy any buffer into a new block of one memory of `capabilities`, in C order, or into `out`.\n\n"    //
     "Only a verb given no `workspace=` allocates, device scratch for that call alone, so this is where\n" //
     "memory a GPU engine reads or writes comes from. Every kind is the host heap for CPU capabilities;\n" //
@@ -635,11 +637,11 @@ static char const doc_copy[] =                                                  
     "        no stream.\n"                                                                                //
     "    MemoryError: The block could not be allocated.\n\n"                                              //
     "Example:\n"                                                                                          //
-    "    >>> bytes(sz.copy(b'kitten', sz.capabilities_enabled_cpu))\n"                                    //
+    "    >>> bytes(sz.memory_copy(b'kitten', sz.capabilities_enabled_cpu))\n"                             //
     "    b'kitten'\n\n"                                                                                   //
     "Signature:\n"                                                                                        //
-    "    >>> def copy(buffer, capabilities, *, memory=sz.MemoryKind.PINNED, out=None,\n"                  //
-    "    ...          stream=None) -> sz.Buffer: ...";
+    "    >>> def memory_copy(buffer, capabilities, *, memory=sz.MemoryKind.PINNED, out=None,\n"           //
+    "    ...                 stream=None) -> sz.Buffer: ...";
 
 /** Copies @p bytes from @p source, or from the strided @p view when it is not C-contiguous, into
  *  @p target on @p stream, returning once the copy completes. */
@@ -648,7 +650,7 @@ static int sz_py_copy_into_(Buffer *target, void const *source, Py_buffer *view,
     sz_status_t status;
     if (view && !PyBuffer_IsContiguous(view, 'C')) {
         if (target->device_only) {
-            PyErr_SetString(PyExc_ValueError, "copy() into a device block takes a C-contiguous source");
+            PyErr_SetString(PyExc_ValueError, "memory_copy() into a device block takes a C-contiguous source");
             return -1;
         }
         // The host gathers a strided source itself, so the stream's work on the block ends first
@@ -656,13 +658,13 @@ static int sz_py_copy_into_(Buffer *target, void const *source, Py_buffer *view,
         status = sz_stream_synchronize_best(capabilities, stream);
         Py_END_ALLOW_THREADS;
         if (status == sz_success_k) return bytes ? PyBuffer_ToContiguous(target->data, view, view->len, 'C') : 0;
-        sz_py_raise_status(status, "copy()");
+        sz_py_raise_status(status, "memory_copy()");
         return -1;
     }
     if (bytes && stream) {
         sz_size_t const from = (sz_size_t)source, to = (sz_size_t)target->data;
         if ((from >= to ? from - to : to - from) < bytes) {
-            PyErr_SetString(PyExc_ValueError, "copy() on a GPU requires disjoint source and out buffers");
+            PyErr_SetString(PyExc_ValueError, "memory_copy() on a GPU requires disjoint source and out buffers");
             return -1;
         }
     }
@@ -676,15 +678,16 @@ static int sz_py_copy_into_(Buffer *target, void const *source, Py_buffer *view,
     if (status == sz_success_k && stream) status = sz_stream_synchronize_best(capabilities, stream);
     Py_END_ALLOW_THREADS;
     if (status == sz_success_k) return 0;
-    sz_py_raise_status(status, "copy()");
+    sz_py_raise_status(status, "memory_copy()");
     return -1;
 }
 
-static PyObject *module_copy(PyObject *unused_module, PyObject *const *args, Py_ssize_t positional_args_count,
-                             PyObject *args_names_tuple) {
+static PyObject *module_memory_copy(PyObject *unused_module, PyObject *const *args, Py_ssize_t positional_args_count,
+                                    PyObject *args_names_tuple) {
     sz_unused_(unused_module);
     if (positional_args_count > 2) {
-        PyErr_Format(PyExc_TypeError, "copy() takes at most 2 positional arguments, got %zd", positional_args_count);
+        PyErr_Format(PyExc_TypeError, "memory_copy() takes at most 2 positional arguments, got %zd",
+                     positional_args_count);
         return NULL;
     }
     PyObject *buffer_object = positional_args_count > 0 ? args[0] : NULL;
@@ -699,12 +702,12 @@ static PyObject *module_copy(PyObject *unused_module, PyObject *const *args, Py_
                           : PyUnicode_CompareWithASCIIString(key, "out") == 0          ? &out_object
                           : PyUnicode_CompareWithASCIIString(key, "stream") == 0       ? &stream_object
                                                                                        : NULL;
-        if (!slot) return PyErr_Format(PyExc_TypeError, "copy() got an unexpected keyword argument '%U'", key);
-        if (*slot) return PyErr_Format(PyExc_TypeError, "copy() got multiple values for argument '%U'", key);
+        if (!slot) return PyErr_Format(PyExc_TypeError, "memory_copy() got an unexpected keyword argument '%U'", key);
+        if (*slot) return PyErr_Format(PyExc_TypeError, "memory_copy() got multiple values for argument '%U'", key);
         *slot = args[positional_args_count + keyword_index];
     }
     if (!buffer_object || !capabilities_object) {
-        PyErr_Format(PyExc_TypeError, "copy() missing required argument '%s'",
+        PyErr_Format(PyExc_TypeError, "memory_copy() missing required argument '%s'",
                      buffer_object ? "capabilities" : "buffer");
         return NULL;
     }
@@ -717,7 +720,7 @@ static PyObject *module_copy(PyObject *unused_module, PyObject *const *args, Py_
     Buffer *out = NULL;
     if (out_object && out_object != Py_None) {
         if (!PyObject_TypeCheck(out_object, BufferType))
-            return PyErr_Format(PyExc_TypeError, "copy() out must be a Buffer");
+            return PyErr_Format(PyExc_TypeError, "memory_copy() out must be a Buffer");
         out = (Buffer *)out_object;
     }
 
@@ -729,16 +732,16 @@ static PyObject *module_copy(PyObject *unused_module, PyObject *const *args, Py_
     int const source_device_only = source_buffer && source_buffer->device_only;
     // A copy on the CPU is a host `memcpy`, which would read or write a device pointer
     if (capabilities < sz_cap_cuda_k && (source_device_only || (out && out->device_only)))
-        return PyErr_Format(PyExc_ValueError, "copy() on CPU capabilities cannot reach a device Buffer");
+        return PyErr_Format(PyExc_ValueError, "memory_copy() on CPU capabilities cannot reach a device Buffer");
     if (capabilities < sz_cap_cuda_k && stream) {
-        sz_py_raise_status(sz_device_memory_mismatch_k, "copy() with a stream on CPU capabilities");
+        sz_py_raise_status(sz_device_memory_mismatch_k, "memory_copy() with a stream on CPU capabilities");
         return NULL;
     }
     if (capabilities >= sz_cap_cuda_k && !stream && !out && init == sz_allocator_init_device_best)
-        return PyErr_Format(PyExc_ValueError, "copy() needs a stream to name the device of a `DEVICE` block");
+        return PyErr_Format(PyExc_ValueError, "memory_copy() needs a stream to name the device of a `DEVICE` block");
     // Only a new host-visible block from a byte count needs no stream on a GPU
     if (capabilities >= sz_cap_cuda_k && !stream && (out || !PyLong_Check(buffer_object))) {
-        sz_py_raise_status(sz_missing_gpu_k, "copy() without a stream");
+        sz_py_raise_status(sz_missing_gpu_k, "memory_copy() without a stream");
         return NULL;
     }
     // Other vendors' runtimes cannot reach these device blocks, and Metal reads them as host memory
@@ -747,7 +750,7 @@ static PyObject *module_copy(PyObject *unused_module, PyObject *const *args, Py_
         if (sz_allocator_init_device_best(&device, capabilities) != sz_success_k ||
             (source_device_only && source_buffer->allocator.allocate != device.allocate) ||
             (out && out->device_only && out->allocator.allocate != device.allocate)) {
-            sz_py_raise_status(sz_device_memory_mismatch_k, "copy() with a foreign device Buffer");
+            sz_py_raise_status(sz_device_memory_mismatch_k, "memory_copy() with a foreign device Buffer");
             return NULL;
         }
     }
@@ -757,7 +760,7 @@ static PyObject *module_copy(PyObject *unused_module, PyObject *const *args, Py_
     void const *source_data = NULL;
     sz_size_t bytes = 0;
     if (PyLong_Check(buffer_object)) {
-        if (out) return PyErr_Format(PyExc_TypeError, "copy() takes a byte count only for a new block");
+        if (out) return PyErr_Format(PyExc_TypeError, "memory_copy() takes a byte count only for a new block");
         bytes = PyLong_AsSize_t(buffer_object);
         if (bytes == (sz_size_t)-1 && PyErr_Occurred()) return NULL;
     }
@@ -770,7 +773,7 @@ static PyObject *module_copy(PyObject *unused_module, PyObject *const *args, Py_
     if (out) {
         int failed = 0;
         if (out->length < bytes) {
-            PyErr_Format(PyExc_ValueError, "copy() out holds %zu bytes, the source %zu", (size_t)out->length,
+            PyErr_Format(PyExc_ValueError, "memory_copy() out holds %zu bytes, the source %zu", (size_t)out->length,
                          (size_t)bytes);
             failed = 1;
         }
@@ -780,7 +783,7 @@ static PyObject *module_copy(PyObject *unused_module, PyObject *const *args, Py_
             Py_BEGIN_ALLOW_THREADS;
             joined = sz_stream_synchronize_best(capabilities, stream);
             Py_END_ALLOW_THREADS;
-            if (joined != sz_success_k) sz_py_raise_status(joined, "copy()");
+            if (joined != sz_success_k) sz_py_raise_status(joined, "memory_copy()");
             failed = joined != sz_success_k;
             if (!failed) {
                 PyObject *const packed = PyBytes_FromStringAndSize(NULL, view->len);
@@ -818,7 +821,7 @@ static PyObject *module_copy(PyObject *unused_module, PyObject *const *args, Py_
     }
     Py_END_ALLOW_THREADS;
     int failed = status != sz_success_k;
-    if (failed) sz_py_raise_status(status, "copy()");
+    if (failed) sz_py_raise_status(status, "memory_copy()");
     else if (!PyLong_Check(buffer_object))
         failed = sz_py_copy_into_(result, source_data, view, bytes, capabilities, stream);
     else if (result->data && !result->device_only) memset(result->data, 0, result->length);
@@ -1101,7 +1104,7 @@ int sz_py_workspace_open(sz_py_workspace_t *workspace, PyObject *object, sz_size
         if (!buffer || sz_allocator_init_device_best(&device_reaching, capability) != sz_success_k ||
             buffer->allocator.allocate != device_reaching.allocate) {
             PyErr_SetString(PyExc_ValueError,
-                            "workspace on a GPU must be a copy(..., memory=MemoryKind.DEVICE) buffer");
+                            "workspace on a GPU must be a memory_copy(..., memory=MemoryKind.DEVICE) buffer");
             return 0;
         }
         workspace->data = buffer->data, workspace->bytes = buffer->length;
@@ -1165,8 +1168,8 @@ static PyMethodDef stringzilla_methods[] = {
     {"contains", (PyCFunction)String_like_contains, STRINGZILLA_METHOD_FLAGS, doc_contains},
     {"count", (PyCFunction)String_like_count, STRINGZILLA_METHOD_FLAGS, doc_count},
     {"splitlines", (PyCFunction)String_like_splitlines, STRINGZILLA_METHOD_FLAGS, doc_splitlines},
-    {"startswith", (PyCFunction)String_like_startswith, STRINGZILLA_METHOD_FLAGS, doc_startswith},
-    {"endswith", (PyCFunction)String_like_endswith, STRINGZILLA_METHOD_FLAGS, doc_endswith},
+    {"starts_with", (PyCFunction)String_like_starts_with, STRINGZILLA_METHOD_FLAGS, doc_starts_with},
+    {"ends_with", (PyCFunction)String_like_ends_with, STRINGZILLA_METHOD_FLAGS, doc_ends_with},
     {"decode", (PyCFunction)String_like_decode, STRINGZILLA_METHOD_FLAGS, doc_decode},
     {"equal", (PyCFunction)String_like_equal, STRINGZILLA_METHOD_FLAGS, doc_like_equal},
     {"lstrip", (PyCFunction)String_like_lstrip, STRINGZILLA_METHOD_FLAGS, doc_lstrip},
@@ -1184,10 +1187,10 @@ static PyMethodDef stringzilla_methods[] = {
     {"rsplit", (PyCFunction)String_like_rsplit, STRINGZILLA_METHOD_FLAGS, doc_rsplit},
 
     // Character search extensions
-    {"find_first_of", (PyCFunction)String_like_find_first_of, STRINGZILLA_METHOD_FLAGS, doc_find_first_of},
-    {"find_last_of", (PyCFunction)String_like_find_last_of, STRINGZILLA_METHOD_FLAGS, doc_find_last_of},
-    {"find_first_not_of", (PyCFunction)String_like_find_first_not_of, STRINGZILLA_METHOD_FLAGS, doc_find_first_not_of},
-    {"find_last_not_of", (PyCFunction)String_like_find_last_not_of, STRINGZILLA_METHOD_FLAGS, doc_find_last_not_of},
+    {"find_byteset", (PyCFunction)String_like_find_byteset, STRINGZILLA_METHOD_FLAGS, doc_find_byteset},
+    {"rfind_byteset", (PyCFunction)String_like_rfind_byteset, STRINGZILLA_METHOD_FLAGS, doc_rfind_byteset},
+    {"find_not_byteset", (PyCFunction)String_like_find_not_byteset, STRINGZILLA_METHOD_FLAGS, doc_find_not_byteset},
+    {"rfind_not_byteset", (PyCFunction)String_like_rfind_not_byteset, STRINGZILLA_METHOD_FLAGS, doc_rfind_not_byteset},
     {"count_byteset", (PyCFunction)String_like_count_byteset, STRINGZILLA_METHOD_FLAGS, doc_count_byteset},
     {"split_byteset", (PyCFunction)String_like_split_byteset, STRINGZILLA_METHOD_FLAGS, doc_split_byteset},
     {"rsplit_byteset", (PyCFunction)String_like_rsplit_byteset, STRINGZILLA_METHOD_FLAGS, doc_rsplit_byteset},
@@ -1212,7 +1215,7 @@ static PyMethodDef stringzilla_methods[] = {
      doc_utf8_split_delimiters},
     {"utf8_delimiters", (PyCFunction)String_like_utf8_delimiters, STRINGZILLA_METHOD_FLAGS, doc_utf8_delimiters},
     {"utf8_wordbreaks", (PyCFunction)String_like_utf8_wordbreaks, STRINGZILLA_METHOD_FLAGS, doc_utf8_wordbreaks},
-    {"utf8_codepoints", (PyCFunction)String_like_utf8_codepoints, STRINGZILLA_METHOD_FLAGS, doc_utf8_codepoints},
+    {"utf8_runes", (PyCFunction)String_like_utf8_runes, STRINGZILLA_METHOD_FLAGS, doc_utf8_runes},
     {"utf8_graphemes", (PyCFunction)String_like_utf8_graphemes, STRINGZILLA_METHOD_FLAGS, doc_utf8_graphemes},
     {"utf8_sentences", (PyCFunction)String_like_utf8_sentences, STRINGZILLA_METHOD_FLAGS, doc_utf8_sentences},
     {"utf8_linebreaks", (PyCFunction)String_like_utf8_linebreaks, STRINGZILLA_METHOD_FLAGS, doc_utf8_linebreaks},
@@ -1263,8 +1266,8 @@ static PyMethodDef stringzilla_methods[] = {
     {"capabilities_detected_metal", capabilities_detected_metal, METH_O, doc_capabilities_detected_gpu},
     {"capabilities_compiled_metal", capabilities_compiled_metal, METH_O, doc_capabilities_compiled_gpu},
     {"capabilities_enabled_metal", capabilities_enabled_metal, METH_O, doc_capabilities_enabled_gpu},
-    {"synchronize", (PyCFunction)module_synchronize, STRINGZILLA_METHOD_FLAGS, doc_synchronize},
-    {"copy", (PyCFunction)module_copy, STRINGZILLA_METHOD_FLAGS, doc_copy},
+    {"stream_synchronize", (PyCFunction)module_stream_synchronize, STRINGZILLA_METHOD_FLAGS, doc_stream_synchronize},
+    {"memory_copy", (PyCFunction)module_memory_copy, STRINGZILLA_METHOD_FLAGS, doc_memory_copy},
 
     {NULL, NULL, 0, NULL}};
 
@@ -1306,14 +1309,14 @@ static struct {
     {"UTF8SplitDelimiters", &UTF8SplitDelimitersType, &UTF8SplitDelimitersType_spec},
     {"UTF8Delimiters", &UTF8DelimitersType, &UTF8DelimitersType_spec},
     {"UTF8Wordbreaks", &UTF8WordbreaksType, &UTF8WordbreaksType_spec},
-    {NULL, &UTF8CodepointsType, &UTF8CodepointsType_spec},
+    {NULL, &UTF8RunesType, &UTF8RunesType_spec},
     {NULL, &UTF8GraphemesType, &UTF8GraphemesType_spec},
     {NULL, &UTF8SentencesType, &UTF8SentencesType_spec},
     {NULL, &UTF8LinebreaksType, &UTF8LinebreaksType_spec},
     {NULL, &UTF8UncasedMatchesType, &UTF8UncasedMatchesType_spec},
     {"Hasher", &HasherType, &HasherType_spec},
     {"SHA256", &SHA256Type, &SHA256Type_spec, &HasherMetaType},
-    {"SHA256s", &SHA256sType, &SHA256sType_spec, &HasherMetaType},
+    {"SHA256Multistate", &SHA256MultistateType, &SHA256MultistateType_spec, &HasherMetaType},
     {"AES256CTRKey", &AES256CTRKeyType, &AES256CTRKeyType_spec},
     {"AES256GCMKey", &AES256GCMKeyType, &AES256GCMKeyType_spec},
     {"AES256GCMEncryptor", &AES256GCMEncryptorType, &AES256GCMEncryptorType_spec},

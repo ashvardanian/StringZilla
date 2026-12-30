@@ -1,10 +1,10 @@
-"""Sequence sorting: Strings.sorted / argsort, top-K and reverse selection, uncased ordering, and the
-argsort(out=...) buffer protocol.
+"""Sequence sorting: Strings.sorted / sort_order, top-K and reverse selection, uncased ordering, and the
+sort_order(out=...) buffer protocol.
 
 Mirrors the C++ test/sort.cpp translation unit.
 
-Covers: Strings.sorted() and argsort() over Strings collections, repr/str truncation, top-K and reverse
-ordering, uncased case-folded sorting, the argsort(out=...) buffer protocol and its rejections,
+Covers: Strings.sorted() and sort_order() over Strings collections, repr/str truncation, top-K and reverse
+ordering, uncased case-folded sorting, the sort_order(out=...) buffer protocol and its rejections,
 Strings.intersect() position pairing and duplicate collapsing, sampling, and a batch-size and
 corpus-shape sweep across every capability_sweep() backend.
 Baselines: CPython sorted() in byte mode, and cross-backend permutation agreement across
@@ -40,14 +40,14 @@ if numpy_available:
 
 
 def test_strings_sequence_sorts_and_samples_like_a_list():
-    """`Strings` sequence smoke test: splitlines, repr/str truncation on large arrays, sorted()/argsort()
+    """`Strings` sequence smoke test: splitlines, repr/str truncation on large arrays, sorted()/sort_order()
     with reverse and top-K, uncased stable ordering that keeps fold-equal strings in input order, the
     keyword-only argument surface, and sample()."""
     native = "p3\np2\np1"
     big = String(native)
 
     lines = big.splitlines()
-    assert [2, 1, 0] == list(lines.argsort())
+    assert [2, 1, 0] == list(lines.sort_order())
     assert "p3" in lines
     assert "p4" not in lines
 
@@ -59,23 +59,23 @@ def test_strings_sequence_sorts_and_samples_like_a_list():
     assert str(String("a" * 1_000_000).split()).endswith("aaa']")
 
     lines_sorted = lines.sorted()
-    assert [0, 1, 2] == list(lines_sorted.argsort())
+    assert [0, 1, 2] == list(lines_sorted.sort_order())
     assert ["p1", "p2", "p3"] == list(lines_sorted)
 
     # Reverse order
-    assert [2, 1, 0] == list(lines_sorted.argsort(reverse=True))
+    assert [2, 1, 0] == list(lines_sorted.sort_order(reverse=True))
     lines_sorted_reverse = lines.sorted(reverse=True)
     assert ["p3", "p2", "p1"] == list(lines_sorted_reverse)
 
     # Top-K partial sort: only the leading `top` elements are returned.
     assert ["p1", "p2"] == list(lines.sorted(top=2))
-    assert [0, 1] == list(lines.argsort(top=2, reverse=True))  # two largest: p3, p2
+    assert [0, 1] == list(lines.sort_order(top=2, reverse=True))  # two largest: p3, p2
     assert list(lines.sorted()) == list(lines.sorted(top=999))  # `top` beyond the count sorts everything
 
     # Uncased, stable ordering (fold-equal strings keep input order).
     mixed = String("Banana\napple\nBANANA\nApple").splitlines()
     assert ["apple", "Apple", "Banana", "BANANA"] == list(mixed.sorted(uncased=True))
-    assert [1, 3, 0, 2] == list(mixed.argsort(uncased=True))
+    assert [1, 3, 0, 2] == list(mixed.sort_order(uncased=True))
     assert ["Banana", "BANANA", "apple", "Apple"] == list(mixed.sorted(uncased=True, reverse=True))
 
     # Keyword-only: positional arguments are rejected.
@@ -118,10 +118,10 @@ def test_strings_intersect_maps_each_shared_value_once():
         first.intersect(["banana"])
 
 
-def test_strings_argsort_writes_into_out():
-    """`argsort(out=...)` writes the permutation into a caller pointer-width buffer and returns it."""
-    import array
+def test_strings_sort_order_writes_into_out():
+    """`sort_order(out=...)` writes the permutation into a caller pointer-width buffer and returns it."""
     import struct
+    from array import array
 
     strings = String("banana\napple\ncherry\nApple\nBANANA").splitlines()
     n = len(strings)
@@ -131,23 +131,23 @@ def test_strings_argsort_writes_into_out():
         return memoryview(bytearray(struct.pack(f"{count}N", *[value] * count))).cast("N")
 
     buf = indices(n, 0)
-    assert strings.argsort(uncased=True, out=buf) is buf
-    assert tuple(buf) == strings.argsort(uncased=True)
+    assert strings.sort_order(uncased=True, out=buf) is buf
+    assert tuple(buf) == strings.sort_order(uncased=True)
 
     # Top-K writes exactly `top` indices and leaves the rest of a wider buffer untouched.
     wide = indices(n, 12345)
-    strings.argsort(top=2, out=wide)
-    assert tuple(wide[:2]) == strings.argsort(top=2)
-    assert all(x == 12345 for x in wide[2:]), "argsort(out=...) clobbered past `top`"
+    strings.sort_order(top=2, out=wide)
+    assert tuple(wide[:2]) == strings.sort_order(top=2)
+    assert all(x == 12345 for x in wide[2:]), "sort_order(out=...) clobbered past `top`"
 
     # Rejections: wrong itemsize (2-byte `'H'` on every platform), undersized, read-only, and
     # `sorted()` has no `out=`.
     with pytest.raises(TypeError):
-        strings.argsort(out=array.array("H", [0] * n))
+        strings.sort_order(out=array("H", [0] * n))
     with pytest.raises(ValueError, match="out holds 4 entries"):
-        strings.argsort(out=indices(n - 1, 0))
+        strings.sort_order(out=indices(n - 1, 0))
     with pytest.raises((TypeError, BufferError)):
-        strings.argsort(out=bytes(8 * n))
+        strings.sort_order(out=bytes(8 * n))
     with pytest.raises(TypeError):
         strings.sorted(out=buf)
 
@@ -167,7 +167,7 @@ def randomly_cased(rng: Random, text: str) -> str:
 def assert_sort_family_matches_oracles(
     backend_results, native_list: list, *, top=None, reverse: bool = False, uncased: bool = False
 ):
-    """Sweep every backend for `.sorted()`/`.argsort()` on one batch, asserting backend parity, the
+    """Sweep every backend for `.sorted()`/`.sort_order()` on one batch, asserting backend parity, the
     permutation/order relationship, and (for both byte and uncased modes) a CPython oracle."""
     strings = Strings(native_list)
 
@@ -176,15 +176,15 @@ def assert_sort_family_matches_oracles(
             map(str, strings.sorted(top=top, reverse=reverse, uncased=uncased, capabilities=capabilities))
         )
     )
-    argsort_results = backend_results(
-        lambda capabilities: strings.argsort(top=top, reverse=reverse, uncased=uncased, capabilities=capabilities)
+    sort_order_results = backend_results(
+        lambda capabilities: strings.sort_order(top=top, reverse=reverse, uncased=uncased, capabilities=capabilities)
     )
 
     assert_backends_agree(sorted_results)
-    assert_backends_agree(argsort_results)
+    assert_backends_agree(sort_order_results)
 
     sorted_order = next(iter(sorted_results.values()))
-    permutation = next(iter(argsort_results.values()))
+    permutation = next(iter(sort_order_results.values()))
     # The permutation must reorder the original list to exactly the reported sorted order.
     assert [native_list[index] for index in permutation] == sorted_order
 
@@ -198,9 +198,9 @@ def assert_sort_family_matches_oracles(
 @pytest.mark.parametrize("part_length", [5, 10])
 @pytest.mark.parametrize("variability", [2, 3])
 def test_fuzzy_sorting(count: int, part_length: int, variability: int, rng: Random):
-    """Fuzzed `Strings.argsort()`/`.sorted()` agree with Python's native `sorted()` on randomized batches:
+    """Fuzzed `Strings.sort_order()`/`.sorted()` agree with Python's native `sorted()` on randomized batches:
     the pairwise `<`/`>` comparator, the permutation, and the re-split substrings all match, and the
-    `argsort(out=...)` NumPy buffer path returns the same permutation."""
+    `sort_order(out=...)` NumPy buffer path returns the same permutation."""
     native_list = [get_random_string(rng, variability=variability, length=part_length) for _ in range(count)]
     native_joined = ".".join(native_list)
     big_joined = String(native_joined)
@@ -224,7 +224,7 @@ def test_fuzzy_sorting(count: int, part_length: int, variability: int, rng: Rand
         assert py_cmp(a, b) == sz_cmp(a, b), f"Comparator mismatch at {i}: '{a}' vs '{b}'"
 
     native_ordered = sorted(native_list)
-    native_order = big_list.argsort()
+    native_order = big_list.sort_order()
     for i in range(count):
         assert native_ordered[i] == native_list[native_order[i]], "Order is wrong"
         assert native_ordered[i] == str(big_list[int(native_order[i])]), "Split is wrong?!"
@@ -232,7 +232,7 @@ def test_fuzzy_sorting(count: int, part_length: int, variability: int, rng: Rand
     # The buffer-protocol `out=` path must produce the same permutation as the tuple path.
     if numpy_available:
         out = np.zeros(count, dtype=np.uintp)
-        returned = big_list.argsort(out=out)
+        returned = big_list.sort_order(out=out)
         assert returned is out
         assert out.tolist() == list(native_order)
 
@@ -289,10 +289,10 @@ BATCH_BUILDERS = {
 @pytest.mark.parametrize("uncased", [False, True])
 @pytest.mark.parametrize("batch_name", sorted(BATCH_BUILDERS))
 @pytest.mark.parametrize("count", BATCH_SIZES)
-def test_sorted_and_argsort_agree_across_backends(
+def test_sorted_and_sort_order_agree_across_backends(
     backend_results, rng: Random, count: int, batch_name: str, uncased: bool
 ):
-    """`Strings.sorted()`/`.argsort()` agree across every `capability_sweep()` backend and with CPython
+    """`Strings.sorted()`/`.sort_order()` agree across every `capability_sweep()` backend and with CPython
     `sorted()`, byte mode or case-folded when `uncased=True`, across batch sizes bracketing
     SIMD/threading thresholds and the all-equal, single-char, length-1, and empty-mixed corner shapes;
     a divergence is a kernel bug, not a binding bug."""

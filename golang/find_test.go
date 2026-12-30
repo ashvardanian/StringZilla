@@ -34,8 +34,8 @@ func TestContains(t *testing.T) {
 	}
 }
 
-// TestIndex compares our binding's Index against the standard strings.Index.
-func TestIndex(t *testing.T) {
+// TestFind compares our binding's Find against the standard strings.Index.
+func TestFind(t *testing.T) {
 	// We'll use both a long string and some simple cases.
 	longStr := strings.Repeat("0123456789", 100000) + "something"
 	tests := []struct {
@@ -50,15 +50,15 @@ func TestIndex(t *testing.T) {
 
 	for _, tt := range tests {
 		std := strings.Index(tt.s, tt.substr)
-		got := int(sz.Index(tt.s, tt.substr))
+		got := int(sz.Find(tt.s, tt.substr))
 		if got != std {
-			t.Errorf("Index(%q, %q) = %d, want %d", tt.s, tt.substr, got, std)
+			t.Errorf("Find(%q, %q) = %d, want %d", tt.s, tt.substr, got, std)
 		}
 	}
 }
 
-// TestLastIndex compares our binding's LastIndex against the standard strings.LastIndex.
-func TestLastIndex(t *testing.T) {
+// TestRFind compares our binding's RFind against the standard strings.LastIndex.
+func TestRFind(t *testing.T) {
 	tests := []struct {
 		s, substr string
 	}{
@@ -70,15 +70,15 @@ func TestLastIndex(t *testing.T) {
 
 	for _, tt := range tests {
 		std := strings.LastIndex(tt.s, tt.substr)
-		got := int(sz.LastIndex(tt.s, tt.substr))
+		got := int(sz.RFind(tt.s, tt.substr))
 		if got != std {
-			t.Errorf("LastIndex(%q, %q) = %d, want %d", tt.s, tt.substr, got, std)
+			t.Errorf("RFind(%q, %q) = %d, want %d", tt.s, tt.substr, got, std)
 		}
 	}
 }
 
-// TestIndexByte compares our binding's IndexByte against the standard strings.IndexByte.
-func TestIndexByte(t *testing.T) {
+// TestFindByte compares our binding's FindByte against the standard strings.IndexByte.
+func TestFindByte(t *testing.T) {
 	tests := []struct {
 		s string
 		c byte
@@ -90,16 +90,16 @@ func TestIndexByte(t *testing.T) {
 
 	for _, tt := range tests {
 		std := strings.IndexByte(tt.s, tt.c)
-		got := int(sz.IndexByte(tt.s, tt.c))
+		got := int(sz.FindByte(tt.s, tt.c))
 		if got != std {
-			t.Errorf("IndexByte(%q, %q) = %d, want %d", tt.s, string(tt.c), got, std)
+			t.Errorf("FindByte(%q, %q) = %d, want %d", tt.s, string(tt.c), got, std)
 		}
 	}
 }
 
-// TestLastIndexByte compares our binding's LastIndexByte against the standard
+// TestRFindByte compares our binding's RFindByte against the standard
 // strings.LastIndexByte.
-func TestLastIndexByte(t *testing.T) {
+func TestRFindByte(t *testing.T) {
 	tests := []struct {
 		s string
 		c byte
@@ -111,17 +111,17 @@ func TestLastIndexByte(t *testing.T) {
 
 	for _, tt := range tests {
 		std := strings.LastIndexByte(tt.s, tt.c)
-		got := int(sz.LastIndexByte(tt.s, tt.c))
+		got := int(sz.RFindByte(tt.s, tt.c))
 		if got != std {
-			t.Errorf("LastIndexByte(%q, %q) = %d, want %d", tt.s, string(tt.c), got, std)
+			t.Errorf("RFindByte(%q, %q) = %d, want %d", tt.s, string(tt.c), got, std)
 		}
 	}
 }
 
-// TestIndexAny compares our binding's IndexAny against the standard strings.IndexAny.
-func TestIndexAny(t *testing.T) {
+// TestFindByteset compares our binding's FindByteset against the standard strings.IndexAny.
+func TestFindByteset(t *testing.T) {
 	tests := []struct {
-		s, charset string
+		s, byteset string
 	}{
 		{"test", "st"},
 		{"west east", "ta"},
@@ -129,18 +129,18 @@ func TestIndexAny(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		std := strings.IndexAny(tt.s, tt.charset)
-		got := int(sz.IndexAny(tt.s, tt.charset))
+		std := strings.IndexAny(tt.s, tt.byteset)
+		got := int(sz.FindByteset(tt.s, tt.byteset))
 		if got != std {
-			t.Errorf("IndexAny(%q, %q) = %d, want %d", tt.s, tt.charset, got, std)
+			t.Errorf("FindByteset(%q, %q) = %d, want %d", tt.s, tt.byteset, got, std)
 		}
 	}
 }
 
-// TestLastIndexAny compares our binding's LastIndexAny against the standard strings.LastIndexAny.
-func TestLastIndexAny(t *testing.T) {
+// TestRFindByteset compares our binding's RFindByteset against the standard strings.LastIndexAny.
+func TestRFindByteset(t *testing.T) {
 	tests := []struct {
-		s, charset string
+		s, byteset string
 	}{
 		{"test", "st"},
 		{"west east", "ta"},
@@ -148,10 +148,10 @@ func TestLastIndexAny(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		std := strings.LastIndexAny(tt.s, tt.charset)
-		got := int(sz.LastIndexAny(tt.s, tt.charset))
+		std := strings.LastIndexAny(tt.s, tt.byteset)
+		got := int(sz.RFindByteset(tt.s, tt.byteset))
 		if got != std {
-			t.Errorf("LastIndexAny(%q, %q) = %d, want %d", tt.s, tt.charset, got, std)
+			t.Errorf("RFindByteset(%q, %q) = %d, want %d", tt.s, tt.byteset, got, std)
 		}
 	}
 }

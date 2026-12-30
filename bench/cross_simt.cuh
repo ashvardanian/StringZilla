@@ -73,18 +73,18 @@ struct simt_backend_t {
     sz_kernel_ngrams_overlaps_t ngrams_overlaps;
     sz_kernel_substrings_engine_init_t substrings_engine_init;
     sz_kernel_substrings_counts_t substrings_counts;
-    sz_kernel_substrings_find_t substrings_find;
+    sz_kernel_substrings_search_t substrings_search;
     sz_kernel_substrings_replace_t substrings_replace;
     sz_kernel_substrings_bm25_scores_t substrings_bm25_scores;
     sz_kernel_regex_engine_init_t regex_engine_init;
     sz_kernel_regex_workspace_t regex_workspace;
     sz_kernel_regex_counts_t regex_counts;
-    sz_kernel_regex_find_t regex_find;
+    sz_kernel_regex_search_t regex_search;
     sz_kernel_regex_replace_t regex_replace;
     sz_kernel_regex_extract_t regex_extract;
     sz_kernel_subdocuments_engine_init_t subdocuments_engine_init;
     sz_kernel_subdocuments_counts_t subdocuments_counts;
-    sz_kernel_subdocuments_find_t subdocuments_find;
+    sz_kernel_subdocuments_search_t subdocuments_search;
     sz_kernel_utf8_uncased_fold_t utf8_uncased_fold;
     sz_kernel_utf8_normalize_t utf8_normalize;
     sz_kernel_sha256_multistate_update_t sha256_multistate_update;
@@ -466,8 +466,9 @@ inline std::size_t substrings_matches_emitted(simt_backend_t const &backend, sub
     pinned_vector<sz_size_t> offsets = filled_vector(
         resident.views.size() + 1, 0, policy_allocator<sz_size_t>(backend.runtime.pinned, backend.runtime.stream));
     substrings_workspace_t workspace(engine, resident, std::cref(backend.runtime));
-    if (backend.substrings_find(&engine.raw(), &device_haystacks, nullptr, 0, offsets.data(), workspace.overflow.data(),
-                                workspace.block.data(), workspace.block.size(), backend.runtime.stream) != sz_success_k)
+    if (backend.substrings_search(&engine.raw(), &device_haystacks, nullptr, 0, offsets.data(),
+                                  workspace.overflow.data(), workspace.block.data(), workspace.block.size(),
+                                  backend.runtime.stream) != sz_success_k)
         throw std::runtime_error("The sizing round was refused.");
     if (sz_stream_synchronize_best(backend.runtime.capabilities, backend.runtime.stream) != sz_success_k)
         throw std::runtime_error("The sizing round failed.");
@@ -514,19 +515,19 @@ inline void bench_substrings_counts(simt_backend_t const &backend, environment_t
 }
 
 /** Every match, the device arm logged against the CPU one. */
-inline void bench_substrings_find(simt_backend_t const &backend, environment_t const &env, corpus_t const &corpus,
-                                  substrings_prepared_t &host, substrings_prepared_t &device,
-                                  substrings_corpus_t const &resident, sz_strings_view_t const &device_haystacks,
-                                  std::string const &suffix) {
-    auto dispatched = substrings_find_from_sz {sz_substrings_find, host, resident, resident.haystacks()};
-    std::string const device_name = simt_arm(backend, "sz_substrings_find") + suffix;
+inline void bench_substrings_search(simt_backend_t const &backend, environment_t const &env, corpus_t const &corpus,
+                                    substrings_prepared_t &host, substrings_prepared_t &device,
+                                    substrings_corpus_t const &resident, sz_strings_view_t const &device_haystacks,
+                                    std::string const &suffix) {
+    auto dispatched = substrings_search_from_sz {sz_substrings_search, host, resident, resident.haystacks()};
+    std::string const device_name = simt_arm(backend, "sz_substrings_search") + suffix;
     std::string const device_suffix = std::string(":") + backend.name + ":" +
                                       std::to_string(backend.runtime.selected.ordinal);
-    std::optional<double> const base = bench_baseline(env, corpus, "sz_substrings_find" + device_suffix + suffix,
+    std::optional<double> const base = bench_baseline(env, corpus, "sz_substrings_search" + device_suffix + suffix,
                                                       {device_name}, dispatched);
     print(bench_unary(env, corpus, device_name, dispatched,
-                      substrings_find_from_sz {backend.substrings_find, device, resident, device_haystacks,
-                                               std::cref(backend.runtime)}),
+                      substrings_search_from_sz {backend.substrings_search, device, resident, device_haystacks,
+                                                 std::cref(backend.runtime)}),
           base);
 }
 
@@ -607,7 +608,7 @@ inline void bench_substrings_slice(simt_backend_t const &backend, environment_t 
                                                            backend.runtime.stream);
         std::string const cover = suffix + substrings_policy_name(policy);
         bench_substrings_counts(backend, env, corpus, host, device, resident, device_haystacks, cover);
-        bench_substrings_find(backend, env, corpus, host, device, resident, device_haystacks, cover);
+        bench_substrings_search(backend, env, corpus, host, device, resident, device_haystacks, cover);
     }
     for (sz_substrings_overlap_policy_t const policy : substrings_leftmost_policies_k) {
         substrings_prepared_t host = compiled_substrings(dictionary, policy, substrings_engine_init_cpu_, heap);
@@ -655,7 +656,7 @@ inline void bench_substrings_small_batch(simt_backend_t const &backend, environm
                                                            backend.runtime.stream);
         std::string const cover = suffix + substrings_policy_name(policy);
         bench_substrings_counts(backend, env, corpus, host, device, resident, device_haystacks, cover);
-        bench_substrings_find(backend, env, corpus, host, device, resident, device_haystacks, cover);
+        bench_substrings_search(backend, env, corpus, host, device, resident, device_haystacks, cover);
     }
 }
 
@@ -759,10 +760,10 @@ inline void bench_regex_simt(simt_backend_t const &backend, environment_t const 
                                regex_counts_from_sz {sz_regex_counts, host, resident, resident.haystacks()},
                                regex_counts_from_sz {backend.regex_counts, device, resident, device_haystacks,
                                                      std::cref(backend.runtime), backend.regex_workspace});
-        bench_simt_against_cpu(backend, env, corpus, "sz_regex_find", label,
-                               regex_find_from_sz {sz_regex_find, host, resident, resident.haystacks()},
-                               regex_find_from_sz {backend.regex_find, device, resident, device_haystacks,
-                                                   backend.runtime.stream, backend.regex_workspace});
+        bench_simt_against_cpu(backend, env, corpus, "sz_regex_search", label,
+                               regex_search_from_sz {sz_regex_search, host, resident, resident.haystacks()},
+                               regex_search_from_sz {backend.regex_search, device, resident, device_haystacks,
+                                                     backend.runtime.stream, backend.regex_workspace});
         bench_simt_against_cpu(
             backend, env, corpus, "sz_regex_replace", label,
             regex_replace_from_sz {sz_regex_replace, host, resident, resident.haystacks(),
@@ -802,10 +803,11 @@ inline void bench_subdocuments_simt(simt_backend_t const &backend, environment_t
             subdocuments_counts_from_sz {sz_subdocuments_counts, host, resident, resident.haystacks()},
             subdocuments_counts_from_sz {backend.subdocuments_counts, device, resident, device_documents,
                                          std::cref(backend.runtime)});
-        bench_simt_against_cpu(backend, env, corpus, "sz_subdocuments_find", label,
-                               subdocuments_find_from_sz {sz_subdocuments_find, host, resident, resident.haystacks()},
-                               subdocuments_find_from_sz {backend.subdocuments_find, device, resident, device_documents,
-                                                          backend.runtime.stream});
+        bench_simt_against_cpu(
+            backend, env, corpus, "sz_subdocuments_search", label,
+            subdocuments_search_from_sz {sz_subdocuments_search, host, resident, resident.haystacks()},
+            subdocuments_search_from_sz {backend.subdocuments_search, device, resident, device_documents,
+                                         backend.runtime.stream});
     }
 }
 

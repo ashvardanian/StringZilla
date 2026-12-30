@@ -302,16 +302,16 @@ void bench_find_byte_kernels(environment_t &env, std::string_view kit) {
 template <sz_kernel_find_byteset_t find_byteset_, sz_kernel_find_byteset_t rfind_byteset_>
 void bench_find_byteset_kernels(environment_t &env, std::string_view kit) {
     corpus_t const &corpus = env.corpora.words();
-    using serial_t = matcher_from_sz_find_byteset<sz_find_byteset_serial>;
-    using rserial_t = matcher_from_sz_find_byteset<sz_rfind_byteset_serial>;
     using kernel_t = matcher_from_sz_find_byteset<find_byteset_>;
     using rkernel_t = matcher_from_sz_find_byteset<rfind_byteset_>;
-    bench_kernel_unary(env, corpus, fmt::format("sz_find_byteset_{}", kit), "sz_find_byteset_serial",
-                       callable_for_byteset_search<forward_matches, serial_t>(corpus),
-                       callable_for_byteset_search<forward_matches, kernel_t>(corpus));
-    bench_kernel_unary(env, corpus, fmt::format("sz_rfind_byteset_{}", kit), "sz_rfind_byteset_serial",
-                       callable_for_byteset_search<reverse_matches, rserial_t>(corpus),
-                       callable_for_byteset_search<reverse_matches, rkernel_t>(corpus));
+    bench_kernel_unary(
+        env, corpus, fmt::format("sz_find_byteset_{}", kit), "sz_find_byteset_serial",
+        callable_for_byteset_search<forward_matches, matcher_from_sz_find_byteset<sz_find_byteset_serial>>(corpus),
+        callable_for_byteset_search<forward_matches, kernel_t>(corpus));
+    bench_kernel_unary(
+        env, corpus, fmt::format("sz_rfind_byteset_{}", kit), "sz_rfind_byteset_serial",
+        callable_for_byteset_search<reverse_matches, matcher_from_sz_find_byteset<sz_rfind_byteset_serial>>(corpus),
+        callable_for_byteset_search<reverse_matches, rkernel_t>(corpus));
 }
 
 #pragma endregion Find
@@ -671,11 +671,11 @@ inline sz_strings_view_t strings_view_of_(tokens_t const &strings) {
 }
 
 template <sz_kernel_sort_order_t func_>
-struct argsort_strings_via_sz {
+struct sort_order_via_sz {
     tokens_t const &input;
     permute_t &output;
 
-    argsort_strings_via_sz(tokens_t const &input, permute_t &output) : input(input), output(output) {}
+    sort_order_via_sz(tokens_t const &input, permute_t &output) : input(input), output(output) {}
     call_result_t operator()() const {
         std::iota(output.begin(), output.end(), 0);
 
@@ -684,7 +684,7 @@ struct argsort_strings_via_sz {
         if (sz_allocator_init_heap(&allocator) != sz_success_k)
             throw std::runtime_error("The heap allocator could not be initialized.");
         if (func_(&array, 0, sz_false_k, output.data(), &allocator, nullptr) != sz_success_k)
-            throw std::runtime_error("The argsort failed.");
+            throw std::runtime_error("The sort_order failed.");
 
         // Prepare stats and hash the permutation to compare with the reference.
         std::size_t ops_performed = input.size() * std::log2(input.size());
@@ -718,12 +718,12 @@ inline bool is_uncased_sorting_permutation(std::vector<std::string> const &folde
 }
 
 template <sz_kernel_sort_order_t func_>
-struct argsort_ci_strings_via_sz {
+struct sort_uncased_order_via_sz {
     tokens_t const &input;
     std::vector<std::string> const &folded;
     permute_t &output;
 
-    argsort_ci_strings_via_sz(tokens_t const &input, std::vector<std::string> const &folded, permute_t &output)
+    sort_uncased_order_via_sz(tokens_t const &input, std::vector<std::string> const &folded, permute_t &output)
         : input(input), folded(folded), output(output) {}
     call_result_t operator()() const {
         std::iota(output.begin(), output.end(), 0);
@@ -733,7 +733,7 @@ struct argsort_ci_strings_via_sz {
         if (sz_allocator_init_heap(&allocator) != sz_success_k)
             throw std::runtime_error("The heap allocator could not be initialized.");
         if (func_(&array, 0, sz_false_k, output.data(), &allocator, nullptr) != sz_success_k)
-            throw std::runtime_error("The uncased argsort failed.");
+            throw std::runtime_error("The sort_uncased_order failed.");
 
         std::size_t ops_performed = input.size() * std::log2(input.size());
         check_value_t checksum = is_uncased_sorting_permutation(folded, output);
@@ -785,18 +785,18 @@ struct intersect_strings_via_sz {
     }
 };
 
-/** Times one capability's argsort of the corpus words, in byte order and in case-folded order. */
-template <sz_kernel_sort_order_t argsort_, sz_kernel_sort_order_t argsort_uncased_>
+/** Times one capability's sorting of the corpus words, in byte order and in case-folded order. */
+template <sz_kernel_sort_order_t sort_order_, sz_kernel_sort_order_t sort_uncased_order_>
 void bench_sort_order_kernels(environment_t &env, std::string_view kit) {
     corpus_t const &corpus = env.corpora.words();
     permute_t permute(corpus.tokens.size());
     bench_kernel_nullary(env, corpus, fmt::format("sz_sort_order_{}", kit), "sz_sort_order_serial",
-                         argsort_strings_via_sz<sz_sort_order_serial> {corpus.tokens, permute},
-                         argsort_strings_via_sz<argsort_> {corpus.tokens, permute});
+                         sort_order_via_sz<sz_sort_order_serial> {corpus.tokens, permute},
+                         sort_order_via_sz<sort_order_> {corpus.tokens, permute});
     std::vector<std::string> const folded = fold_tokens(corpus.tokens);
     bench_kernel_nullary(env, corpus, fmt::format("sz_sort_uncased_order_{}", kit), "sz_sort_uncased_order_serial",
-                         argsort_ci_strings_via_sz<sz_sort_uncased_order_serial> {corpus.tokens, folded, permute},
-                         argsort_ci_strings_via_sz<argsort_uncased_> {corpus.tokens, folded, permute});
+                         sort_uncased_order_via_sz<sz_sort_uncased_order_serial> {corpus.tokens, folded, permute},
+                         sort_uncased_order_via_sz<sort_uncased_order_> {corpus.tokens, folded, permute});
 }
 
 /** Times one capability's intersection of every distinct corpus word with a sample of them. */
@@ -894,9 +894,9 @@ inline constexpr normal_form_named_t strings_normal_forms[] = {
     {"nfc", sz_normal_form_nfc_k}, {"nfkc", sz_normal_form_nfkc_k}, {"nfkc_casefold", sz_normal_form_nfkc_casefold_k}};
 
 /** One strings kernel over every string of a view into a caller tape, other arguments bound, and
- *  the query of the payload it needs, which every CPU tier answers alike. */
+ *  the payload bytes that hold any answer over a count of strings and their bytes. */
 struct strings_call_t {
-    std::function<sz_status_t(sz_size_t, sz_size_t, sz_size_t *)> capacity;
+    std::function<sz_size_t(sz_size_t, sz_size_t)> capacity;
     std::function<sz_status_t(sz_strings_view_t const *, sz_strings_span_t const *)> write;
 };
 
@@ -910,11 +910,7 @@ inline bool strings_fit(sz_strings_span_t const &tape, std::size_t count) noexce
 
 /** Gathers the strings with @p kernel. */
 inline strings_call_t strings_to_tape_call(sz_kernel_strings_to_tape_t kernel) {
-    return {[](sz_size_t count, sz_size_t bytes, sz_size_t *capacity) {
-                sz_workspace_t workspace;
-                return sz_strings_to_tape_workspace_best(count, bytes, capacity, &workspace, cpu_capabilities_enabled(),
-                                                         nullptr);
-            },
+    return {[](sz_size_t, sz_size_t bytes) { return bytes; },
             [kernel](sz_strings_view_t const *strings, sz_strings_span_t const *tape) {
                 return kernel(strings, nullptr, strings->count, tape, nullptr, 0, nullptr);
             }};
@@ -922,11 +918,8 @@ inline strings_call_t strings_to_tape_call(sz_kernel_strings_to_tape_t kernel) {
 
 /** Escapes the strings for @p kind with @p kernel. */
 inline strings_call_t strings_escape_call(sz_kernel_strings_escape_t kernel, sz_escape_kind_t kind) {
-    return {[kind](sz_size_t count, sz_size_t bytes, sz_size_t *capacity) {
-                sz_workspace_t workspace;
-                return sz_strings_escape_workspace_best(count, bytes, kind, capacity, &workspace,
-                                                        cpu_capabilities_enabled(), nullptr);
-            },
+    // The longest escapes take six bytes a byte, like `\u00XX`, and CSV quotes every string.
+    return {[](sz_size_t count, sz_size_t bytes) { return bytes * 6 + count * 2; },
             [kernel, kind](sz_strings_view_t const *strings, sz_strings_span_t const *tape) {
                 return kernel(strings, nullptr, strings->count, kind, tape, nullptr, 0, nullptr);
             }};
@@ -934,11 +927,7 @@ inline strings_call_t strings_escape_call(sz_kernel_strings_escape_t kernel, sz_
 
 /** Unescapes the strings from @p kind with @p kernel. */
 inline strings_call_t strings_unescape_call(sz_kernel_strings_unescape_t kernel, sz_escape_kind_t kind) {
-    return {[](sz_size_t count, sz_size_t bytes, sz_size_t *capacity) {
-                sz_workspace_t workspace;
-                return sz_strings_unescape_workspace_best(count, bytes, capacity, &workspace,
-                                                          cpu_capabilities_enabled(), nullptr);
-            },
+    return {[](sz_size_t, sz_size_t bytes) { return bytes; },
             [kernel, kind](sz_strings_view_t const *strings, sz_strings_span_t const *tape) {
                 sz_size_t malformed_index = 0;
                 return kernel(strings, nullptr, strings->count, kind, tape, &malformed_index, nullptr, 0, nullptr);
@@ -947,11 +936,7 @@ inline strings_call_t strings_unescape_call(sz_kernel_strings_unescape_t kernel,
 
 /** Maps the strings through @p lut with @p kernel. */
 inline strings_call_t strings_lookup_call(sz_kernel_strings_lookup_t kernel, sz_cptr_t lut) {
-    return {[](sz_size_t count, sz_size_t bytes, sz_size_t *capacity) {
-                sz_workspace_t workspace;
-                return sz_strings_lookup_workspace_best(count, bytes, capacity, &workspace, cpu_capabilities_enabled(),
-                                                        nullptr);
-            },
+    return {[](sz_size_t, sz_size_t bytes) { return bytes; },
             [kernel, lut](sz_strings_view_t const *strings, sz_strings_span_t const *tape) {
                 return kernel(strings, nullptr, strings->count, lut, tape, nullptr, 0, nullptr);
             }};
@@ -959,11 +944,7 @@ inline strings_call_t strings_lookup_call(sz_kernel_strings_lookup_t kernel, sz_
 
 /** Brings the strings into @p form with @p kernel. */
 inline strings_call_t strings_normalize_call(sz_kernel_strings_normalize_t kernel, sz_normal_form_t form) {
-    return {[form](sz_size_t count, sz_size_t bytes, sz_size_t *capacity) {
-                sz_workspace_t workspace;
-                return sz_strings_normalize_workspace_best(count, bytes, form, capacity, &workspace,
-                                                           cpu_capabilities_enabled(), nullptr);
-            },
+    return {[form](sz_size_t, sz_size_t bytes) { return sz_utf8_normalize_target_capacity(bytes, form); },
             [kernel, form](sz_strings_view_t const *strings, sz_strings_span_t const *tape) {
                 return kernel(strings, nullptr, strings->count, form, tape, nullptr, 0, nullptr);
             }};
@@ -1005,11 +986,11 @@ struct strings_input_t {
             lines[index] = {corpus.tokens[index].data(), corpus.tokens[index].size()}, bytes += lines[index].length;
         sz_strings_view_t strings;
         sz_strings_from_string_views(lines.data(), lines.size(), &strings);
-        strings_call_t const call = escaped_as ? strings_escape_call(cpu_best<sz_strings_escape_best>, *escaped_as)
-                                               : strings_to_tape_call(cpu_best<sz_strings_to_tape_best>);
-        sz_size_t capacity = 0;
-        if (call.capacity(strings.count, bytes, &capacity) != sz_success_k ||
-            sz_strings_span_allocate(&tape, strings.count, capacity, &heap, sz_cap_serial_k, nullptr) != sz_success_k ||
+        // The serial tier gathers or escapes them, as a header-only build has no dispatch.
+        strings_call_t const call = escaped_as ? strings_escape_call(sz_strings_escape_serial, *escaped_as)
+                                               : strings_to_tape_call(sz_strings_to_tape_serial);
+        sz_size_t const capacity = call.capacity(strings.count, bytes);
+        if (sz_strings_span_allocate(&tape, strings.count, capacity, &heap, sz_cap_serial_k, nullptr) != sz_success_k ||
             call.write(&strings, &tape) != sz_success_k || !strings_fit(tape, strings.count))
             throw std::runtime_error("The lines would not gather into a tape.");
     }
@@ -1056,9 +1037,8 @@ struct strings_from_sz_t {
         std::size_t widest = 0;
         for (std::size_t first = 0; first < lines; ++first)
             widest = max_of(widest, input.offset(min_of(first + batch, lines)) - input.offset(first));
-        sz_size_t capacity = 0;
-        if (call.capacity(batch, widest, &capacity) != sz_success_k ||
-            sz_strings_span_allocate(&tape, batch, capacity, &heap, sz_cap_serial_k, nullptr) != sz_success_k)
+        sz_size_t const capacity = call.capacity(batch, widest);
+        if (sz_strings_span_allocate(&tape, batch, capacity, &heap, sz_cap_serial_k, nullptr) != sz_success_k)
             throw std::runtime_error("The output tape could not be allocated.");
     }
 
@@ -1748,7 +1728,7 @@ struct levenshtein_distances_from_sz {
 
     /** Builds the engine, its answer buffers and its workspace, once the filter keeps the row. */
     void preprocess() {
-        if (engine.raw().block.host) return;
+        if (engine.raw().tables.host) return;
         std::size_t const candidates = std::holds_alternative<sz_strings_view_t>(source)
                                            ? std::get<sz_strings_view_t>(source).count
                                            : views.size();
@@ -1774,8 +1754,16 @@ struct levenshtein_distances_from_sz {
         else
             for (sz_string_view_t const &view : fixed_views) candidates_bytes += view.length;
         sz_workspace_t needed {};
+#if STRINGZILLA_HEADER_ONLY
+        // A header-only build links no dispatch point, and no CPU tier walks over 64 candidates.
+        sz_size_t const verticals_bytes = sz_levenshtein_engine_verticals_bytes_(
+            64, sz_levenshtein_engine_words_max_(&engine.raw()), sizeof(sz_levenshtein_u64x1_vertical_serial_t));
+        if (sz_levenshtein_engine_workspace_(&engine.raw(), verticals_bytes, candidates, candidates_bytes, &needed) !=
+            sz_success_k)
+#else
         if (sz_levenshtein_distances_workspace(&engine.raw(), candidates, candidates_bytes, &needed, stream) !=
             sz_success_k)
+#endif
             throw std::runtime_error("The workspace could not be sized.");
         bool const separate = runtime && runtime->get().separate();
         sz_allocator_t const scratch = separate ? runtime->get().device : workspace_policy_(engine.raw().capability);
@@ -1941,7 +1929,7 @@ struct overlaps_from_sz {
 
     /** Builds the tables and their share buffers, once the filter keeps the row. */
     void preprocess() {
-        if (engine.raw().block.host) return;
+        if (engine.raw().tables.host) return;
         std::size_t const candidates = std::holds_alternative<sz_strings_view_t>(source)
                                            ? std::get<sz_strings_view_t>(source).count
                                            : views.size();
@@ -2043,9 +2031,10 @@ inline std::string substrings_cover(substrings_vocabulary_t const &vocabulary, s
 }
 
 /** Times one capability's counting, reporting, rewriting, and scoring over every vocabulary, under
- *  every overlap policy each verb accepts. */
+ *  every overlap policy each verb accepts. The serial arm walks an engine of its own, as no tier
+ *  walks another tier's engine. */
 template <sz_kernel_substrings_engine_init_t init_, sz_kernel_substrings_counts_t counts_,
-          sz_kernel_substrings_find_t find_, sz_kernel_substrings_replace_t replace_,
+          sz_kernel_substrings_search_t search_, sz_kernel_substrings_replace_t replace_,
           sz_kernel_substrings_bm25_scores_t bm25_>
 void bench_substrings_kernels(environment_t &env, std::string_view kit) {
     sz_allocator_t allocator;
@@ -2063,30 +2052,37 @@ void bench_substrings_kernels(environment_t &env, std::string_view kit) {
         substrings_dictionary_t const &dictionary = vocabulary.dictionary;
         if (dictionary.needles.empty()) continue;
         for (sz_substrings_overlap_policy_t const policy : substrings_policies_k) {
-            substrings_prepared_t engine = compiled_substrings(dictionary, policy, init_, allocator);
+            substrings_prepared_t engine = compiled_substrings(dictionary, policy, sz_substrings_engine_init_serial,
+                                                               allocator);
+            substrings_prepared_t timed = compiled_substrings(dictionary, policy, init_, allocator);
             std::string const cover = substrings_cover(vocabulary, policy);
             bench_kernel_unary(
                 env, corpus, name("counts", kit, cover), name("counts", "serial", cover),
                 substrings_counts_from_sz {sz_substrings_counts_serial, engine, staged, staged.haystacks()},
-                substrings_counts_from_sz {counts_, engine, staged, staged.haystacks()});
-            bench_kernel_unary(env, corpus, name("find", kit, cover), name("find", "serial", cover),
-                               substrings_find_from_sz {sz_substrings_find_serial, engine, staged, staged.haystacks()},
-                               substrings_find_from_sz {find_, engine, staged, staged.haystacks()});
+                substrings_counts_from_sz {counts_, timed, staged, staged.haystacks()});
+            bench_kernel_unary(
+                env, corpus, name("search", kit, cover), name("search", "serial", cover),
+                substrings_search_from_sz {sz_substrings_search_serial, engine, staged, staged.haystacks()},
+                substrings_search_from_sz {search_, timed, staged, staged.haystacks()});
         }
         for (sz_substrings_overlap_policy_t const policy : substrings_leftmost_policies_k) {
-            substrings_prepared_t engine = compiled_substrings(dictionary, policy, init_, allocator);
+            substrings_prepared_t engine = compiled_substrings(dictionary, policy, sz_substrings_engine_init_serial,
+                                                               allocator);
+            substrings_prepared_t timed = compiled_substrings(dictionary, policy, init_, allocator);
             std::string const cover = substrings_cover(vocabulary, policy);
             bench_kernel_unary(
                 env, corpus, name("replace", kit, cover), name("replace", "serial", cover),
                 substrings_replace_from_sz {sz_substrings_replace_serial, engine, staged, staged.haystacks(),
                                             dictionary.replacements()},
-                substrings_replace_from_sz {replace_, engine, staged, staged.haystacks(), dictionary.replacements()});
+                substrings_replace_from_sz {replace_, timed, staged, staged.haystacks(), dictionary.replacements()});
         }
-        substrings_prepared_t engine = compiled_substrings(dictionary, sz_substrings_overlapping_k, init_, allocator);
+        substrings_prepared_t engine = compiled_substrings(dictionary, sz_substrings_overlapping_k,
+                                                           sz_substrings_engine_init_serial, allocator);
+        substrings_prepared_t timed = compiled_substrings(dictionary, sz_substrings_overlapping_k, init_, allocator);
         bench_kernel_unary(
             env, corpus, name("bm25_scores", kit, vocabulary.label), name("bm25_scores", "serial", vocabulary.label),
             substrings_bm25_from_sz {sz_substrings_bm25_scores_serial, engine, staged, staged.haystacks()},
-            substrings_bm25_from_sz {bm25_, engine, staged, staged.haystacks()});
+            substrings_bm25_from_sz {bm25_, timed, staged, staged.haystacks()});
     }
 }
 
@@ -2148,15 +2144,15 @@ inline sz_strings_view_t regex_replacements(vocabulary_t const &vocabulary) noex
 /** Whether the filter keeps any row of @p kit, like @c _haswell, over @p vocabulary, so an
  *  unwanted vocabulary is never compiled. */
 inline bool regex_selects(environment_t const &env, std::string_view kit, vocabulary_t const &vocabulary) {
-    for (char const *verb : {"engine_init", "counts", "find", "replace", "extract"})
+    for (char const *verb : {"engine_init", "counts", "search", "replace", "extract"})
         if (env.settings.regex_filter.selects(fmt::format("sz_regex_{}{}{}", verb, kit, vocabulary.label))) return true;
     return false;
 }
 
 /** The engine's init over the CPU's capabilities, in the shape of its init kernels. */
 inline sz_status_t regex_engine_init_cpu_(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
-                                          sz_case_sensitivity_t sensitivity, sz_size_t *malformed_index,
-                                          sz_size_t matches_budget, sz_allocator_t *allocator, sz_stream_t stream) {
+                                          sz_case_sensitivity_t sensitivity, sz_size_t matches_budget,
+                                          sz_size_t *malformed_index, sz_allocator_t *allocator, sz_stream_t stream) {
     return sz_regex_engine_init(engine, patterns, sensitivity, matches_budget, malformed_index, allocator,
                                 cpu_capabilities_enabled(), stream);
 }
@@ -2191,7 +2187,7 @@ inline regex_prepared_t compiled_regex(vocabulary_t const &vocabulary, sz_kernel
                                        sz_allocator_t allocator, sz_stream_t stream = nullptr) {
     regex_prepared_t engine(stream);
     sz_strings_view_t const patterns = vocabulary.strings();
-    if (init(&engine.raw(), &patterns, sz_cased_k, nullptr, 0, &allocator, stream) != sz_success_k)
+    if (init(&engine.raw(), &patterns, sz_cased_k, 0, nullptr, &allocator, stream) != sz_success_k)
         throw std::runtime_error("The patterns would not compile.");
     return engine;
 }
@@ -2233,7 +2229,7 @@ struct regex_counts_from_sz {
 
 /** Reports every match in the whole corpus, into an array its own backend sized. */
 template <typename function_type_>
-struct regex_find_from_sz {
+struct regex_search_from_sz {
     regex_prepared_t &engine;
     function_type_ find_kernel;
     substrings_corpus_t const &corpus;
@@ -2252,9 +2248,9 @@ struct regex_find_from_sz {
     bool sized = false;
     regex_round_scratch_t scratch;
 
-    regex_find_from_sz(function_type_ kernel, regex_prepared_t &engine, substrings_corpus_t const &corpus,
-                       sz_strings_view_t const &haystacks, sz_stream_t stream = nullptr,
-                       sz_kernel_regex_workspace_t sizing = nullptr)
+    regex_search_from_sz(function_type_ kernel, regex_prepared_t &engine, substrings_corpus_t const &corpus,
+                         sz_strings_view_t const &haystacks, sz_stream_t stream = nullptr,
+                         sz_kernel_regex_workspace_t sizing = nullptr)
         : engine(engine), find_kernel(kernel), corpus(corpus), haystacks(haystacks),
           offsets(filled_vector(corpus.views.size() + 1, {},
                                 policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream))),
@@ -2390,8 +2386,9 @@ struct regex_extract_from_sz {
 };
 
 /** Times one capability's counting, reporting and rewriting over every vocabulary, and its
- *  extraction of the dates' groups, over the multilingual slice. */
-template <sz_kernel_regex_engine_init_t init_, sz_kernel_regex_counts_t counts_, sz_kernel_regex_find_t find_,
+ *  extraction of the dates' groups, over the multilingual slice. The serial arm walks its own
+ *  engine, as no tier walks another's. */
+template <sz_kernel_regex_engine_init_t init_, sz_kernel_regex_counts_t counts_, sz_kernel_regex_search_t search_,
           sz_kernel_regex_replace_t replace_, sz_kernel_regex_extract_t extract_>
 void bench_regex_kernels(environment_t &env, std::string_view kit) {
     sz_allocator_t allocator;
@@ -2405,26 +2402,28 @@ void bench_regex_kernels(environment_t &env, std::string_view kit) {
     };
     for (vocabulary_t const &vocabulary : regex_vocabularies_k) {
         if (!regex_selects(env, of, vocabulary)) continue;
-        regex_prepared_t engine = compiled_regex(vocabulary, init_, allocator);
+        regex_prepared_t engine = compiled_regex(vocabulary, sz_regex_engine_init_serial, allocator);
+        regex_prepared_t timed = compiled_regex(vocabulary, init_, allocator);
         char const *const label = vocabulary.label;
         bench_kernel_unary(env, corpus, name("counts", kit, label), name("counts", "serial", label),
                            regex_counts_from_sz {sz_regex_counts_serial, engine, staged, staged.haystacks()},
-                           regex_counts_from_sz {counts_, engine, staged, staged.haystacks()});
-        bench_kernel_unary(env, corpus, name("find", kit, label), name("find", "serial", label),
-                           regex_find_from_sz {sz_regex_find_serial, engine, staged, staged.haystacks()},
-                           regex_find_from_sz {find_, engine, staged, staged.haystacks()});
+                           regex_counts_from_sz {counts_, timed, staged, staged.haystacks()});
+        bench_kernel_unary(env, corpus, name("search", kit, label), name("search", "serial", label),
+                           regex_search_from_sz {sz_regex_search_serial, engine, staged, staged.haystacks()},
+                           regex_search_from_sz {search_, timed, staged, staged.haystacks()});
         bench_kernel_unary(
             env, corpus, name("replace", kit, label), name("replace", "serial", label),
             regex_replace_from_sz {sz_regex_replace_serial, engine, staged, staged.haystacks(),
                                    regex_replacements(vocabulary)},
-            regex_replace_from_sz {replace_, engine, staged, staged.haystacks(), regex_replacements(vocabulary)});
+            regex_replace_from_sz {replace_, timed, staged, staged.haystacks(), regex_replacements(vocabulary)});
     }
     if (!regex_selects(env, of, regex_date_k)) return;
-    regex_prepared_t engine = compiled_regex(regex_date_k, init_, allocator);
+    regex_prepared_t engine = compiled_regex(regex_date_k, sz_regex_engine_init_serial, allocator);
+    regex_prepared_t timed = compiled_regex(regex_date_k, init_, allocator);
     bench_kernel_unary(env, corpus, name("extract", kit, regex_date_k.label),
                        name("extract", "serial", regex_date_k.label),
                        regex_extract_from_sz {sz_regex_extract_serial, engine, staged, staged.haystacks()},
-                       regex_extract_from_sz {extract_, engine, staged, staged.haystacks()});
+                       regex_extract_from_sz {extract_, timed, staged, staged.haystacks()});
 }
 
 #pragma endregion Regex
@@ -2479,7 +2478,7 @@ inline std::vector<sz_string_view_t> subdocuments_documents(corpus_t const &corp
 inline bool subdocuments_selects(environment_t const &env, std::string_view kit) {
     for (sz_subdocuments_format_t const format : {sz_subdocuments_json_k, sz_subdocuments_xml_k})
         for (vocabulary_t const &vocabulary : subdocuments_vocabularies(format))
-            for (char const *verb : {"counts", "find"})
+            for (char const *verb : {"counts", "search"})
                 if (env.settings.regex_filter.selects(
                         fmt::format("sz_subdocuments_{}{}{}", verb, kit, vocabulary.label)))
                     return true;
@@ -2570,7 +2569,7 @@ struct subdocuments_counts_from_sz {
 
 /** Reports every selected node of every document, into an array its own backend sized. */
 template <typename function_type_>
-struct subdocuments_find_from_sz {
+struct subdocuments_search_from_sz {
     subdocuments_prepared_t &engine;
     function_type_ find_kernel;
     substrings_corpus_t const &corpus;
@@ -2589,8 +2588,9 @@ struct subdocuments_find_from_sz {
     subdocuments_round_scratch_t scratch;
     bool sized = false;
 
-    subdocuments_find_from_sz(function_type_ kernel, subdocuments_prepared_t &engine, substrings_corpus_t const &corpus,
-                              sz_strings_view_t const &documents, sz_stream_t stream = nullptr)
+    subdocuments_search_from_sz(function_type_ kernel, subdocuments_prepared_t &engine,
+                                substrings_corpus_t const &corpus, sz_strings_view_t const &documents,
+                                sz_stream_t stream = nullptr)
         : engine(engine), find_kernel(kernel), corpus(corpus), documents(documents),
           offsets(filled_vector(corpus.views.size() + 1, {},
                                 policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream))),
@@ -2617,9 +2617,10 @@ struct subdocuments_find_from_sz {
     }
 };
 
-/** Times one capability's counting and reporting over every vocabulary of the documents' format. */
+/** Times one capability's counting and reporting over every vocabulary of the documents' format.
+ *  The serial arm walks its own engine, as no tier walks another's. */
 template <sz_kernel_subdocuments_engine_init_t init_, sz_kernel_subdocuments_counts_t counts_,
-          sz_kernel_subdocuments_find_t find_>
+          sz_kernel_subdocuments_search_t search_>
 void bench_subdocuments_kernels(environment_t &env, std::string_view kit) {
     if (!subdocuments_selects(env, "_" + std::string(kit))) return;
     sz_allocator_t allocator;
@@ -2632,15 +2633,18 @@ void bench_subdocuments_kernels(environment_t &env, std::string_view kit) {
         return fmt::format("sz_subdocuments_{}_{}{}", verb, tier, label);
     };
     for (vocabulary_t const &vocabulary : subdocuments_vocabularies(format)) {
-        subdocuments_prepared_t engine = compiled_subdocuments(vocabulary, format, init_, allocator);
+        subdocuments_prepared_t engine = compiled_subdocuments(vocabulary, format, sz_subdocuments_engine_init_serial,
+                                                               allocator);
+        subdocuments_prepared_t timed = compiled_subdocuments(vocabulary, format, init_, allocator);
         char const *const label = vocabulary.label;
         bench_kernel_unary(
             env, corpus, name("counts", kit, label), name("counts", "serial", label),
             subdocuments_counts_from_sz {sz_subdocuments_counts_serial, engine, staged, staged.haystacks()},
-            subdocuments_counts_from_sz {counts_, engine, staged, staged.haystacks()});
-        bench_kernel_unary(env, corpus, name("find", kit, label), name("find", "serial", label),
-                           subdocuments_find_from_sz {sz_subdocuments_find_serial, engine, staged, staged.haystacks()},
-                           subdocuments_find_from_sz {find_, engine, staged, staged.haystacks()});
+            subdocuments_counts_from_sz {counts_, timed, staged, staged.haystacks()});
+        bench_kernel_unary(
+            env, corpus, name("search", kit, label), name("search", "serial", label),
+            subdocuments_search_from_sz {sz_subdocuments_search_serial, engine, staged, staged.haystacks()},
+            subdocuments_search_from_sz {search_, timed, staged, staged.haystacks()});
     }
 }
 

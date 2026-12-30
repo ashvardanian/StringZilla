@@ -39,7 +39,7 @@ CMAKE_BUILD_PARALLEL_LEVEL=2 pip install .
 
 ## Types
 
-The `stringzilla` module exposes `String`, `Strings`, and `File`, the incremental hashers `Hasher`, `SHA256` and `SHA256s`, the batch engines `LevenshteinEngine`, `NgramsEngine` and `SubstringsEngine`, plus a family of UTF-8 iterator types.
+The `stringzilla` module exposes `String`, `Strings`, and `File`, the incremental hashers `Hasher`, `SHA256` and `SHA256Multistate`, the batch engines `LevenshteinEngine`, `NgramsEngine` and `SubstringsEngine`, plus a family of UTF-8 iterator types.
 
 ### `String`
 
@@ -69,12 +69,12 @@ assert isinstance(text.address, int)
 `Strings(sequence=())` is an immutable, indexable, sliceable sequence of byte strings, like a `tuple` of `bytes`, kept on one tape: the bytes back to back and an offsets array, the Apache Arrow `string` or `large_string` layout.
 A `pyarrow.Array` of strings or binaries is borrowed in place, while a `list`, `tuple`, generator, or any other iterable of `str` and bytes-like objects is copied once.
 The eager splits return one too, with the parts copied onto a tape of their own.
-`strings.copy(capabilities, *, memory=sz.MemoryKind.PINNED, stream=None)` copies the strings into one tape in the pinned or unified memory of `capabilities`, as [Engines on a GPU](#engines-on-a-gpu) describes; the host reads it as a normal read-only `Strings`.
+`strings.to_tape(capabilities, *, memory=sz.MemoryKind.PINNED, stream=None)` copies the strings into one tape in the pinned or unified memory of `capabilities`, as [Engines on a GPU](#engines-on-a-gpu) describes; the host reads it as a normal read-only `Strings`.
 A tape an earlier copy placed in that vendor's memory is gathered on the device, and any other on the host.
 `strings.to_rows(out, *, capabilities=None, stream=None)` writes every string into its own NUL-padded row of a 2-D byte buffer, truncating longer ones, and returns the longest length.
 
 Indexing yields `String` views into the tape, and slicing with a step of one borrows it, so neither copies any bytes.
-Any other step, `sorted`, `shuffled`, and `sample` gather into a new tape, while `argsort` and `intersect` return indices and copy nothing.
+Any other step, `sorted`, `shuffled`, and `sample` gather into a new tape, while `sort_order` and `intersect` return indices and copy nothing.
 One tape is also dramatically more memory-efficient than a Python `list` of `str`.
 N strings cost two allocations, whereas a `list` of `str` holds N separately heap-allocated objects, each carrying a PyObject header, a hash cache, and per-object allocator overhead.
 Splitting a large document into millions of tokens therefore stays compact and cache-friendly instead of fragmenting the heap.
@@ -128,8 +128,8 @@ They are available both as `String` methods and as module-level functions.
 - `index(substring, start=0, end=len)` — like `find`, but raises `ValueError` if absent.
 - `rindex(substring, start=0, end=len)` — like `rfind`, but raises `ValueError` if absent.
 - `contains(substring, start=0, end=len)` — `True`/`False` membership test.
-- `startswith(prefix, start=0, end=len)` — `True` if the windowed string starts with `prefix`.
-- `endswith(suffix, start=0, end=len)` — `True` if the windowed string ends with `suffix`.
+- `starts_with(prefix, start=0, end=len)` — `True` if the windowed string starts with `prefix`.
+- `ends_with(suffix, start=0, end=len)` — `True` if the windowed string ends with `suffix`.
 - `count(substring, start=0, end=len, allowoverlap=False)` — number of occurrences; pass `allowoverlap=True` to count overlapping matches.
 
 ```python
@@ -140,8 +140,8 @@ assert text.find("brown") == 10
 assert text.rfind("o") == 17
 assert text.index("quick") == 4
 assert text.contains("quick")
-assert text.startswith("the")
-assert text.endswith("fox")
+assert text.starts_with("the")
+assert text.ends_with("fox")
 assert sz.String("banana").count("a") == 3
 assert sz.String("aaaa").count("aa") == 2                     # non-overlapping
 assert sz.String("aaaa").count("aa", allowoverlap=True) == 3  # overlapping
@@ -149,23 +149,23 @@ assert sz.String("aaaa").count("aa", allowoverlap=True) == 3  # overlapping
 
 ### Byteset Search
 
-The `*_of` / `*_not_of` family searches for any byte from a set, the byteset-accelerated counterpart of substring search.
+The `*_byteset` / `*_not_byteset` family searches for any byte from a set, the byteset-accelerated counterpart of substring search.
 `count_byteset` counts how many bytes fall in the set.
 
-- `find_first_of(chars, start=0, end=len)` — index of the first byte that is in `chars`, or `-1`.
-- `find_last_of(chars, start=0, end=len)` — index of the last byte that is in `chars`, or `-1`.
-- `find_first_not_of(chars, start=0, end=len)` — index of the first byte not in `chars`, or `-1`.
-- `find_last_not_of(chars, start=0, end=len)` — index of the last byte not in `chars`, or `-1`.
-- `count_byteset(chars, start=0, end=len)` — number of bytes that are in `chars`.
+- `find_byteset(byteset, start=0, end=len)` — index of the first byte that is in `byteset`, or `-1`.
+- `rfind_byteset(byteset, start=0, end=len)` — index of the last byte that is in `byteset`, or `-1`.
+- `find_not_byteset(byteset, start=0, end=len)` — index of the first byte not in `byteset`, or `-1`.
+- `rfind_not_byteset(byteset, start=0, end=len)` — index of the last byte not in `byteset`, or `-1`.
+- `count_byteset(byteset, start=0, end=len)` — number of bytes that are in `byteset`.
 
 ```python
 import stringzilla as sz
 
 text = sz.String("hello world")
-assert text.find_first_of("aeiou") == 1
-assert text.find_last_of("aeiou") == 7
-assert text.find_first_not_of("he") == 2
-assert text.find_last_not_of("lo") == 10
+assert text.find_byteset("aeiou") == 1
+assert text.rfind_byteset("aeiou") == 7
+assert text.find_not_byteset("he") == 2
+assert text.rfind_not_byteset("lo") == 10
 assert text.count_byteset("lo") == 5
 ```
 
@@ -256,9 +256,9 @@ assert tuple(map(str, sz.String("a=b=c").rpartition("="))) == ("a=b", "=", "c")
 
 ### Trimming
 
-- `strip(chars=whitespace)` — remove leading and trailing bytes that are in `chars`.
-- `lstrip(chars=whitespace)` — remove only leading bytes.
-- `rstrip(chars=whitespace)` — remove only trailing bytes.
+- `strip(byteset=whitespace)` — remove leading and trailing bytes that are in `byteset`.
+- `lstrip(byteset=whitespace)` — remove only leading bytes.
+- `rstrip(byteset=whitespace)` — remove only trailing bytes.
 
 With no argument, the default character set is ASCII whitespace.
 Pass a byteset to trim an arbitrary set of bytes.
@@ -379,12 +379,12 @@ a = sz.SHA256().update(b"ab")
 assert a.copy().update(b"c").hexdigest() == sz.SHA256().update(b"abc").hexdigest()
 ```
 
-### `SHA256s` for Many Messages at Once
+### `SHA256Multistate` for Many Messages at Once
 
 Digesting one message is a serial dependency chain, but independent messages compress in parallel lanes — sixteen at a time on AVX-512, eight on AVX2.
-`SHA256s(lanes)` holds one hasher per lane, with `update(chunks)` taking exactly one chunk per lane and `digest(out=None)`, `hexdigest()`, `reset()`, `copy()` and `len()` behaving as on `SHA256`.
-`SHA256s(lanes, capabilities=gpu, stream=stream)` keeps its lanes in the pinned memory of that stream's GPU.
-`update` and `digest` run on the GPU when given `capabilities=gpu` and `stream=` in that call, read chunks from `Strings.copy(gpu)`, and join the stream before returning.
+`SHA256Multistate(lanes)` holds one hasher per lane, with `update(chunks)` taking exactly one chunk per lane and `digest(out=None)`, `hexdigest()`, `reset()`, `copy()` and `len()` behaving as on `SHA256`.
+`SHA256Multistate(lanes, capabilities=gpu, stream=stream)` keeps its lanes in the pinned memory of that stream's GPU.
+`update` and `digest` run on the GPU when given `capabilities=gpu` and `stream=` in that call, read chunks from `Strings.to_tape(gpu)`, and join the stream before returning.
 Lanes are workers rather than messages: `lanes[i]` reads one as a `SHA256`, and `lanes[i] = sz.SHA256()` retires a finished lane while the others keep streaming.
 
 `sz.hmac_sha256(key, message, out=None)` takes either one message or a collection, authenticating a batch of tokens sharing a secret through the same kernels.
@@ -393,14 +393,14 @@ Both accept a `Strings`, read in place, and an `out` buffer of bytes — a NumPy
 The GIL is released around the kernel, so several threads digest concurrently.
 
 Lanes advance in lockstep within a group, so a group costs as much as its longest message.
-Every length is handled correctly, but throughput is best when messages of similar length share a group, which `Strings.argsort` arranges.
+Every length is handled correctly, but throughput is best when messages of similar length share a group, which `Strings.sort_order` arranges.
 
 ```python
 import numpy as np
 import stringzilla as sz
 
 texts = sz.Strings(["alpha", "beta", "gamma"])
-lanes = sz.SHA256s(len(texts))
+lanes = sz.SHA256Multistate(len(texts))
 digests = np.empty((len(lanes), sz.SHA256.digest_length), np.uint8)
 lanes.update(texts).digest(out=digests)
 
@@ -416,7 +416,7 @@ These operate on a `Strings` collection and return new collections or tuples of 
 
 - `sorted(reverse=False, uncased=False, top=None)` — return a new, stably sorted `Strings`.
   `reverse` sorts descending, `uncased` orders by Unicode case-folding, and `top` keeps only the leading `top` elements (a partial top-k, cheaper than a full sort).
-- `argsort(reverse=False, uncased=False, top=None, out=None)` — return the stable permutation of indices that sorts the collection, as a tuple of ints.
+- `sort_order(reverse=False, uncased=False, top=None, out=None)` — return the stable permutation of indices that sorts the collection, as a tuple of ints.
   `out` is an optional writable, C-contiguous 64-bit-unsigned buffer such as `numpy.uintp` or `array('Q')`, receiving the indices with zero allocation; when given, `out` itself is returned.
 
 ```python
@@ -426,7 +426,7 @@ names = sz.Strings(["banana", "apple", "cherry"])
 assert [str(x) for x in names.sorted()] == ["apple", "banana", "cherry"]
 assert [str(x) for x in names.sorted(reverse=True)] == ["cherry", "banana", "apple"]
 assert [str(x) for x in names.sorted(top=2)] == ["apple", "banana"]
-assert names.argsort() == (1, 0, 2)
+assert names.sort_order() == (1, 0, 2)
 ```
 
 ### Intersection
@@ -446,19 +446,19 @@ assert len(ours) == len(theirs) == 2
 
 - `find(needle, out=None)` — return the byte offset of the first `needle` in every string, or `-1` where a string holds none, like `str.find` over each; a `str`, `bytes`, or `String` needle is accepted.
   `out` is an optional writable, C-contiguous pointer-width signed buffer such as `numpy.intp`.
-- `hashes(seed=0, out=None)` — return one unsigned 64-bit hash per string, each equal to `sz.hash(text, seed)`, for group-by keys, joins, and sharding.
+- `hash(seed=0, out=None)` — return one unsigned 64-bit hash per string, each equal to `sz.hash(text, seed)`, for group-by keys, joins, and sharding.
   `out` is an optional writable, C-contiguous 64-bit unsigned buffer such as `numpy.uint64`.
 - `utf8_count(out=None)` — return the codepoints of every string, like `len(text.decode())` over each, validating every string as UTF-8 on the way and raising `ValueError` that names the index of the first ill-formed one.
   `out` is an optional writable, C-contiguous pointer-width unsigned buffer such as `numpy.uintp`.
 
-All three run once over the whole tape and, like `argsort`, return `out` itself when it is given.
+All three run once over the whole tape and, like `sort_order`, return `out` itself when it is given.
 
 ```python
 import stringzilla as sz
 
 names = sz.Strings(["hello", "world", "help"])
 assert names.find("el") == (1, -1, 1)
-assert names.hashes(seed=7) == tuple(sz.hash(name, 7) for name in ["hello", "world", "help"])
+assert names.hash(seed=7) == tuple(sz.hash(name, 7) for name in ["hello", "world", "help"])
 assert sz.Strings(["hello", "café", ""]).utf8_count() == (5, 4, 0)
 ```
 
@@ -504,7 +504,7 @@ Every verb below is one native call over the whole collection and returns a new 
 - `escape(kind='json')`: escapes every string for a text format.
 - `unescape(kind='json')`: reverses `escape`, raising `ValueError` that names the index of the first string holding a malformed escape.
 - `normalize(form='NFC')`: brings every string into a Unicode form, as `unicodedata.normalize` does, taking the forms `utf8_normalize` takes.
-- All four also take `capabilities=` and `stream=`: a GPU mask reads strings from `Strings.copy(gpu)`, refuses host-resident ones with `BufferError`, and joins the stream before returning.
+- All four also take `capabilities=` and `stream=`: a GPU mask reads strings from `Strings.to_tape(gpu)`, refuses host-resident ones with `BufferError`, and joins the stream before returning.
 
 The escape kinds follow the standard library's own writers and readers:
 
@@ -572,15 +572,15 @@ Times are the best of 5 runs, each producing the whole `bytes` object:
 Five engines prepare one set of queries once and score it against as many collections of candidates as a caller has.
 Preparation fixes the alphabet or the vocabulary, resolves the SIMD tier, and takes the memory the rounds reuse; every later call only streams candidates past what is already there.
 Each engine writes into writable buffers the caller supplies, so nothing is allocated per round and a round can fill one slice of a larger matrix.
-Scores, counts, sketches and the `contains` bits, one per haystack and eight to a byte, land in `out`, while `find` and `extract` write `matches` or `groups` rows with their `offsets`, and `replace` writes a `target` with its `offsets`.
+Scores, counts, sketches and the `contains` bits, one per haystack and eight to a byte, land in `out`, while `search` and `extract` write `matches` or `groups` rows with their `offsets`, and `replace` writes a `target` with its `offsets`.
 
-| Engine               | Constructed from                               | Scores with                                             |
-| :------------------- | :--------------------------------------------- | :------------------------------------------------------ |
-| `LevenshteinEngine`  | a batch of query strings and a symbol alphabet | `distances(candidates, out, bound=None)`                |
-| `NgramsEngine`       | a batch of query strings and window widths     | `overlaps(candidates, out, radius=None)` and `sketches` |
-| `SubstringsEngine`   | a needle vocabulary and an overlap policy      | `contains`, `counts`, `find`, `replace`, `bm25_scores`  |
-| `RegexEngine`        | a vocabulary of RE2-syntax patterns            | `contains`, `counts`, `find`, `replace` and `extract`   |
-| `SubdocumentsEngine` | JSONPath or XPath queries and a format         | `contains`, `counts` and `find` over JSON or XML        |
+| Engine               | Constructed from                               | Scores with                                              |
+| :------------------- | :--------------------------------------------- | :------------------------------------------------------- |
+| `LevenshteinEngine`  | a batch of query strings and a symbol alphabet | `distances(candidates, out, bound=None)`                 |
+| `NgramsEngine`       | a batch of query strings and window widths     | `overlaps(candidates, out, radius=None)` and `sketches`  |
+| `SubstringsEngine`   | a needle vocabulary and overlap policy         | `contains`, `counts`, `search`, `replace`, `bm25_scores` |
+| `RegexEngine`        | a vocabulary of RE2-syntax patterns            | `contains`, `counts`, `search`, `replace` and `extract`  |
+| `SubdocumentsEngine` | JSONPath or XPath queries and a format         | `contains`, `counts` and `search` over JSON or XML       |
 
 Queries, candidates, and haystacks all arrive as `sz.Strings`, and every output buffer is any writable object supporting the buffer protocol — a NumPy array, an `array.array`, or a plain `memoryview`.
 Engine calls release the GIL.
@@ -660,17 +660,17 @@ Five verbs share the compiled automaton:
 | :-------------------------------------------------- | :------------------------------------------------------- |
 | `contains(haystacks, out)`                          | One bit per haystack, eight to a byte, the lowest first  |
 | `counts(haystacks, out)`                            | One pointer-width count per haystack                     |
-| `find(haystacks, matches, offsets)`                 | One `(haystack, needle, offset, length)` row per match ¹ |
+| `search(haystacks, matches, offsets)`               | One `(haystack, needle, offset, length)` row per match ¹ |
 | `replace(haystacks, replacements, target, offsets)` | The rewritten haystacks, in one target buffer ¹          |
 | `bm25_scores(haystacks, needle_weights, out, ...)`  | One 32-bit score per haystack ²                          |
 
 > ¹ Plus one boundary per haystack, in `offsets`.
 > ² The vocabulary is the query.
 
-A capacity too small is not an error for `find` or `replace`: the leading matches or bytes are written, and the boundaries are filled either way, their last the total after the cover, which is what sizes the next call.
+A capacity too small is not an error for `search` or `replace`: the leading matches or bytes are written, and the boundaries are filled either way, their last the total after the cover, which is what sizes the next call.
 Passing `None` for `matches` or `target` makes the call a pure size query.
 Every verb takes a keyword-only `workspace=` of at least `engine.workspace(haystacks_count, haystacks_bytes).device.smallest_bytes`, one size for every verb, and allocates its own when given none.
-`counts`, `find` and `replace` also take `overflow=`, one pointer-width word receiving the matches a device round found past `matches_budget`, zero when all fit.
+`counts`, `search` and `replace` also take `overflow=`, one pointer-width word receiving the matches a device round found past `matches_budget`, zero when all fit.
 A nonzero overflow leaves the counts and boundaries undefined, so without an `overflow=` word the call raises `RuntimeError` instead, while a host engine has no budget and never overflows.
 
 ```python
@@ -686,7 +686,7 @@ assert counts[0] + counts[1] == 7
 
 matches = memoryview(bytearray(8 * 4 * 8)).cast("Q", (8, 4))
 offsets = memoryview(bytearray(3 * 8)).cast("Q")
-engine.find(haystacks, matches, offsets)
+engine.search(haystacks, matches, offsets)
 
 cover = sz.SubstringsEngine(sz.Strings(["he", "she"]), overlap_policy="leftmost-longest")
 target = memoryview(bytearray(32))
@@ -724,7 +724,7 @@ Every verb then takes its own keyword-only `stream`, so one engine can be scored
 `SubstringsEngine` keeps its round state in each call's workspace, so its rounds may too, each with a workspace of its own.
 `RegexEngine` keeps its round state there as well, and on a device every call needs its `workspace=` of at least `engine.workspace(haystacks_count, haystacks_bytes).device.smallest_bytes` and an `overflow=` word, as sizing one would read the haystacks on the host.
 
-A device engine reads its inputs in place, so they come from `sz.Strings(texts).copy(gpu)`, and a host `Strings` raises `BufferError`, while a host engine reads a copy made for any capabilities.
+A device engine reads its inputs in place, so they come from `sz.Strings(texts).to_tape(gpu)`, and a host `Strings` raises `BufferError`, while a host engine reads a copy made for any capabilities.
 `sz.Stream.cpu(threads)` runs the batch verbs of a CPU engine on that many threads, or on every core for 0, and finishes before the verb returns.
 `sz.Stream.cuda(ordinal)`, beside `rocm` and `metal`, owns a stream on one device and serves every `stream=`.
 `sz.Stream.adopt_cuda(ordinal, handle)`, beside `adopt_rocm` and `adopt_metal`, wraps a `cudaStream_t` the caller keeps owning.
@@ -736,10 +736,10 @@ import stringzilla as sz
 gpu = sz.capabilities_enabled_cuda(0)
 stream = sz.Stream.cuda(0)
 engine = sz.LevenshteinEngine(sz.Strings(["kitten", "saturday"]), capabilities=gpu, stream=stream)
-candidates = sz.Strings(["sitting", "sunday"]).copy(gpu, stream=stream)
-scores = sz.copy(2 * 2 * 8, gpu, memory=sz.MemoryKind.PINNED, stream=stream)
+candidates = sz.Strings(["sitting", "sunday"]).to_tape(gpu, stream=stream)
+scores = sz.memory_copy(2 * 2 * 8, gpu, memory=sz.MemoryKind.PINNED, stream=stream)
 engine.distances(candidates, memoryview(scores).cast("Q", (2, 2)), stream=stream)  # scratch is device memory
-sz.synchronize(gpu, stream)  # before `scores` is read or `candidates` dropped
+sz.stream_synchronize(gpu, stream)  # before `scores` is read or `candidates` dropped
 ```
 
 A device round enqueues and returns, so its `out` buffer has to be memory the device reaches, has to outlive the launch, and must not be read before the caller joins the stream.
@@ -752,9 +752,9 @@ A CPU engine has always finished writing by the time it answers.
 
 Every workspace query returns a `Workspace` of two `WorkspaceShape` parts: `host`, pages the calling thread reads and writes without waiting for the stream, and `device`, memory where the stream computes.
 Scratch is device memory, so a verb given no `workspace=` allocates its own there.
-Results the host reads are pinned: on a GPU mask, `Strings.translate`, `escape`, `unescape` and `normalize` allocate their output tape in that vendor's pinned memory, and `SHA256s` keeps its lanes there.
-Pinned memory is the default of `copy` and `Strings.copy`, scratch is device memory, and unified memory comes only from `memory=sz.MemoryKind.UNIFIED`.
-`sz.copy(buffer, capabilities, *, memory=sz.MemoryKind.PINNED, out=None, stream=None)` copies any buffer into a new block and returns a writable `sz.Buffer`, freed with it.
+Results the host reads are pinned: on a GPU mask, `Strings.translate`, `escape`, `unescape` and `normalize` allocate their output tape in that vendor's pinned memory, and `SHA256Multistate` keeps its lanes there.
+Pinned memory is the default of `memory_copy` and `Strings.to_tape`, scratch is device memory, and unified memory comes only from `memory=sz.MemoryKind.UNIFIED`.
+`sz.memory_copy(buffer, capabilities, *, memory=sz.MemoryKind.PINNED, out=None, stream=None)` copies any buffer into a new block and returns a writable `sz.Buffer`, freed with it.
 `memory=` picks the block by its `sz.MemoryKind`: `PINNED`, host memory the device reads and copies without staging, `DEVICE`, memory only the device addresses, or `UNIFIED`, memory both address, whose pages migrate to whichever side touches them.
 Anything else but `None`, a string included, raises `TypeError`.
 A byte count in place of the buffer makes a new block, zeroed unless only the device reaches it, and `out=` copies into an existing `sz.Buffer` and returns it instead.
@@ -764,7 +764,7 @@ A copy on CPU capabilities is a host `memcpy`, so it raises `ValueError` for suc
 On Metal every block is shared memory the host reads.
 Pinned and unified blocks need no stream to allocate, while a `DEVICE` block and every copy on a GPU need one and raise `RuntimeError` without it.
 A new `DEVICE` block starts in the order of its stream, so synchronize that stream before another one touches it.
-`Strings.copy(capabilities, *, memory=sz.MemoryKind.PINNED, stream=None)` takes `PINNED` or `UNIFIED`, as the host reads every `Strings`.
+`Strings.to_tape(capabilities, *, memory=sz.MemoryKind.PINNED, stream=None)` takes `PINNED` or `UNIFIED`, as the host reads every `Strings`.
 For CPU capabilities every block sits on the host heap, so a host engine reads it like any other buffer.
 Metal memory never crosses libraries, as NumKong and StringZilla each keep their own registry of the blocks their allocators make.
 So a block from a NumKong copy is unreachable for a StringZilla Metal engine, and a StringZilla block for a NumKong one.
@@ -772,11 +772,11 @@ So a block from a NumKong copy is unreachable for a StringZilla Metal engine, an
 ## Unicode Segmentation
 
 `String`, along with the matching module-level functions, exposes lazy iterators over Unicode boundaries.
-Each yields `String` views into the original buffer, so segmentation stays allocation-free, except `utf8_codepoints`, which yields `int` code points.
+Each yields `String` views into the original buffer, so segmentation stays allocation-free, except `utf8_runes`, which yields `int` code points.
 
 | Method / function ¹      | Standard                         | Yields                                |
 | :----------------------- | :------------------------------- | :------------------------------------ |
-| `utf8_codepoints`        | scalar values                    | `int` code points ²                   |
+| `utf8_runes`             | scalar values                    | `int` code points ²                   |
 | `utf8_graphemes`         | UAX-29 grapheme clusters         | user-perceived characters ³           |
 | `utf8_wordbreaks`        | UAX-29 word boundaries           | all UAX-29 word segments ⁴            |
 | `utf8_sentences`         | UAX-29 sentence boundaries       | sentences                             |
@@ -803,7 +803,7 @@ The iterators take no `capabilities=`, since a refill has no call to take it fro
 ```python
 import stringzilla as sz
 
-assert list(sz.utf8_codepoints("AB")) == [65, 66]
+assert list(sz.utf8_runes("AB")) == [65, 66]
 assert [str(g) for g in sz.String("a👍🏽b").utf8_graphemes()] == ["a", "👍🏽", "b"]
 [str(w) for w in sz.utf8_wordbreaks("Hi, world")]    # all UAX-29 segments
 assert sum(1 for _ in sz.String("first\nsecond\nthird").utf8_split_newlines()) == 3
@@ -834,7 +834,7 @@ These apply Unicode case folding, correctly handling one-to-many expansions such
 - `utf8_uncased_matches(haystack, needle, include_overlapping=False)` — iterate over all uncased matches, yielding each matched region as a `String` view whose length may differ from `needle` due to folding expansions; an empty `needle` matches at every codepoint boundary, the end included.
 
 Pass `validate=True` to validate UTF-8 before processing.
-`utf8_uncased_fold` and `utf8_normalize` also take `out=`, `capabilities=` and `stream=`: they write into `out` and return the written length, and a GPU mask reads a memoryview of `sz.copy` and writes into an `out` from it.
+`utf8_uncased_fold` and `utf8_normalize` also take `out=`, `capabilities=` and `stream=`: they write into `out` and return the written length, and a GPU mask reads a memoryview of `sz.memory_copy` and writes into an `out` from it.
 
 ```python
 import stringzilla as sz
@@ -877,7 +877,7 @@ The producers report capabilities for the CPU, or for one GPU by its runtime's o
 - `sz.count_devices_cuda()` — the number of CUDA devices, zero when none answers, as when this build lacks its kernels; an ordinal past the last device raises `ValueError`.
 - `sz.configure_thread_cpu(capabilities)` — prepare the calling thread for the kernels of `capabilities`; call it on every thread that runs kernels.
 - `sz.Stream.cuda(ordinal)`, `sz.Stream.adopt_cuda(ordinal, handle)` — open a stream on one device or wrap a `cudaStream_t` the caller keeps owning, freed with the object.
-- `sz.synchronize(capabilities, stream=None)` — wait for everything queued on one stream of the vendor `capabilities` names; a no-op on the CPU.
+- `sz.stream_synchronize(capabilities, stream=None)` — wait for everything queued on one stream of the vendor `capabilities` names; a no-op on the CPU.
 
 ROCm and Metal have the same `_rocm` and `_metal` producers.
 Every function that runs kernels also takes a keyword-only `capabilities=`, narrowing that one call and leaving every other call alone.

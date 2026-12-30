@@ -9,7 +9,7 @@ from std.ffi import c_int
 
 from stringzilla.devices import Stream
 from stringzilla.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Output,
@@ -22,7 +22,7 @@ from stringzilla.types import (
 )
 
 comptime UTF8LinebreaksKernel = def(
-    Input, Size, Output, Size, Pointer[Size, MutAnyOrigin], Capabilities, StreamHandle
+    Input, Size, Output, Size, Pointer[Size, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The text, its length, the length of each segment, their capacity, and their count."""
 

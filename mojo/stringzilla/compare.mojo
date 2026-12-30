@@ -8,15 +8,15 @@ Date: December 28, 2026
 from std.ffi import c_int
 
 from stringzilla.devices import Stream
-from stringzilla.types import Capabilities, Error, Input, Ordering, Size, StreamHandle, StringView, _check, _slot
+from stringzilla.types import Capability, Error, Input, Ordering, Size, StreamHandle, StringView, _check, _slot
 
-comptime EqualKernel = def(Input, Input, Size, Pointer[c_int, MutAnyOrigin], Capabilities, StreamHandle) thin abi(
+comptime EqualKernel = def(Input, Input, Size, Pointer[c_int, MutAnyOrigin], Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """Two strings of one length, that length, and whether they match."""
 
 comptime OrderKernel = def(
-    Input, Size, Input, Size, Pointer[Ordering, MutAnyOrigin], Capabilities, StreamHandle
+    Input, Size, Input, Size, Pointer[Ordering, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """Two strings with their lengths, and which comes first."""
 

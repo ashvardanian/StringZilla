@@ -88,7 +88,7 @@ void test_cross_arm64() {
     constexpr substrings_tier_t substrings_neon {
         .init = sz_substrings_engine_init_neon,
         .counts = sz_substrings_counts_neon,
-        .find = sz_substrings_find_neon,
+        .search = sz_substrings_search_neon,
         .replace = sz_substrings_replace_neon,
         .bm25_scores = sz_substrings_bm25_scores_neon,
         .workspace = sz_substrings_workspace_neon,
@@ -101,7 +101,7 @@ void test_cross_arm64() {
         .init = sz_regex_engine_init_neon,
         .workspace = sz_regex_workspace_neon,
         .counts = sz_regex_counts_neon,
-        .find = sz_regex_find_neon,
+        .search = sz_regex_search_neon,
         .contains = sz_regex_contains_neon,
     };
     run_test_case("check_regex_unit_(regex_neon)", neon, [&] { check_regex_unit_(regex_neon); });
@@ -112,7 +112,7 @@ void test_cross_arm64() {
         .init = sz_subdocuments_engine_init_neon,
         .workspace = sz_subdocuments_workspace_neon,
         .counts = sz_subdocuments_counts_neon,
-        .find = sz_subdocuments_find_neon,
+        .search = sz_subdocuments_search_neon,
         .contains = sz_subdocuments_contains_neon,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_neon)", neon,
@@ -351,7 +351,7 @@ void test_cross_arm64() {
     constexpr substrings_tier_t substrings_sve2 {
         .init = sz_substrings_engine_init_sve2,
         .counts = sz_substrings_counts_sve2,
-        .find = sz_substrings_find_sve2,
+        .search = sz_substrings_search_sve2,
         .replace = sz_substrings_replace_sve2,
         .bm25_scores = sz_substrings_bm25_scores_sve2,
         .workspace = sz_substrings_workspace_sve2,
@@ -364,7 +364,7 @@ void test_cross_arm64() {
         .init = sz_subdocuments_engine_init_sve2,
         .workspace = sz_subdocuments_workspace_sve2,
         .counts = sz_subdocuments_counts_sve2,
-        .find = sz_subdocuments_find_sve2,
+        .search = sz_subdocuments_search_sve2,
         .contains = sz_subdocuments_contains_sve2,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_sve2)", sve2,

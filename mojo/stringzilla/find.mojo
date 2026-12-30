@@ -11,7 +11,7 @@ from std.os import abort
 from stringzilla.devices import Stream
 from stringzilla.types import (
     Byteset,
-    Capabilities,
+    Capability,
     Error,
     Input,
     Size,
@@ -26,23 +26,23 @@ from stringzilla.types import (
 
 # region Signatures
 
-comptime FindByteKernel = def(Input, Size, Input, Pointer[Int, MutAnyOrigin], Capabilities, StreamHandle) thin abi(
+comptime FindByteKernel = def(Input, Size, Input, Pointer[Int, MutAnyOrigin], Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The haystack, its length, the byte, and the address of the match or zero."""
 
-comptime FindKernel = def(Input, Size, Input, Size, Pointer[Int, MutAnyOrigin], Capabilities, StreamHandle) thin abi(
+comptime FindKernel = def(Input, Size, Input, Size, Pointer[Int, MutAnyOrigin], Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The haystack and the needle with their lengths, and the address of the match or zero."""
 
-comptime FindBytesetKernel = def(Input, Size, Input, Pointer[Int, MutAnyOrigin], Capabilities, StreamHandle) thin abi(
+comptime FindBytesetKernel = def(Input, Size, Input, Pointer[Int, MutAnyOrigin], Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The haystack, its length, the set, and the address of the match or zero."""
 
 comptime FindStringsKernel = def(
-    Input, Optional[Input], Size, Input, Size, Pointer[Size, MutAnyOrigin], Capabilities, StreamHandle
+    Input, Optional[Input], Size, Input, Size, Pointer[Size, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The strings, their order, how many to search, the needle with its length, and an offset per string."""
 
@@ -120,12 +120,12 @@ def rfind(haystack: StringView[_], needle: StringView[_], stream: Stream[_]) rai
     return found - Int(haystack._start)
 
 
-def find(haystack: StringView[_], character: UInt8, stream: Stream[_], *, skip: Int = 0) raises Error -> Optional[Int]:
+def find_byte(haystack: StringView[_], needle: UInt8, stream: Stream[_], *, skip: Int = 0) raises Error -> Optional[Int]:
     """Finds the first byte of one value. Calls `sz_find_byte_best`.
 
     Args:
         haystack: Where to search.
-        character: Its value.
+        needle: Its value.
         stream: Where to compute.
         skip: Bytes to pass over at the start.
 
@@ -140,9 +140,7 @@ def find(haystack: StringView[_], character: UInt8, stream: Stream[_], *, skip: 
     _check(
         stream.library()
         .symbols()
-        .find_byte(
-            rest._input(), len(rest), _input_slot(character), _slot(found), stream.capabilities(), stream.handle()
-        ),
+        .find_byte(rest._input(), len(rest), _input_slot(needle), _slot(found), stream.capabilities(), stream.handle()),
         "sz_find_byte",
     )
     if found == 0:
@@ -150,12 +148,12 @@ def find(haystack: StringView[_], character: UInt8, stream: Stream[_], *, skip: 
     return found - Int(haystack._start)
 
 
-def rfind(haystack: StringView[_], character: UInt8, stream: Stream[_]) raises Error -> Optional[Int]:
+def rfind_byte(haystack: StringView[_], needle: UInt8, stream: Stream[_]) raises Error -> Optional[Int]:
     """Finds the last byte of one value. Calls `sz_rfind_byte_best`.
 
     Args:
         haystack: Where to search.
-        character: Its value.
+        needle: Its value.
         stream: Where to compute.
 
     Returns:
@@ -168,7 +166,7 @@ def rfind(haystack: StringView[_], character: UInt8, stream: Stream[_]) raises E
         .rfind_byte(
             haystack._input(),
             len(haystack),
-            _input_slot(character),
+            _input_slot(needle),
             _slot(found),
             stream.capabilities(),
             stream.handle(),
@@ -180,14 +178,14 @@ def rfind(haystack: StringView[_], character: UInt8, stream: Stream[_]) raises E
     return found - Int(haystack._start)
 
 
-def find_first_of(
-    haystack: StringView[_], set: Byteset, stream: Stream[_], *, skip: Int = 0
+def find_byteset(
+    haystack: StringView[_], byteset: Byteset, stream: Stream[_], *, skip: Int = 0
 ) raises Error -> Optional[Int]:
     """Finds the first byte of a set. Calls `sz_find_byteset_best`.
 
     Args:
         haystack: Where to search.
-        set: The values it may have.
+        byteset: The values it may have.
         stream: Where to compute.
         skip: Bytes to pass over at the start.
 
@@ -202,7 +200,9 @@ def find_first_of(
     _check(
         stream.library()
         .symbols()
-        .find_byteset(rest._input(), len(rest), _input_slot(set), _slot(found), stream.capabilities(), stream.handle()),
+        .find_byteset(
+            rest._input(), len(rest), _input_slot(byteset), _slot(found), stream.capabilities(), stream.handle()
+        ),
         "sz_find_byteset",
     )
     if found == 0:
@@ -210,14 +210,14 @@ def find_first_of(
     return found - Int(haystack._start)
 
 
-def find_last_of(
-    haystack: StringView[_], set: Byteset, stream: Stream[_], *, until: Int = Int.max
+def rfind_byteset(
+    haystack: StringView[_], byteset: Byteset, stream: Stream[_], *, until: Int = Int.max
 ) raises Error -> Optional[Int]:
     """Finds the last byte of a set. Calls `sz_rfind_byteset_best`.
 
     Args:
         haystack: Where to search.
-        set: The values it may have.
+        byteset: The values it may have.
         stream: Where to compute.
         until: The last offset to consider.
 
@@ -233,7 +233,7 @@ def find_last_of(
         .rfind_byteset(
             haystack._input(),
             until + 1 if until < len(haystack) else len(haystack),
-            _input_slot(set),
+            _input_slot(byteset),
             _slot(found),
             stream.capabilities(),
             stream.handle(),
@@ -245,7 +245,7 @@ def find_last_of(
     return found - Int(haystack._start)
 
 
-def find(
+def find_strings(
     strings: StringsView[_], needle: StringView[_], positions: Span[mut=True, Int, _], stream: Stream[_]
 ) raises Error:
     """Finds a substring in every string, like a `LIKE '%needle%'` filter over a column. Calls `sz_find_strings_best`.
@@ -283,7 +283,7 @@ def find(
 
 
 @fieldwise_init
-struct FindSplits[origin: ImmOrigin, vendor: Capabilities, stream_origin: ImmOrigin](IterableOwned, Iterator, Movable):
+struct FindSplits[origin: ImmOrigin, vendor: Capability, stream_origin: ImmOrigin](IterableOwned, Iterator, Movable):
     """The parts of a text between the bytes of a set, found as they are asked for and copied nowhere.
 
     Parameters:
@@ -325,17 +325,17 @@ struct FindSplits[origin: ImmOrigin, vendor: Capabilities, stream_origin: ImmOri
         var separator = self._separator.value()
         self._rest = rest[separator + 1 :]
         try:
-            self._separator = find_first_of(rest[separator + 1 :], self._set, self._stream[])
+            self._separator = find_byteset(rest[separator + 1 :], self._set, self._stream[])
         except:
-            abort("the capabilities `split` searched with lost their kernel")
+            abort("the capabilities `split_byteset` searched with lost their kernel")
         return rest[:separator]
 
 
-def split[
-    origin: ImmOrigin, vendor: Capabilities, stream_origin: ImmOrigin, //
-](
-    haystack: StringView[origin], characters: Byteset, ref[stream_origin] stream: Stream[vendor]
-) raises Error -> FindSplits[origin, vendor, stream_origin]:
+def split_byteset[
+    origin: ImmOrigin, vendor: Capability, stream_origin: ImmOrigin, //
+](haystack: StringView[origin], byteset: Byteset, ref[stream_origin] stream: Stream[vendor]) raises Error -> FindSplits[
+    origin, vendor, stream_origin
+]:
     """Splits a text at every byte of a set, lazily and without a copy. Calls `sz_find_byteset_best` once per part.
 
     Neighbouring separators leave an empty part between them, and so does one at either end of the text.
@@ -347,7 +347,7 @@ def split[
 
     Args:
         haystack: The text.
-        characters: The separators, each one byte, like `Byteset("\\n")`.
+        byteset: The separators, each one byte, like `Byteset("\\n")`.
         stream: Where to compute.
 
     Returns:
@@ -355,8 +355,8 @@ def split[
     """
     return FindSplits[origin, vendor, stream_origin](
         _rest=haystack.as_bytes(),
-        _set=characters,
-        _separator=find_first_of(haystack, characters, stream),
+        _set=byteset,
+        _separator=find_byteset(haystack, byteset, stream),
         _stream=Pointer(to=stream),
     )
 

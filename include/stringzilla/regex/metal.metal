@@ -112,7 +112,7 @@ constant uint sz_regex_look_text_start_metal_k = 1, sz_regex_look_text_end_metal
 constant uint sz_regex_flow_positions_metal_k = 0, sz_regex_flow_behind_metal_k = 1, sz_regex_flow_ahead_metal_k = 2;
 
 /** What a call writes, as @c sz_regex_verb_metal_t numbers it. */
-constant ulong sz_regex_finding_metal_k = 0, sz_regex_counting_metal_k = 1, sz_regex_replacing_metal_k = 2,
+constant ulong sz_regex_searching_metal_k = 0, sz_regex_counting_metal_k = 1, sz_regex_replacing_metal_k = 2,
                sz_regex_extracting_metal_k = 3, sz_regex_containing_metal_k = 4;
 
 /** How a walk reads its text, a byte at a time or by the folds of whole units, as
@@ -749,7 +749,7 @@ inline void sz_regex_boundary_store_metal_(constant sz_regex_arguments_metal_t &
     if (arguments.verb == sz_regex_counting_metal_k) {
         if (index) counts[(index - 1) * arguments.counts_stride] = value;
     }
-    else if (arguments.verb == sz_regex_finding_metal_k) matches_offsets[index] = value;
+    else if (arguments.verb == sz_regex_searching_metal_k) matches_offsets[index] = value;
 }
 
 /**
@@ -3802,7 +3802,7 @@ kernel void sz_regex_sweep_metal_kernel_(device uchar *scratch [[buffer(1)]],
             if (storing && arguments.verb == sz_regex_containing_metal_k && haystack_index != marked)
                 sz_regex_contained_set_metal_(arguments, round.carry, (device uchar *)counts, marked = haystack_index);
             uint const pattern = result.pattern & ((1u << sz_regex_pattern_bits_metal_k) - 1);
-            if (storing && arguments.verb == sz_regex_finding_metal_k && base + kept < arguments.matches_capacity)
+            if (storing && arguments.verb == sz_regex_searching_metal_k && base + kept < arguments.matches_capacity)
                 matches[base + kept] = {haystack_index, pattern, mark - haystack.first, result.end - mark};
             if (!storing) round.kept[index] = 1, kept_pattern += pattern == arguments.pattern_index;
             last_start = mark, last_end = result.end, ++kept;

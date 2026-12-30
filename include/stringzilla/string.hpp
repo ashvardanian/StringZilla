@@ -551,13 +551,13 @@ class string_slice {
     template <typename... arguments_types_>
     void rpartition(arguments_types_ &&...) const = delete; // sz::rpartition(text, pattern)
     template <typename... arguments_types_>
-    void find_first_of(arguments_types_ &&...) const = delete; // sz::find_first_of(text, set)
+    void find_byteset(arguments_types_ &&...) const = delete; // sz::find_byteset(text, set)
     template <typename... arguments_types_>
-    void find_first_not_of(arguments_types_ &&...) const = delete; // sz::find_first_not_of(text, set)
+    void find_not_byteset(arguments_types_ &&...) const = delete; // sz::find_not_byteset(text, set)
     template <typename... arguments_types_>
-    void find_last_of(arguments_types_ &&...) const = delete; // sz::find_last_of(text, set)
+    void rfind_byteset(arguments_types_ &&...) const = delete; // sz::rfind_byteset(text, set)
     template <typename... arguments_types_>
-    void find_last_not_of(arguments_types_ &&...) const = delete; // sz::find_last_not_of(text, set)
+    void rfind_not_byteset(arguments_types_ &&...) const = delete; // sz::rfind_not_byteset(text, set)
     template <typename... arguments_types_>
     void contains_only(arguments_types_ &&...) const = delete; // sz::contains_only(text, set)
     template <typename... arguments_types_>
@@ -591,7 +591,7 @@ class string_slice {
     template <typename... arguments_types_>
     void rsplit(arguments_types_ &&...) const = delete; // sz::rsplit(text, delimiter)
     template <typename... arguments_types_>
-    void splitlines(arguments_types_ &&...) const = delete; // sz::split_characters(text, newlines_set())
+    void splitlines(arguments_types_ &&...) const = delete; // sz::split_byteset(text, newlines_set())
     template <typename... arguments_types_>
     void hash(arguments_types_ &&...) const = delete; // sz::hash(text)
     template <typename... arguments_types_>
@@ -1519,13 +1519,13 @@ class string {
     template <typename... arguments_types_>
     void rpartition(arguments_types_ &&...) const = delete; // sz::rpartition(text, pattern)
     template <typename... arguments_types_>
-    void find_first_of(arguments_types_ &&...) const = delete; // sz::find_first_of(text, set)
+    void find_byteset(arguments_types_ &&...) const = delete; // sz::find_byteset(text, set)
     template <typename... arguments_types_>
-    void find_first_not_of(arguments_types_ &&...) const = delete; // sz::find_first_not_of(text, set)
+    void find_not_byteset(arguments_types_ &&...) const = delete; // sz::find_not_byteset(text, set)
     template <typename... arguments_types_>
-    void find_last_of(arguments_types_ &&...) const = delete; // sz::find_last_of(text, set)
+    void rfind_byteset(arguments_types_ &&...) const = delete; // sz::rfind_byteset(text, set)
     template <typename... arguments_types_>
-    void find_last_not_of(arguments_types_ &&...) const = delete; // sz::find_last_not_of(text, set)
+    void rfind_not_byteset(arguments_types_ &&...) const = delete; // sz::rfind_not_byteset(text, set)
     template <typename... arguments_types_>
     void contains_only(arguments_types_ &&...) const = delete; // sz::contains_only(text, set)
     template <typename... arguments_types_>
@@ -1559,7 +1559,7 @@ class string {
     template <typename... arguments_types_>
     void rsplit(arguments_types_ &&...) const = delete; // sz::rsplit(text, delimiter)
     template <typename... arguments_types_>
-    void splitlines(arguments_types_ &&...) const = delete; // sz::split_characters(text, newlines_set())
+    void splitlines(arguments_types_ &&...) const = delete; // sz::split_byteset(text, newlines_set())
     template <typename... arguments_types_>
     void hash(arguments_types_ &&...) const = delete; // sz::hash(text)
     template <typename... arguments_types_>
@@ -1607,7 +1607,7 @@ class string {
     template <typename... arguments_types_>
     void fill_random(arguments_types_ &&...) const = delete; // sz::fill_random(text.span(), nonce)
     template <typename... arguments_types_>
-    void lookup(arguments_types_ &&...) const = delete; // sz::lookup(text.span(), table)
+    void lookup(arguments_types_ &&...) const = delete; // sz::strings_lookup(text.span(), table)
     template <typename... arguments_types_>
     void utf8_uncased_fold(arguments_types_ &&...) const = delete; // sz::utf8_uncased_fold(text)
     template <typename... arguments_types_>

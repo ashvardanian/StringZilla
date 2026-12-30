@@ -99,8 +99,8 @@ void bench_substrings_slice(environment_t const &env, corpus_t const &corpus, su
         std::string const cover = substrings_cover(vocabulary, policy);
         print(bench_unary(env, corpus, "sz_substrings_counts" + cover,
                           substrings_counts_from_sz {sz_substrings_counts, engine, staged, staged.haystacks()}));
-        print(bench_unary(env, corpus, "sz_substrings_find" + cover,
-                          substrings_find_from_sz {sz_substrings_find, engine, staged, staged.haystacks()}));
+        print(bench_unary(env, corpus, "sz_substrings_search" + cover,
+                          substrings_search_from_sz {sz_substrings_search, engine, staged, staged.haystacks()}));
     }
     for (sz_substrings_overlap_policy_t const policy : substrings_leftmost_policies_k) {
         substrings_prepared_t engine = compiled_substrings(dictionary, policy, substrings_engine_init_cpu_, allocator);

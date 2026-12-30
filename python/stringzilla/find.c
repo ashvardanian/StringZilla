@@ -11,20 +11,20 @@ typedef sz_status_t (*sz_py_finder_t)(sz_cptr_t haystack, sz_size_t haystack_len
                                       sz_size_t needle_length, sz_cptr_t *match, sz_capability_t capabilities,
                                       sz_stream_t stream);
 
-/** Finds the first byte of @p haystack present in @p needle, as @c sz_find_byte_from does. */
-static sz_status_t sz_py_find_byte_from_(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
-                                         sz_size_t needle_length, sz_cptr_t *match, sz_capability_t capabilities,
-                                         sz_stream_t stream) {
+/** Finds the first byte of @p haystack present in @p needle, the bytes of a set. */
+static sz_status_t sz_py_find_byteset_(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
+                                       sz_size_t needle_length, sz_cptr_t *match, sz_capability_t capabilities,
+                                       sz_stream_t stream) {
     sz_byteset_t set;
     sz_byteset_init(&set);
     for (; needle_length; ++needle, --needle_length) sz_byteset_add(&set, *needle);
     return sz_find_byteset_best(haystack, haystack_length, &set, match, capabilities, stream);
 }
 
-/** Finds the first byte of @p haystack absent from @p needle, as @c sz_find_byte_not_from does. */
-static sz_status_t sz_py_find_byte_not_from_(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
-                                             sz_size_t needle_length, sz_cptr_t *match, sz_capability_t capabilities,
-                                             sz_stream_t stream) {
+/** Finds the first byte of @p haystack absent from @p needle, the bytes of a set. */
+static sz_status_t sz_py_find_not_byteset_(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
+                                           sz_size_t needle_length, sz_cptr_t *match, sz_capability_t capabilities,
+                                           sz_stream_t stream) {
     sz_byteset_t set;
     sz_byteset_init(&set);
     for (; needle_length; ++needle, --needle_length) sz_byteset_add(&set, *needle);
@@ -32,20 +32,20 @@ static sz_status_t sz_py_find_byte_not_from_(sz_cptr_t haystack, sz_size_t hayst
     return sz_find_byteset_best(haystack, haystack_length, &set, match, capabilities, stream);
 }
 
-/** Finds the last byte of @p haystack present in @p needle, as @c sz_rfind_byte_from does. */
-static sz_status_t sz_py_rfind_byte_from_(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
-                                          sz_size_t needle_length, sz_cptr_t *match, sz_capability_t capabilities,
-                                          sz_stream_t stream) {
+/** Finds the last byte of @p haystack present in @p needle, the bytes of a set. */
+static sz_status_t sz_py_rfind_byteset_(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
+                                        sz_size_t needle_length, sz_cptr_t *match, sz_capability_t capabilities,
+                                        sz_stream_t stream) {
     sz_byteset_t set;
     sz_byteset_init(&set);
     for (; needle_length; ++needle, --needle_length) sz_byteset_add(&set, *needle);
     return sz_rfind_byteset_best(haystack, haystack_length, &set, match, capabilities, stream);
 }
 
-/** Finds the last byte of @p haystack absent from @p needle, as @c sz_rfind_byte_not_from does. */
-static sz_status_t sz_py_rfind_byte_not_from_(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
-                                              sz_size_t needle_length, sz_cptr_t *match, sz_capability_t capabilities,
-                                              sz_stream_t stream) {
+/** Finds the last byte of @p haystack absent from @p needle, the bytes of a set. */
+static sz_status_t sz_py_rfind_not_byteset_(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
+                                            sz_size_t needle_length, sz_cptr_t *match, sz_capability_t capabilities,
+                                            sz_stream_t stream) {
     sz_byteset_t set;
     sz_byteset_init(&set);
     for (; needle_length; ++needle, --needle_length) sz_byteset_add(&set, *needle);
@@ -314,7 +314,8 @@ static int String_find_implementation_( //
     // Empty needle: match CPython `str.find`/`str.rfind`. A forward match sits at the window start, a
     // reverse match at its end; a degenerate window reports "not found" so that `start = index + 1`
     // scans terminate instead of looping on a clamped offset. Bytesets fall through to the finder,
-    // which already reports "no member" (`*_of`) or "every member" (`*_not_of`) for an empty set.
+    // which already reports "no member" for `*_byteset` or "every member" for `*_not_byteset`,
+    // given an empty set.
     if (needle.length == 0 && !needle_is_byteset) {
         *offset_out = window_valid
                           ? (Py_ssize_t)(is_reverse ? normalized_offset + normalized_length : normalized_offset)
@@ -853,7 +854,7 @@ PyObject *String_like_count(PyObject *self, PyObject *const *args, Py_ssize_t po
     return PyLong_FromSize_t(count);
 }
 
-char const doc_startswith[] =                                                                             //
+char const doc_starts_with[] =                                                                            //
     "Check if a string starts with a given prefix.\n"                                                     //
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
@@ -866,11 +867,11 @@ char const doc_startswith[] =                                                   
     "  bool: True if the string starts with the prefix, False otherwise.\n"                               //
     "\n"                                                                                                  //
     "Example:\n"                                                                                          //
-    "  >>> sz.String('hello').startswith('he')\n"                                                         //
+    "  >>> sz.String('hello').starts_with('he')\n"                                                        //
     "  True";
 
-PyObject *String_like_startswith(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                 PyObject *args_names_tuple) {
+PyObject *String_like_starts_with(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                  PyObject *args_names_tuple) {
     // Fast path variables
     PyObject *str_obj = NULL;
     PyObject *prefix_obj = NULL;
@@ -971,13 +972,13 @@ PyObject *String_like_startswith(PyObject *self, PyObject *const *args, Py_ssize
     sz_bool_t equal = sz_false_k; // Binary-safe, NUL-tolerant
     sz_status_t const status = sz_equal_best(str.start, prefix.start, prefix.length, &equal, capabilities, NULL);
     if (status != sz_success_k) {
-        sz_py_raise_status(status, "startswith()");
+        sz_py_raise_status(status, "starts_with()");
         return NULL;
     }
     return PyBool_FromLong(equal == sz_true_k);
 }
 
-char const doc_endswith[] =                                                                               //
+char const doc_ends_with[] =                                                                              //
     "Check if a string ends with a given suffix.\n"                                                       //
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
@@ -990,11 +991,11 @@ char const doc_endswith[] =                                                     
     "  bool: True if the string ends with the suffix, False otherwise.\n"                                 //
     "\n"                                                                                                  //
     "Example:\n"                                                                                          //
-    "  >>> sz.String('hello').endswith('lo')\n"                                                           //
+    "  >>> sz.String('hello').ends_with('lo')\n"                                                          //
     "  True";
 
-PyObject *String_like_endswith(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                               PyObject *args_names_tuple) {
+PyObject *String_like_ends_with(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                PyObject *args_names_tuple) {
     // Fast path variables
     PyObject *str_obj = NULL;
     PyObject *suffix_obj = NULL;
@@ -1096,126 +1097,126 @@ PyObject *String_like_endswith(PyObject *self, PyObject *const *args, Py_ssize_t
     sz_status_t const status = sz_equal_best(str.start + (str.length - suffix.length), suffix.start, suffix.length,
                                              &equal, capabilities, NULL);
     if (status != sz_success_k) {
-        sz_py_raise_status(status, "endswith()");
+        sz_py_raise_status(status, "ends_with()");
         return NULL;
     }
     return PyBool_FromLong(equal == sz_true_k);
 }
 
-char const doc_find_first_of[] =                                                                          //
-    "Find the index of the first occurrence of any character from another string.\n"                      //
+char const doc_find_byteset[] =                                                                           //
+    "Find the index of the first occurrence of any byte of a set.\n"                                      //
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
     "  text (String or str or bytes): The string object.\n"                                               //
-    "  chars (str): A string containing characters to search for.\n"                                      //
+    "  byteset (str): A string containing the bytes to search for.\n"                                     //
     "  start (int, optional): Starting index, defaulting to 0.\n"                                         //
     "  end (int, optional): Ending index, defaulting to the string length.\n"                             //
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
     "Returns:\n"                                                                                          //
-    "  int: Index of the first matching character, or -1 if none found.\n"                                //
+    "  int: Index of the first matching byte, or -1 if none found.\n"                                     //
     "\n"                                                                                                  //
     "Example:\n"                                                                                          //
-    "  >>> sz.String('hello').find_first_of('aeiou')\n"                                                   //
+    "  >>> sz.String('hello').find_byteset('aeiou')\n"                                                    //
     "  1";
 
-PyObject *String_like_find_first_of(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                    PyObject *args_names_tuple) {
-    Py_ssize_t signed_offset;
-    sz_string_view_t text;
-    sz_string_view_t separator;
-    if (!String_find_implementation_(self, args, positional_args_count, args_names_tuple, &sz_py_find_byte_from_,
-                                     sz_false_k, sz_true_k, &signed_offset, &text, &separator))
-        return NULL;
-    return PyLong_FromSsize_t(signed_offset);
-}
-
-char const doc_find_first_not_of[] =                                                                      //
-    "Find the index of the first character not in another string.\n"                                      //
-    "\n"                                                                                                  //
-    "Args:\n"                                                                                             //
-    "  text (String or str or bytes): The string object.\n"                                               //
-    "  chars (str): A string containing characters to exclude.\n"                                         //
-    "  start (int, optional): Starting index, defaulting to 0.\n"                                         //
-    "  end (int, optional): Ending index, defaulting to the string length.\n"                             //
-    "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
-    "Returns:\n"                                                                                          //
-    "  int: Index of the first non-matching character, or -1 if all match.\n"                             //
-    "\n"                                                                                                  //
-    "Example:\n"                                                                                          //
-    "  >>> sz.String('hello').find_first_not_of('he')\n"                                                  //
-    "  2";
-
-PyObject *String_like_find_first_not_of(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                        PyObject *args_names_tuple) {
-    Py_ssize_t signed_offset;
-    sz_string_view_t text;
-    sz_string_view_t separator;
-    if (!String_find_implementation_(self, args, positional_args_count, args_names_tuple, &sz_py_find_byte_not_from_,
-                                     sz_false_k, sz_true_k, &signed_offset, &text, &separator))
-        return NULL;
-    return PyLong_FromSsize_t(signed_offset);
-}
-
-char const doc_find_last_of[] =                                                                           //
-    "Find the index of the last occurrence of any character from another string.\n"                       //
-    "\n"                                                                                                  //
-    "Args:\n"                                                                                             //
-    "  text (String or str or bytes): The string object.\n"                                               //
-    "  chars (str): A string containing characters to search for.\n"                                      //
-    "  start (int, optional): Starting index, defaulting to 0.\n"                                         //
-    "  end (int, optional): Ending index, defaulting to the string length.\n"                             //
-    "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
-    "Returns:\n"                                                                                          //
-    "  int: Index of the last matching character, or -1 if none found.\n"                                 //
-    "\n"                                                                                                  //
-    "Example:\n"                                                                                          //
-    "  >>> sz.String('hello').find_last_of('aeiou')\n"                                                    //
-    "  4";
-
-PyObject *String_like_find_last_of(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+PyObject *String_like_find_byteset(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                    PyObject *args_names_tuple) {
     Py_ssize_t signed_offset;
     sz_string_view_t text;
     sz_string_view_t separator;
-    if (!String_find_implementation_(self, args, positional_args_count, args_names_tuple, &sz_py_rfind_byte_from_,
+    if (!String_find_implementation_(self, args, positional_args_count, args_names_tuple, &sz_py_find_byteset_,
+                                     sz_false_k, sz_true_k, &signed_offset, &text, &separator))
+        return NULL;
+    return PyLong_FromSsize_t(signed_offset);
+}
+
+char const doc_find_not_byteset[] =                                                                       //
+    "Find the index of the first byte outside a set.\n"                                                   //
+    "\n"                                                                                                  //
+    "Args:\n"                                                                                             //
+    "  text (String or str or bytes): The string object.\n"                                               //
+    "  byteset (str): A string containing the bytes to exclude.\n"                                        //
+    "  start (int, optional): Starting index, defaulting to 0.\n"                                         //
+    "  end (int, optional): Ending index, defaulting to the string length.\n"                             //
+    "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
+    "Returns:\n"                                                                                          //
+    "  int: Index of the first non-matching byte, or -1 if all match.\n"                                  //
+    "\n"                                                                                                  //
+    "Example:\n"                                                                                          //
+    "  >>> sz.String('hello').find_not_byteset('he')\n"                                                   //
+    "  2";
+
+PyObject *String_like_find_not_byteset(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                       PyObject *args_names_tuple) {
+    Py_ssize_t signed_offset;
+    sz_string_view_t text;
+    sz_string_view_t separator;
+    if (!String_find_implementation_(self, args, positional_args_count, args_names_tuple, &sz_py_find_not_byteset_,
+                                     sz_false_k, sz_true_k, &signed_offset, &text, &separator))
+        return NULL;
+    return PyLong_FromSsize_t(signed_offset);
+}
+
+char const doc_rfind_byteset[] =                                                                          //
+    "Find the index of the last occurrence of any byte of a set.\n"                                       //
+    "\n"                                                                                                  //
+    "Args:\n"                                                                                             //
+    "  text (String or str or bytes): The string object.\n"                                               //
+    "  byteset (str): A string containing the bytes to search for.\n"                                     //
+    "  start (int, optional): Starting index, defaulting to 0.\n"                                         //
+    "  end (int, optional): Ending index, defaulting to the string length.\n"                             //
+    "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
+    "Returns:\n"                                                                                          //
+    "  int: Index of the last matching byte, or -1 if none found.\n"                                      //
+    "\n"                                                                                                  //
+    "Example:\n"                                                                                          //
+    "  >>> sz.String('hello').rfind_byteset('aeiou')\n"                                                   //
+    "  4";
+
+PyObject *String_like_rfind_byteset(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                    PyObject *args_names_tuple) {
+    Py_ssize_t signed_offset;
+    sz_string_view_t text;
+    sz_string_view_t separator;
+    if (!String_find_implementation_(self, args, positional_args_count, args_names_tuple, &sz_py_rfind_byteset_,
                                      sz_true_k, sz_true_k, &signed_offset, &text, &separator))
         return NULL;
     return PyLong_FromSsize_t(signed_offset);
 }
 
-char const doc_find_last_not_of[] =                                                                       //
-    "Find the index of the last character not in another string.\n"                                       //
+char const doc_rfind_not_byteset[] =                                                                      //
+    "Find the index of the last byte outside a set.\n"                                                    //
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
     "  text (String or str or bytes): The string object.\n"                                               //
-    "  chars (str): A string containing characters to exclude.\n"                                         //
+    "  byteset (str): A string containing the bytes to exclude.\n"                                        //
     "  start (int, optional): Starting index, defaulting to 0.\n"                                         //
     "  end (int, optional): Ending index, defaulting to the string length.\n"                             //
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
     "Returns:\n"                                                                                          //
-    "  int: Index of the last non-matching character, or -1 if all match.\n"                              //
+    "  int: Index of the last non-matching byte, or -1 if all match.\n"                                   //
     "\n"                                                                                                  //
     "Example:\n"                                                                                          //
-    "  >>> sz.String('hello').find_last_not_of('lo')\n"                                                   //
+    "  >>> sz.String('hello').rfind_not_byteset('lo')\n"                                                  //
     "  1";
 
-PyObject *String_like_find_last_not_of(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                       PyObject *args_names_tuple) {
+PyObject *String_like_rfind_not_byteset(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                        PyObject *args_names_tuple) {
     Py_ssize_t signed_offset;
     sz_string_view_t text;
     sz_string_view_t separator;
-    if (!String_find_implementation_(self, args, positional_args_count, args_names_tuple, &sz_py_rfind_byte_not_from_,
+    if (!String_find_implementation_(self, args, positional_args_count, args_names_tuple, &sz_py_rfind_not_byteset_,
                                      sz_true_k, sz_true_k, &signed_offset, &text, &separator))
         return NULL;
     return PyLong_FromSsize_t(signed_offset);
 }
 
 char const doc_count_byteset[] =                                                                          //
-    "Count the occurrences of any character from a set of characters.\n"                                  //
+    "Count the occurrences of any byte of a set.\n"                                                       //
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
     "  text (String or str or bytes): The string object.\n"                                               //
-    "  chars (str): A string containing characters to count.\n"                                           //
+    "  byteset (str): A string containing the bytes to count.\n"                                          //
     "  start (int, optional): Starting index, defaulting to 0.\n"                                         //
     "  end (int, optional): Ending index, defaulting to the string length.\n"                             //
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
@@ -1240,7 +1241,7 @@ PyObject *String_like_count_byteset(PyObject *self, PyObject *const *args, Py_ss
     // Fast argument validation
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const total_args = positional_args_count + args_names_count;
-    Py_ssize_t const expected_min = is_member ? 1 : 2; // chars is required
+    Py_ssize_t const expected_min = is_member ? 1 : 2; // byteset is required
     Py_ssize_t const expected_max = expected_min + 2;  // + start + end
 
     if (total_args < expected_min || total_args > expected_max + 1) {
@@ -1294,9 +1295,9 @@ PyObject *String_like_count_byteset(PyObject *self, PyObject *const *args, Py_ss
                 }
                 haystack_obj = value;
             }
-            else if (PyUnicode_CompareWithASCIIString(key, "chars") == 0) {
+            else if (PyUnicode_CompareWithASCIIString(key, "byteset") == 0) {
                 if (needle_obj) {
-                    PyErr_SetString(PyExc_TypeError, "chars specified twice");
+                    PyErr_SetString(PyExc_TypeError, "byteset specified twice");
                     return NULL;
                 }
                 needle_obj = value;
@@ -1890,7 +1891,7 @@ char const doc_lstrip[] =                                                       
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
     "  text (String or str or bytes): The string object.\n"                                               //
-    "  chars (str, optional): Characters to remove, defaulting to whitespace.\n"                          //
+    "  byteset (str, optional): Bytes to remove, defaulting to whitespace.\n"                             //
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
     "Returns:\n"                                                                                          //
     "  String: A new string with leading characters removed.\n"                                           //
@@ -1911,7 +1912,7 @@ PyObject *String_like_lstrip(PyObject *self, PyObject *const *args, Py_ssize_t p
     }
 
     PyObject *text_obj = is_member ? self : args[0];
-    PyObject *chars_obj = positional_args_count > !is_member ? args[!is_member] : NULL;
+    PyObject *byteset_object = positional_args_count > !is_member ? args[!is_member] : NULL;
     PyObject *capabilities_object = NULL;
 
     if (args_names_tuple) {
@@ -1919,7 +1920,7 @@ PyObject *String_like_lstrip(PyObject *self, PyObject *const *args, Py_ssize_t p
         for (Py_ssize_t i = 0; i < args_names_count; ++i) {
             PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             PyObject *value = args[positional_args_count + i];
-            if (PyUnicode_CompareWithASCIIString(key, "chars") == 0 && !chars_obj) { chars_obj = value; }
+            if (PyUnicode_CompareWithASCIIString(key, "byteset") == 0 && !byteset_object) { byteset_object = value; }
             else if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 && !capabilities_object) {
                 capabilities_object = value;
             }
@@ -1933,7 +1934,7 @@ PyObject *String_like_lstrip(PyObject *self, PyObject *const *args, Py_ssize_t p
     if (sz_py_export_capabilities(capabilities_object, &capabilities) != 0) return NULL;
 
     sz_string_view_t text;
-    sz_string_view_t chars;
+    sz_string_view_t byteset;
 
     // Validate and convert text
     if (!sz_py_export_string_like(text_obj, &text.start, &text.length)) {
@@ -1941,23 +1942,23 @@ PyObject *String_like_lstrip(PyObject *self, PyObject *const *args, Py_ssize_t p
         return NULL;
     }
 
-    // Default to whitespace if chars is not provided
-    char const *default_chars = " \t\n\r\f\v";
-    if (chars_obj) {
-        if (!sz_py_export_string_like(chars_obj, &chars.start, &chars.length)) {
-            wrap_current_exception("The chars argument must be string-like");
+    // Default to whitespace if byteset is not provided
+    char const *default_byteset = " \t\n\r\f\v";
+    if (byteset_object) {
+        if (!sz_py_export_string_like(byteset_object, &byteset.start, &byteset.length)) {
+            wrap_current_exception("The byteset argument must be string-like");
             return NULL;
         }
     }
     else {
-        chars.start = default_chars;
-        chars.length = 6;
+        byteset.start = default_byteset;
+        byteset.length = 6;
     }
 
-    // Create byteset from chars
+    // Collect the bytes into a set
     sz_byteset_t set;
     sz_byteset_init(&set);
-    for (sz_size_t i = 0; i < chars.length; ++i) sz_byteset_add(&set, chars.start[i]);
+    for (sz_size_t i = 0; i < byteset.length; ++i) sz_byteset_add(&set, byteset.start[i]);
     sz_byteset_invert(&set);
 
     // Find first character not in the set (i.e., not to be stripped)
@@ -1993,7 +1994,7 @@ char const doc_rstrip[] =                                                       
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
     "  text (String or str or bytes): The string object.\n"                                               //
-    "  chars (str, optional): Characters to remove, defaulting to whitespace.\n"                          //
+    "  byteset (str, optional): Bytes to remove, defaulting to whitespace.\n"                             //
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
     "Returns:\n"                                                                                          //
     "  String: A new string with trailing characters removed.\n"                                          //
@@ -2014,7 +2015,7 @@ PyObject *String_like_rstrip(PyObject *self, PyObject *const *args, Py_ssize_t p
     }
 
     PyObject *text_obj = is_member ? self : args[0];
-    PyObject *chars_obj = positional_args_count > !is_member ? args[!is_member] : NULL;
+    PyObject *byteset_object = positional_args_count > !is_member ? args[!is_member] : NULL;
     PyObject *capabilities_object = NULL;
 
     if (args_names_tuple) {
@@ -2022,7 +2023,7 @@ PyObject *String_like_rstrip(PyObject *self, PyObject *const *args, Py_ssize_t p
         for (Py_ssize_t i = 0; i < args_names_count; ++i) {
             PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             PyObject *value = args[positional_args_count + i];
-            if (PyUnicode_CompareWithASCIIString(key, "chars") == 0 && !chars_obj) { chars_obj = value; }
+            if (PyUnicode_CompareWithASCIIString(key, "byteset") == 0 && !byteset_object) { byteset_object = value; }
             else if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 && !capabilities_object) {
                 capabilities_object = value;
             }
@@ -2036,7 +2037,7 @@ PyObject *String_like_rstrip(PyObject *self, PyObject *const *args, Py_ssize_t p
     if (sz_py_export_capabilities(capabilities_object, &capabilities) != 0) return NULL;
 
     sz_string_view_t text;
-    sz_string_view_t chars;
+    sz_string_view_t byteset;
 
     // Validate and convert text
     if (!sz_py_export_string_like(text_obj, &text.start, &text.length)) {
@@ -2044,23 +2045,23 @@ PyObject *String_like_rstrip(PyObject *self, PyObject *const *args, Py_ssize_t p
         return NULL;
     }
 
-    // Default to whitespace if chars is not provided
-    char const *default_chars = " \t\n\r\f\v";
-    if (chars_obj) {
-        if (!sz_py_export_string_like(chars_obj, &chars.start, &chars.length)) {
-            wrap_current_exception("The chars argument must be string-like");
+    // Default to whitespace if byteset is not provided
+    char const *default_byteset = " \t\n\r\f\v";
+    if (byteset_object) {
+        if (!sz_py_export_string_like(byteset_object, &byteset.start, &byteset.length)) {
+            wrap_current_exception("The byteset argument must be string-like");
             return NULL;
         }
     }
     else {
-        chars.start = default_chars;
-        chars.length = 6;
+        byteset.start = default_byteset;
+        byteset.length = 6;
     }
 
-    // Create byteset from chars
+    // Collect the bytes into a set
     sz_byteset_t set;
     sz_byteset_init(&set);
-    for (sz_size_t i = 0; i < chars.length; ++i) sz_byteset_add(&set, chars.start[i]);
+    for (sz_size_t i = 0; i < byteset.length; ++i) sz_byteset_add(&set, byteset.start[i]);
     sz_byteset_invert(&set);
 
     // Find last character not in the set (i.e., not to be stripped)
@@ -2096,7 +2097,7 @@ char const doc_strip[] =                                                        
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
     "  text (String or str or bytes): The string object.\n"                                               //
-    "  chars (str, optional): Characters to remove, defaulting to whitespace.\n"                          //
+    "  byteset (str, optional): Bytes to remove, defaulting to whitespace.\n"                             //
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
     "Returns:\n"                                                                                          //
     "  String: A new string with leading and trailing characters removed.\n"                              //
@@ -2117,7 +2118,7 @@ PyObject *String_like_strip(PyObject *self, PyObject *const *args, Py_ssize_t po
     }
 
     PyObject *text_obj = is_member ? self : args[0];
-    PyObject *chars_obj = positional_args_count > !is_member ? args[!is_member] : NULL;
+    PyObject *byteset_object = positional_args_count > !is_member ? args[!is_member] : NULL;
     PyObject *capabilities_object = NULL;
 
     if (args_names_tuple) {
@@ -2125,7 +2126,7 @@ PyObject *String_like_strip(PyObject *self, PyObject *const *args, Py_ssize_t po
         for (Py_ssize_t i = 0; i < args_names_count; ++i) {
             PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             PyObject *value = args[positional_args_count + i];
-            if (PyUnicode_CompareWithASCIIString(key, "chars") == 0 && !chars_obj) { chars_obj = value; }
+            if (PyUnicode_CompareWithASCIIString(key, "byteset") == 0 && !byteset_object) { byteset_object = value; }
             else if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 && !capabilities_object) {
                 capabilities_object = value;
             }
@@ -2139,7 +2140,7 @@ PyObject *String_like_strip(PyObject *self, PyObject *const *args, Py_ssize_t po
     if (sz_py_export_capabilities(capabilities_object, &capabilities) != 0) return NULL;
 
     sz_string_view_t text;
-    sz_string_view_t chars;
+    sz_string_view_t byteset;
 
     // Validate and convert text
     if (!sz_py_export_string_like(text_obj, &text.start, &text.length)) {
@@ -2147,23 +2148,23 @@ PyObject *String_like_strip(PyObject *self, PyObject *const *args, Py_ssize_t po
         return NULL;
     }
 
-    // Default to whitespace if chars is not provided
-    char const *default_chars = " \t\n\r\f\v";
-    if (chars_obj) {
-        if (!sz_py_export_string_like(chars_obj, &chars.start, &chars.length)) {
-            wrap_current_exception("The chars argument must be string-like");
+    // Default to whitespace if byteset is not provided
+    char const *default_byteset = " \t\n\r\f\v";
+    if (byteset_object) {
+        if (!sz_py_export_string_like(byteset_object, &byteset.start, &byteset.length)) {
+            wrap_current_exception("The byteset argument must be string-like");
             return NULL;
         }
     }
     else {
-        chars.start = default_chars;
-        chars.length = 6;
+        byteset.start = default_byteset;
+        byteset.length = 6;
     }
 
-    // Create byteset from chars
+    // Collect the bytes into a set
     sz_byteset_t set;
     sz_byteset_init(&set);
-    for (sz_size_t i = 0; i < chars.length; ++i) sz_byteset_add(&set, chars.start[i]);
+    for (sz_size_t i = 0; i < byteset.length; ++i) sz_byteset_add(&set, byteset.start[i]);
     sz_byteset_invert(&set);
 
     // Find first character not in the set (i.e., not to be stripped)

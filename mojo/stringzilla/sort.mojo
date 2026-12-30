@@ -9,7 +9,7 @@ from std.ffi import c_int
 
 from stringzilla.devices import Stream
 from stringzilla.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Size,
@@ -20,15 +20,15 @@ from stringzilla.types import (
     _require,
 )
 
-comptime SortOrderKernel = def(
-    Input, Size, c_int, Pointer[Size, MutAnyOrigin], Int, Capabilities, StreamHandle
-) thin abi("C") -> c_int
+comptime SortOrderKernel = def(Input, Size, c_int, Pointer[Size, MutAnyOrigin], Int, Capability, StreamHandle) thin abi(
+    "C"
+) -> c_int
 """The strings, how many leading places to fill, whether to reverse, the order, and the allocator."""
 
 
 @fieldwise_init
 struct SortDirection(Equatable, ImplicitlyCopyable, TrivialRegisterPassable):
-    """The order `argsort` arranges strings in."""
+    """The order `sort_order` arranges strings in."""
 
     var code: c_int
     """Whether C reverses the order."""
@@ -39,7 +39,7 @@ struct SortDirection(Equatable, ImplicitlyCopyable, TrivialRegisterPassable):
     """Largest first."""
 
 
-def argsort(
+def sort_order(
     strings: StringsView[_],
     order: Span[mut=True, Int, _],
     top_count: Int,
@@ -75,7 +75,7 @@ def argsort(
     )
 
 
-def argsort_utf8_uncased(
+def sort_uncased_order(
     strings: StringsView[_],
     order: Span[mut=True, Int, _],
     top_count: Int,

@@ -51,24 +51,23 @@ export interface MissingKernelError extends Error {
     code: "ERR_MISSING_KERNEL";
 }
 
-/** Where an uncased search matched: the byte `index`, -1 if not found, and the matched byte
+/** Where an uncased search matched: the byte `offset`, -1 if not found, and the matched byte
  *  `length`. */
-export interface FindResult {
-    index: number;
+export interface UTF8UncasedMatch {
+    offset: number;
     length: number;
 }
 
 /** Unicode normalization forms for `utf8Normalize` and `utf8FindDenormalized`. */
-export const Utf8NormalForm = Object.freeze({
+export const NormalForm = Object.freeze({
     NFD: 0,
     NFC: 1,
     NFKD: 2,
     NFKC: 3,
 } as const);
 
-/** One of the {@link Utf8NormalForm} constants. */
-export type Utf8NormalFormValue =
-    (typeof Utf8NormalForm)[keyof typeof Utf8NormalForm];
+/** One of the {@link NormalForm} constants. */
+export type NormalFormValue = (typeof NormalForm)[keyof typeof NormalForm];
 
 /** Returns `bytes`, or throws for anything but a `Uint8Array`, a `Buffer` included. */
 export function requireBytes(bytes: Uint8Array): Uint8Array {

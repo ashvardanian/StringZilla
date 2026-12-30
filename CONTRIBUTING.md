@@ -294,6 +294,38 @@ These rules are shared by every sibling library too, and hold in each language's
   Rust and Mojo types say `CUDAStream` and `SHA256`.
   Checked by `check_acronyms_capitalized`.
 
+## Shared Vocabulary
+
+Every SDK spells one concept with one name, in its own casing, and the pre-commit hook enforces each rule that names a check.
+
+- One concept, one name.
+  C says `sz_rfind_byteset_best`, Python, Rust and Mojo `rfind_byteset`, JavaScript, Java and Swift `rfindByteset`, Go and C# `RFindByteset`.
+  No SDK borrows a name from its language's library instead, like `indexOf`, `LastIndex`, `findFirst` or `find_first_of`.
+  Checked by `check_sdk_names_use_shared_words`.
+- `r` marks the reversed form.
+  It stands before the verb, as in `rfind`, `rfind_byte`, `rsplit`, `rpartition` and `rmatches`, and no name says `first` or `last`.
+- A set of bytes is a `byteset`.
+  Its complement is a `not_byteset`, as in `find_byteset`, `rfind_not_byteset`, `split_byteset` and `count_byteset`.
+- `find` is light and `search` is stateful.
+  `find` takes plain bytes, while `search` takes prepared state: a needle's metadata in `sz_utf8_uncased_search_best`, or an engine in `sz_substrings_search`, `sz_regex_search` and `sz_subdocuments_search`.
+  Checked by `check_engines_search_and_strings_find`.
+- Interface names stay.
+  A name an interface of the language demands keeps its spelling, like `Sum64` and `Write` in Go, `Dispose` in C#, `close` and `iterator` in Java, Python's dunder methods and Rust's standard traits.
+- The module tells shared names apart.
+  A name shared with a language's standard library is told apart by the module, as `Swift.Error` is, never by a prefix.
+  Checked by `check_sdk_names_use_shared_words`.
+- Constructors follow the language.
+  A thing that may fail to be made takes the form its SDK already has: a static `make` returning `expected` in C++, `new`, `new_in` and `new_on` in Rust, calling the type in Python, `init` with a label in Swift, a static `from` in JavaScript, `New<Type>` in Go and `__init__` in Mojo.
+  No method is named `new` or `new_in` outside Rust, and none `make` outside C++.
+  Checked by `check_sdk_names_use_shared_words`.
+- One base name, one signature.
+  A C function without a capability suffix shares its base name with a kernel family only as its dispatch point, like `sz_regex_search` beside `sz_regex_search_serial`.
+  Checked by `check_base_names_have_one_signature`.
+- A list of capabilities takes one line per architecture: `best` and `serial`, then x86, Arm, RISC-V, WASM, LoongArch, POWER.
+- Benchmarks and tests add no external symbols.
+  A harness template takes a kernel by its own name, and a constant stays `static`, `constexpr` or in an unnamed namespace.
+  Checked by `check_harness_adds_no_externs`.
+
 ## C++ and C
 
 The primary C implementation and the C++ wrapper are built with CMake.
@@ -891,6 +923,14 @@ The pinned region of `rust/testing.rs` gives it `skipped(reason)`, which a test 
 Each `bench/harness.hpp` carries the same pinned settings readers as `test/harness.hpp`, so its variables parse, refuse and take `--name` flags the same way, under the `STRINGWARS_` prefix that [StringWars](https://github.com/ashvardanian/StringWars) shares.
 Those names, and the `STRINGZILLA_STRESS*` variables of the stress phase, stay as they are; the [Benchmarking](#benchmarking) section lists them.
 A benchmark row is named after the kernel it times, like `sz_find_haswell` or `sz_levenshtein_distances_cuda:0:q1024:w16:sorted`, which is what `STRINGWARS_FILTER` matches, and a run prints the same machine header and `- Name: value` settings echo as the tests.
+
+### Private Surface Waivers
+
+These units reach past the rules above:
+
+- `test/cross.hpp` names every family's serial kernel, as the baseline each capability's answers are held to.
+- `test/parallel.cpp` includes `src/parallel.h` for `sz_parallel_for_tiles` and the parallel verbs, which the C ABI does not export.
+- `bench/cross.hpp` names every family's serial kernel, as the baseline each capability's row is timed beside.
 
 ### Devices
 

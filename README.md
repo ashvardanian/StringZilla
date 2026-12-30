@@ -130,7 +130,7 @@ The library covers search, hashing, encryption, sorting, comparison, set interse
 use stringzilla as sz;
 
 assert_eq!(sz::find("the quick brown fox", "brown"), Some(10));
-let digest = sz::hash("hello"); // fast 64-bit hash
+let digest = sz::hash("hello", 0); // fast 64-bit hash
 ```
 
 The crate adds SIMD search, sorting, hashing, and UTF-8 segmentation to any `AsRef<[u8]>`, plus the `LevenshteinEngine`, `NgramsEngine`, `SubstringsEngine`, `RegexEngine` and `SubdocumentsEngine` batch engines, whose device arms come with the `cuda`, `rocm` and `metal` features.
@@ -156,8 +156,8 @@ Add the Swift Package Manager dependency &centerdot; guide: [`swift/README.md`](
 ```swift
 import StringZilla
 
-let i = "the quick brown fox".findFirst(substring: "brown") // Index of "brown"
-let h = "hello".hash()                                      // fast 64-bit hash
+let i = "the quick brown fox".find("brown") // Index of "brown"
+let h = "hello".hash()                      // fast 64-bit hash
 ```
 
 The Foundation-free package extends `String` with SIMD search, comparison, hashing, Unicode case-folding, normalization, and word and line segmentation, on Linux and embedded targets as well as Apple platforms.
@@ -169,8 +169,8 @@ The Foundation-free package extends `String` with SIMD search, comparison, hashi
 ```go
 import sz "github.com/ashvardanian/stringzilla/golang"
 
-sz.Index("the quick brown fox", "brown") // 10
-sz.Hash("hello", 0)                      // fast 64-bit hash
+sz.Find("the quick brown fox", "brown") // 10
+sz.Hash("hello", 0)                     // fast 64-bit hash
 ```
 
 The cgo module exposes byte-level search, counting, checksums, SHA-256, and UTF-8 case-folding to Go.
@@ -182,8 +182,8 @@ Build from source &centerdot; guide: [`csharp/README.md`](https://github.com/ash
 ```csharp
 using StringZilla;
 
-Sz.IndexOf("the quick brown fox"u8, "brown"u8); // 10
-Sz.Hash("hello"u8);                             // fast 64-bit hash
+Sz.Find("the quick brown fox"u8, "brown"u8); // 10
+Sz.Hash("hello"u8);                          // fast 64-bit hash
 ```
 
 Zero-copy over `ReadOnlySpan<byte>`; `net10.0`, NativeAOT-friendly.
@@ -194,10 +194,10 @@ Exposes search, hashing, SHA-256, UTF-8 segmentation, case-folding, normalizatio
 Build from source with `gradle` &centerdot; guide: [`java/README.md`](https://github.com/ashvardanian/StringZilla/blob/main/java/README.md) &centerdot; __not yet on Maven Central__
 
 ```java
-import com.stringzilla.StringZilla;
+import com.stringzilla.Sz;
 
-StringZilla.indexOf("the quick brown fox".getBytes(), "brown".getBytes());  // 10
-StringZilla.hash("hello".getBytes());                                       // fast 64-bit hash
+Sz.find("the quick brown fox".getBytes(), "brown".getBytes());  // 10
+Sz.hash("hello".getBytes());                                    // fast 64-bit hash
 ```
 
 Pure [Foreign Function & Memory API](https://openjdk.org/jeps/454) (JDK 25+), __no JNI__.
@@ -209,15 +209,15 @@ Lazy `Iterable`/`Stream` splitting and iteration, with zero-allocation cursors a
 Build from source with [Pixi](https://pixi.sh) &centerdot; guide: [`mojo/README.md`](https://github.com/ashvardanian/StringZilla/blob/main/mojo/README.md)
 
 ```mojo
-from stringzilla import Byteset, CPUStream, Library, find, hash, split, utf8_count
+from stringzilla import Byteset, CPUStream, Library, find, hash, split_byteset, utf8_count
 
 def main() raises:
     var cpu = CPUStream(Library())
     var text = "the quick brown fox"
-    print(find(text, "brown", cpu).value())   # 10
-    print(hash(text, 0, cpu))                    # fast 64-bit hash
-    for word in split(text, Byteset(" "), cpu):  # lazy views, no allocations
-        print(utf8_count(word, cpu))             # 3, 5, 5, 3
+    print(find(text, "brown", cpu).value())              # 10
+    print(hash(text, 0, cpu))                            # fast 64-bit hash
+    for word in split_byteset(text, Byteset(" "), cpu):  # lazy views, no allocations
+        print(utf8_count(word, cpu))                     # 3, 5, 5, 3
 ```
 
 The package brings the whole C interface to `StringSpan`, `Span`, and Apache Arrow tapes: SIMD search, sorting, hashing, encryption, UTF-8 segmentation, and normalization, plus the five batch engines on CUDA, ROCm, and Metal streams.
@@ -232,6 +232,7 @@ RapidFuzz comes with a very good set of string-similarity algorithms and is alre
 xxHash and aHash provide great non-cryptographic hashes, but may not cover all of the hashing use cases, or leverage the wider AES and predicated instructions available on modern CPUs.
 
 Because StringZilla mirrors the familiar standard APIs, adoption is mostly a search-and-replace.
+The C++ classes are no drop-in for the STL's where a name says a direction or a set, so `find_first_of` is `sz::find_byteset` and `find_last_not_of` is `sz::rfind_not_byteset`.
 
 ```
                            Standard                  StringZilla
@@ -245,7 +246,7 @@ Python
 
 C++
   Find a substring         std::string::find         sz::string_t::find
-  Sort a collection        std::sort of indices      sz::argsort
+  Sort a collection        std::sort of indices      sz::sort_order
   Intersect string sets    std::set_intersection     sz::intersect
   Hash map, string keys    std::unordered_map<K, V>  sz::hash_t + sz::equal_to_t
 ```

@@ -13,7 +13,7 @@
  *  it reads the whole file by default.
  *
  *  Benchmarks include:
- *  - String collection sorting algorithms - @b argsort.
+ *  - String collection sorting algorithms - @b sort_order.
  *  - String collection intersections - @b intersect.
  *
  *  For sorting, the number of operations per second are reported as the worst-case time complexity
@@ -96,11 +96,11 @@ int _get_qsort_order(void const *a, void const *b, void *arg) {
 
 #pragma region Sorting Benchmarks
 
-struct argsort_strings_via_std_t {
+struct sort_order_via_std_t {
     tokens_t const &input;
     permute_t &output;
 
-    argsort_strings_via_std_t(tokens_t const &input, permute_t &output) : input(input), output(output) {}
+    sort_order_via_std_t(tokens_t const &input, permute_t &output) : input(input), output(output) {}
     call_result_t operator()() const {
         std::iota(output.begin(), output.end(), 0);
         std::sort(output.begin(), output.end(), [&](sz_size_t i, sz_size_t j) { return input[i] < input[j]; });
@@ -115,11 +115,11 @@ struct argsort_strings_via_std_t {
 
 #if STRINGZILLA_HAS_QSORT_R_ || STRINGZILLA_HAS_QSORT_S_
 
-struct argsort_strings_via_qsort_t {
+struct sort_order_via_qsort_t {
     tokens_t const &input;
     permute_t &output;
 
-    argsort_strings_via_qsort_t(tokens_t const &input, permute_t &output) : input(input), output(output) {}
+    sort_order_via_qsort_t(tokens_t const &input, permute_t &output) : input(input), output(output) {}
     call_result_t operator()() const {
         std::iota(output.begin(), output.end(), 0);
         void *const context = const_cast<tokens_t *>(&input);
@@ -146,27 +146,27 @@ struct argsort_strings_via_qsort_t {
 void bench_sort_strings(environment_t const &env, corpus_t const &corpus) {
     permute_t permute_buffer(corpus.tokens.size());
 
-    auto base_call = argsort_strings_via_sz<cpu_best<sz_sort_order_best>> {corpus.tokens, permute_buffer};
+    auto base_call = sort_order_via_sz<cpu_best<sz_sort_order_best>> {corpus.tokens, permute_buffer};
     std::optional<row_t> const base = bench_nullary(env, corpus, "sz_sort_order_best", base_call);
     print(base);
 
     // Include STL functionality
-    auto std_call = argsort_strings_via_std_t {corpus.tokens, permute_buffer};
+    auto std_call = sort_order_via_std_t {corpus.tokens, permute_buffer};
     print(bench_nullary(env, corpus, "sort_order<std::sort>", base_call, std_call), baseline_of(base));
 
     // Include POSIX and WinAPI functionality
 #if STRINGZILLA_HAS_QSORT_R_ || STRINGZILLA_HAS_QSORT_S_
-    auto qsort_call = argsort_strings_via_qsort_t {corpus.tokens, permute_buffer};
+    auto qsort_call = sort_order_via_qsort_t {corpus.tokens, permute_buffer};
     print(bench_nullary(env, corpus, "sort_order<qsort>", base_call, qsort_call), baseline_of(base));
 #endif
 }
 
-struct argsort_ci_strings_via_std_t {
+struct sort_uncased_order_via_std_t {
     tokens_t const &input;
     std::vector<std::string> const &folded;
     permute_t &output;
 
-    argsort_ci_strings_via_std_t(tokens_t const &input, std::vector<std::string> const &folded, permute_t &output)
+    sort_uncased_order_via_std_t(tokens_t const &input, std::vector<std::string> const &folded, permute_t &output)
         : input(input), folded(folded), output(output) {}
     call_result_t operator()() const {
         std::iota(output.begin(), output.end(), 0);
@@ -187,13 +187,13 @@ void bench_sort_strings_uncased(environment_t const &env, corpus_t const &corpus
     permute_t permute_buffer(corpus.tokens.size());
     std::vector<std::string> const folded = fold_tokens(corpus.tokens);
 
-    auto base_call = argsort_ci_strings_via_sz<cpu_best<sz_sort_uncased_order_best>> {corpus.tokens, folded,
+    auto base_call = sort_uncased_order_via_sz<cpu_best<sz_sort_uncased_order_best>> {corpus.tokens, folded,
                                                                                       permute_buffer};
     std::optional<row_t> const base = bench_nullary(env, corpus, "sz_sort_uncased_order_best", base_call);
     print(base);
 
     // Include STL functionality, as the case-folded reference
-    auto std_call = argsort_ci_strings_via_std_t {corpus.tokens, folded, permute_buffer};
+    auto std_call = sort_uncased_order_via_std_t {corpus.tokens, folded, permute_buffer};
     print(bench_nullary(env, corpus, "sort_uncased_order<std::stable_sort>", base_call, std_call), baseline_of(base));
 }
 

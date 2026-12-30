@@ -15,17 +15,17 @@
  *  @packageDocumentation
  */
 
-export { Utf8NormalForm } from "./types.js";
+export { NormalForm } from "./types.js";
 export type {
     CapabilityName,
     DeviceKind,
-    FindResult,
+    UTF8UncasedMatch,
     MissingKernelError,
     TapeOffsets,
-    Utf8NormalFormValue,
+    NormalFormValue,
 } from "./types.js";
 export type {
-    Bm25Options,
+    BM25Options,
     CallOptions,
     CaseSensitivity,
     DistancesOptions,
@@ -45,27 +45,27 @@ export {
     LevenshteinEngine,
     NgramsEngine,
     RegexEngine,
-    Sha256,
+    SHA256,
     SizeArray,
     Stream,
     Strings,
     SubdocumentsEngine,
     SubstringsEngine,
-    Utf8Graphemes,
-    Utf8Linebreaks,
-    Utf8Sentences,
-    Utf8UncasedNeedle,
-    Utf8Wordbreaks,
-    byteSum,
-    compare,
+    UTF8Graphemes,
+    UTF8Linebreaks,
+    UTF8Sentences,
+    UTF8UncasedNeedle,
+    UTF8Wordbreaks,
+    bytesum,
+    order,
     count,
     equal,
     find,
     findByte,
-    findByteFrom,
-    findLast,
-    findLastByte,
-    findLastByteFrom,
+    findByteset,
+    rfind,
+    rfindByte,
+    rfindByteset,
     hash,
     sha256,
     utf8Count,
@@ -75,14 +75,14 @@ export {
     utf8UncasedSearch,
     utf8UncasedFold,
 } from "./stringzilla-wasm.js";
-import { initWasm } from "./stringzilla-wasm.js";
-import { detectWasmExtended } from "./wasm-probes.js";
+import { initWASM } from "./stringzilla-wasm.js";
+import { detectWASMExtended } from "./wasm-probes.js";
 
-if (!detectWasmExtended())
+if (!detectWASMExtended())
     throw new Error(
         "The extended StringZilla module needs Memory64, Relaxed SIMD and a cross-origin isolated page",
     );
 
 const { default: StringZillaModule } =
     await import("stringzilla/wasm64-v128relaxed");
-initWasm(await StringZillaModule());
+initWASM(await StringZillaModule());

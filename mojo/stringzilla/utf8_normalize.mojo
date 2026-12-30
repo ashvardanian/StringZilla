@@ -9,7 +9,7 @@ from std.ffi import c_int
 
 from stringzilla.devices import Stream
 from stringzilla.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Output,
@@ -50,12 +50,12 @@ struct NormalForm(Equatable, ImplicitlyCopyable, TrivialRegisterPassable):
 
 
 comptime UTF8NormalizeKernel = def(
-    Input, Size, NormalForm, Output, Pointer[Size, MutAnyOrigin], Capabilities, StreamHandle
+    Input, Size, NormalForm, Output, Pointer[Size, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The source, its length, the form, the target, and the bytes written."""
 
 comptime UTF8FindDenormalizedKernel = def(
-    Input, Size, NormalForm, Pointer[Int, MutAnyOrigin], Capabilities, StreamHandle
+    Input, Size, NormalForm, Pointer[Int, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The source, its length, the form, and the address of the first violation or zero."""
 

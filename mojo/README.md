@@ -69,17 +69,17 @@ Searches return a byte offset from the start of the haystack, even from its end,
 `skip` passes over that many bytes at the start:
 
 ```mojo
-from stringzilla import Byteset, CPUStream, Library, find, find_first_of, rfind
+from stringzilla import Byteset, CPUStream, Library, find, find_byteset, rfind_byte
 
 def main() raises:
     var cpu = CPUStream(Library())
     var text = "Hello, world, world!"
     print(find(text, "world", cpu).value(), find(text, "world", cpu, skip=8).value())  # 7 14
-    print(rfind(text, UInt8(ord(",")), cpu).value(), Bool(find(text, "moon", cpu)))  # 12 False
-    print(find_first_of(text, Byteset("aeiou"), cpu).value())  # 1
+    print(rfind_byte(text, UInt8(ord(",")), cpu).value(), Bool(find(text, "moon", cpu)))  # 12 False
+    print(find_byteset(text, Byteset("aeiou"), cpu).value())  # 1
 ```
 
-The overload over a `StringsView` searches a whole column, and writes -1 for the strings without a match.
+`find_strings` searches a whole column, and writes -1 for the strings without a match.
 
 ### Counting UTF-8 Characters
 
@@ -93,7 +93,7 @@ def main() raises:
     print(utf8_count("Hello🌍", cpu), utf8_seek("Hello🌍", 5, cpu).value())  # 6 5
 ```
 
-Over a `StringsView`, `utf8_count` also validates, and names the first string that is not UTF-8.
+Over a `StringsView`, `utf8_count_strings` also validates, and names the first string that is not UTF-8.
 
 ### Comparison and Equality
 
@@ -110,23 +110,23 @@ def main() raises:
 
 ## Splitting and Partitioning
 
-`split` cuts a text at every byte of a set, and yields spans of that text without allocating:
+`split_byteset` cuts a text at every byte of a set, and yields spans of that text without allocating:
 
 ```mojo
-from stringzilla import Byteset, CPUStream, Library, split, utf8_count
+from stringzilla import Byteset, CPUStream, Library, split_byteset, utf8_count
 
 def main() raises:
     var cpu = CPUStream(Library())
     var text = "first\n\nthird\n"
-    for number, line in enumerate(split(text, Byteset("\n"), cpu)):
+    for number, line in enumerate(split_byteset(text, Byteset("\n"), cpu)):
         print(number, utf8_count(line, cpu))  # 0 5, 1 0, 2 5, 3 0
 ```
 
 Empty parts are kept, so a text ending in a separator yields one last empty part.
 The iterator borrows the text and the stream, so both outlive the loop.
 
-`split_into` copies the parts into a tape instead, for GPUs and Arrow.
-`split_lines` does the same at every break of Python's `str.splitlines`, Unicode separators included, so it is no replacement for a split at `\n`.
+`strings_split` copies the parts into a tape instead, for GPUs and Arrow.
+`strings_split_lines` does the same at every break of Python's `str.splitlines`, Unicode separators included, so it is no replacement for a split at `\n`.
 
 ## Transforming Text
 
@@ -136,10 +136,10 @@ A payload too small is no error: every offset is still written, and the last one
 
 ### Lookup Table Translation
 
-`lookup` replaces every byte through a table of 256:
+`strings_lookup` replaces every byte through a table of 256:
 
 ```mojo
-from stringzilla import CPUStream, HeapAllocator, Library, Strings, StringsView, lookup
+from stringzilla import CPUStream, HeapAllocator, Library, Strings, StringsView, strings_lookup
 
 def main() raises:
     var cpu = CPUStream(Library())
@@ -149,7 +149,7 @@ def main() raises:
     var words: List[String] = ["shout", "it"]
     var loud = Strings[DType.uint32, HeapAllocator](HeapAllocator(), count=2, payload_bytes=7)
     var workspace = List[UInt8]()
-    lookup(StringsView.of(words), table, loud.span(), workspace, cpu)
+    strings_lookup(StringsView.of(words), table, loud.span(), workspace, cpu)
     var shouted = loud.view()
     print(StringSpan(unsafe_from_utf8=shouted[0]))  # SHOUT
 ```
@@ -175,11 +175,11 @@ def main() raises:
 
 ### Transforming Collections
 
-`escape`, `unescape`, `normalize` and `gather` follow the same shape, `to_rows` pads strings into rows of one width, and `join` writes columns row by row.
-`join` measures when its output is empty, and then takes exactly that many bytes:
+`strings_escape`, `strings_unescape`, `strings_normalize` and `strings_to_tape` follow the same shape, `strings_to_rows` pads strings into rows of one width, and `strings_join` writes columns row by row.
+`strings_join` measures when its output is empty, and then takes exactly that many bytes:
 
 ```mojo
-from stringzilla import CPUStream, Library, StringsView, StringView, join
+from stringzilla import CPUStream, Library, StringsView, StringView, strings_join
 
 def main() raises:
     var cpu = CPUStream(Library())
@@ -192,8 +192,8 @@ def main() raises:
     ]
     var frames: List[StringView[ImmStaticOrigin]] = ["", ",", ""]
     var csv = List[UInt8]()
-    csv.resize(join(columns, frames, "\n", csv, cpu), 0)
-    _ = join(columns, frames, "\n", csv, cpu)
+    csv.resize(strings_join(columns, frames, "\n", csv, cpu), 0)
+    _ = strings_join(columns, frames, "\n", csv, cpu)
     print(StringSpan(unsafe_from_utf8=csv))  # Ada,1815 and Grace,1906 on two lines
 ```
 
@@ -213,7 +213,7 @@ def main() raises:
 
 ## Hashing and Checksums
 
-`hash` gives the same 64 bits on every platform, `hash_multiseed` prepares a text once for many seeds, and `hashes` takes a column:
+`hash` gives the same 64 bits on every platform, `hash_multiseed` prepares a text once for many seeds, and `hash_strings` takes a column:
 
 ```mojo
 from stringzilla import CPUStream, Library, bytesum, hash, hash_multiseed
@@ -282,17 +282,17 @@ def main() raises:
 
 ## Sorting and Sets
 
-`argsort` writes the permutation that sorts a collection, whole for a `top_count` of zero, and `argsort_utf8_uncased` ignores case.
+`sort_order` writes the permutation that sorts a collection, whole for a `top_count` of zero, and `sort_uncased_order` ignores case.
 `intersect` pairs the strings two collections share:
 
 ```mojo
-from stringzilla import CPUStream, Library, SortDirection, StringsView, argsort, intersect
+from stringzilla import CPUStream, Library, SortDirection, StringsView, intersect, sort_order
 
 def main() raises:
     var cpu = CPUStream(Library())
     var fruits: List[String] = ["cherry", "apple", "banana"]
     var order = List[Int](length=3, fill=0)
-    argsort(StringsView.of(fruits), order, 0, SortDirection.ASCENDING, cpu)
+    sort_order(StringsView.of(fruits), order, 0, SortDirection.ASCENDING, cpu)
     print(order)  # [1, 2, 0]
 
     var basket: List[String] = ["banana", "plum"]
@@ -356,8 +356,8 @@ def main() raises:
 
 ## Multi-Pattern Search
 
-`SubstringsEngine`, `RegexEngine` and `SubdocumentsEngine` share `contains`, `counts` and `find`, over literals, regular expressions, and RFC 9535 or XPath 1.0 paths.
-`find` writes every offset whether or not the matches fit, so a call with no room for matches sizes the next one:
+`SubstringsEngine`, `RegexEngine` and `SubdocumentsEngine` share `contains`, `counts` and `search`, over literals, regular expressions, and RFC 9535 or XPath 1.0 paths.
+`search` writes every offset whether or not the matches fit, so a call with no room for matches sizes the next one:
 
 ```mojo
 from stringzilla import CaseSensitivity, CPUStream, HeapAllocator, Library, Match, RegexEngine, StringsView, Vector
@@ -374,9 +374,9 @@ def main() raises:
     var matches = List[Match]()
     var offsets = List[Int](length=3, fill=0)
     var overflow = 0
-    engine.find(StringsView.of(lines), matches, offsets, overflow, workspace.span(), cpu)
+    engine.search(StringsView.of(lines), matches, offsets, overflow, workspace.span(), cpu)
     matches.resize(offsets[2], Match(0, 0, 0, 0))
-    engine.find(StringsView.of(lines), matches, offsets, overflow, workspace.span(), cpu)
+    engine.search(StringsView.of(lines), matches, offsets, overflow, workspace.span(), cpu)
     for found in matches:
         print(found.haystack_index, found.byte_offset, found.byte_length)  # 0 0 8, then 0 9 8
 ```
@@ -422,12 +422,12 @@ def main() raises:
 A `Stream` names the device a verb runs on and the capabilities it may use, and each call picks the best kernel among them:
 
 ```mojo
-from stringzilla import Capabilities, CPUStream, Library, find
+from stringzilla import Capability, CPUStream, Library, find
 
 def main() raises:
     var library = Library()
-    print(library.capabilities_name(library.capabilities_enabled[Capabilities.CPUS]()))
-    var serial = CPUStream(library, capabilities=Capabilities.SERIAL)
+    print(library.capabilities_name(library.capabilities_enabled[Capability.CPUS]()))
+    var serial = CPUStream(library, capabilities=Capability.SERIAL)
     serial.configure_thread()
     print(find("Hello, world!", "world", serial).value())  # 7
 ```
@@ -436,5 +436,5 @@ def main() raises:
 
 `CUDAStream`, `HIPStream` and `MetalStream` queue the verbs with GPU kernels and return at once, and the rest raise `MISSING_KERNEL`, so results are read after `synchronize`.
 Operands and results live in memory the device reaches, such as a `Vector` over a `CUDADeviceAllocator`.
-`Library.device_count` is zero without a vendor's GPUs, and creating its stream then raises `MISSING_GPU`.
+`Library.count_devices` is zero without a vendor's GPUs, and creating its stream then raises `MISSING_GPU`.
 `CUDAStream.adopt(library, ordinal, cuda_stream)` wraps a `cudaStream_t` another library made and never frees it, and `HIPStream` and `MetalStream` adopt theirs the same way.

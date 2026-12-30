@@ -27,7 +27,7 @@ typedef struct {
     sz_size_t batch_count;
     sz_size_t batch_index;
 
-} UTF8Codepoints;
+} UTF8Runes;
 
 char const doc_utf8_count[] =                                                                             //
     "Count the number of UTF-8 characters in a string.\n"                                                 //
@@ -156,8 +156,8 @@ PyObject *Strings_utf8_count(Strings *self, PyObject *const *args, Py_ssize_t po
     return result;
 }
 
-char const doc_utf8_codepoints[] =                                                    //
-    "utf8_codepoints(string, /)\n"                                                    //
+char const doc_utf8_runes[] =                                                         //
+    "utf8_runes(string, /)\n"                                                         //
     "\n"                                                                              //
     "Return an iterator yielding Unicode code points as int, decoded from UTF-8.\n"   //
     "Ill-formed bytes decode to U+FFFD, the replacement character, so iteration is\n" //
@@ -170,17 +170,17 @@ char const doc_utf8_codepoints[] =                                              
     "    Iterator yielding int code points, one per Unicode scalar value.\n\n"        //
     "\n"                                                                              //
     "Example:\n"                                                                      //
-    "  >>> list(sz.utf8_codepoints('AB'))\n"                                          //
+    "  >>> list(sz.utf8_runes('AB'))\n"                                               //
     "  [65, 66]";
 
-PyObject *String_like_utf8_codepoints(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                      PyObject *kwnames) {
+PyObject *String_like_utf8_runes(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                 PyObject *kwnames) {
     if (positional_args_count != 1) {
-        PyErr_SetString(PyExc_TypeError, "utf8_codepoints() requires exactly one positional argument");
+        PyErr_SetString(PyExc_TypeError, "utf8_runes() requires exactly one positional argument");
         return NULL;
     }
     if (kwnames && PyTuple_Size(kwnames)) {
-        PyErr_Format(PyExc_TypeError, "utf8_codepoints() got an unexpected keyword argument '%U'",
+        PyErr_Format(PyExc_TypeError, "utf8_runes() got an unexpected keyword argument '%U'",
                      PyTuple_GetItem(kwnames, 0));
         return NULL;
     }
@@ -206,7 +206,7 @@ PyObject *String_like_utf8_codepoints(PyObject *self, PyObject *const *args, Py_
         return NULL;
     }
 
-    UTF8Codepoints *iter = PyObject_New(UTF8Codepoints, UTF8CodepointsType);
+    UTF8Runes *iter = PyObject_New(UTF8Runes, UTF8RunesType);
     if (!iter) return PyErr_NoMemory();
 
     iter->text_obj = text_obj;
@@ -220,7 +220,7 @@ PyObject *String_like_utf8_codepoints(PyObject *self, PyObject *const *args, Py_
     return (PyObject *)iter;
 }
 
-static PyObject *UTF8CodepointsType_next(UTF8Codepoints *self) {
+static PyObject *UTF8RunesType_next(UTF8Runes *self) {
     if (self->batch_index == self->batch_count) {
         if (self->cursor == self->end) return NULL;
         sz_size_t unpacked = 0, bytes_consumed = 0;
@@ -240,43 +240,43 @@ static PyObject *UTF8CodepointsType_next(UTF8Codepoints *self) {
     return PyLong_FromUnsignedLong((unsigned long)rune);
 }
 
-static void UTF8CodepointsType_dealloc(UTF8Codepoints *self) {
+static void UTF8RunesType_dealloc(UTF8Runes *self) {
     Py_XDECREF(self->text_obj);
     sz_py_free_(self);
 }
 
-static PyObject *UTF8CodepointsType_iterate(PyObject *self) {
+static PyObject *UTF8RunesType_iterate(PyObject *self) {
     Py_INCREF(self);
     return self;
 }
 
-static char const doc_UTF8Codepoints[] =                                       //
-    "UTF8Codepoints(string)\n"                                                 //
+static char const doc_UTF8Runes[] =                                            //
+    "UTF8Runes(string)\n"                                                      //
     "\n"                                                                       //
     "UTF-8 aware code point iterator yielding Unicode scalar values as int.\n" //
     "Ill-formed bytes decode to U+FFFD, so iteration is total.\n"              //
     "\n"                                                                       //
     "Created by:\n"                                                            //
-    "  - String.utf8_codepoints()\n"                                           //
-    "  - sz.utf8_codepoints()\n"                                               //
+    "  - String.utf8_runes()\n"                                                //
+    "  - sz.utf8_runes()\n"                                                    //
     "\n"                                                                       //
     "Example:\n"                                                               //
-    "  >>> list(sz.utf8_codepoints('AB'))\n"                                   //
+    "  >>> list(sz.utf8_runes('AB'))\n"                                        //
     "  [65, 66]";
 
-PyTypeObject *UTF8CodepointsType;
+PyTypeObject *UTF8RunesType;
 
-static PyType_Slot UTF8CodepointsType_slots[] = {
-    {Py_tp_dealloc, (void *)UTF8CodepointsType_dealloc},
-    {Py_tp_doc, (void *)doc_UTF8Codepoints},
-    {Py_tp_iter, (void *)UTF8CodepointsType_iterate},
-    {Py_tp_iternext, (void *)UTF8CodepointsType_next},
+static PyType_Slot UTF8RunesType_slots[] = {
+    {Py_tp_dealloc, (void *)UTF8RunesType_dealloc},
+    {Py_tp_doc, (void *)doc_UTF8Runes},
+    {Py_tp_iter, (void *)UTF8RunesType_iterate},
+    {Py_tp_iternext, (void *)UTF8RunesType_next},
     {0, NULL},
 };
 
-PyType_Spec UTF8CodepointsType_spec = {
-    .name = "stringzilla.UTF8Codepoints",
-    .basicsize = sizeof(UTF8Codepoints),
+PyType_Spec UTF8RunesType_spec = {
+    .name = "stringzilla.UTF8Runes",
+    .basicsize = sizeof(UTF8Runes),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
-    .slots = UTF8CodepointsType_slots,
+    .slots = UTF8RunesType_slots,
 };

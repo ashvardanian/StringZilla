@@ -577,22 +577,22 @@ sz_status_t sz_parallel_substrings_counts(sz_substrings_engine_t const *engine, 
 }
 
 static sz_status_t sz_substrings_find_tile_(sz_batch_task_t const *task, sz_batch_tile_t *tile) {
-    sz_status_t const status = sz_substrings_find(
+    sz_status_t const status = sz_substrings_search(
         (sz_substrings_engine_t const *)task->engine, &tile->strings, (sz_match_t *)tile->rows, tile->rows_capacity,
         tile->offsets, &tile->words.overflow, tile->workspace, tile->workspace_bytes, STRINGZILLA_NULL);
     if (status == sz_success_k) sz_batch_shift_matches_(tile);
     return status;
 }
 
-sz_status_t sz_parallel_substrings_find(sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                        sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                        sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
-                                        sz_stream_or_threads_t stream) {
+sz_status_t sz_parallel_substrings_search(sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                          sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                          sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                          sz_stream_or_threads_t stream) {
     sz_batch_task_t task = {0};
     task.threads = sz_batch_threads_(engine->capability, haystacks->count, stream);
     if (task.threads == 1)
-        return sz_substrings_find(engine, haystacks, matches, matches_capacity, matches_offsets, overflow, workspace,
-                                  workspace_bytes, stream.handle);
+        return sz_substrings_search(engine, haystacks, matches, matches_capacity, matches_offsets, overflow, workspace,
+                                    workspace_bytes, stream.handle);
     if (!overflow) return sz_unexpected_dimensions_k;
     task.call = sz_substrings_find_tile_, task.engine = engine, task.strings = haystacks;
     task.rows = (sz_ptr_t)matches, task.row_bytes = sizeof(sz_match_t), task.rows_capacity = matches_capacity,
@@ -688,22 +688,22 @@ sz_status_t sz_parallel_regex_counts(sz_regex_engine_t const *engine, sz_strings
 }
 
 static sz_status_t sz_regex_find_tile_(sz_batch_task_t const *task, sz_batch_tile_t *tile) {
-    sz_status_t const status = sz_regex_find(
+    sz_status_t const status = sz_regex_search(
         (sz_regex_engine_t const *)task->engine, &tile->strings, (sz_match_t *)tile->rows, tile->rows_capacity,
         tile->offsets, &tile->words.overflow, tile->workspace, tile->workspace_bytes, STRINGZILLA_NULL);
     if (status == sz_success_k) sz_batch_shift_matches_(tile);
     return status;
 }
 
-sz_status_t sz_parallel_regex_find(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                   sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                   sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
-                                   sz_stream_or_threads_t stream) {
+sz_status_t sz_parallel_regex_search(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                     sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                     sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                     sz_stream_or_threads_t stream) {
     sz_batch_task_t task = {0};
     task.threads = sz_batch_threads_(engine->capability, haystacks->count, stream);
     if (task.threads == 1)
-        return sz_regex_find(engine, haystacks, matches, matches_capacity, matches_offsets, overflow, workspace,
-                             workspace_bytes, stream.handle);
+        return sz_regex_search(engine, haystacks, matches, matches_capacity, matches_offsets, overflow, workspace,
+                               workspace_bytes, stream.handle);
     if (!overflow) return sz_unexpected_dimensions_k;
     task.call = sz_regex_find_tile_, task.engine = engine, task.strings = haystacks;
     task.rows = (sz_ptr_t)matches, task.row_bytes = sizeof(sz_match_t), task.rows_capacity = matches_capacity,
@@ -804,23 +804,23 @@ sz_status_t sz_parallel_subdocuments_counts(sz_subdocuments_engine_t const *engi
 }
 
 static sz_status_t sz_subdocuments_find_tile_(sz_batch_task_t const *task, sz_batch_tile_t *tile) {
-    sz_status_t const status = sz_subdocuments_find((sz_subdocuments_engine_t const *)task->engine, &tile->strings,
-                                                    (sz_match_t *)tile->rows, tile->rows_capacity, tile->offsets,
-                                                    &tile->words.malformed_index, &tile->words.overflow,
-                                                    tile->workspace, tile->workspace_bytes, STRINGZILLA_NULL);
+    sz_status_t const status = sz_subdocuments_search((sz_subdocuments_engine_t const *)task->engine, &tile->strings,
+                                                      (sz_match_t *)tile->rows, tile->rows_capacity, tile->offsets,
+                                                      &tile->words.malformed_index, &tile->words.overflow,
+                                                      tile->workspace, tile->workspace_bytes, STRINGZILLA_NULL);
     if (status == sz_success_k) sz_batch_shift_matches_(tile);
     return status;
 }
 
-sz_status_t sz_parallel_subdocuments_find(sz_subdocuments_engine_t const *engine, sz_strings_view_t const *documents,
-                                          sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                          sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
-                                          sz_size_t workspace_bytes, sz_stream_or_threads_t stream) {
+sz_status_t sz_parallel_subdocuments_search(sz_subdocuments_engine_t const *engine, sz_strings_view_t const *documents,
+                                            sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                            sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
+                                            sz_size_t workspace_bytes, sz_stream_or_threads_t stream) {
     sz_batch_task_t task = {0};
     task.threads = sz_batch_threads_(engine->capability, documents->count, stream);
     if (task.threads == 1)
-        return sz_subdocuments_find(engine, documents, matches, matches_capacity, matches_offsets, malformed_index,
-                                    overflow, workspace, workspace_bytes, stream.handle);
+        return sz_subdocuments_search(engine, documents, matches, matches_capacity, matches_offsets, malformed_index,
+                                      overflow, workspace, workspace_bytes, stream.handle);
     if (!malformed_index || !overflow) return sz_unexpected_dimensions_k;
     task.call = sz_subdocuments_find_tile_, task.engine = engine, task.strings = documents;
     task.rows = (sz_ptr_t)matches, task.row_bytes = sizeof(sz_match_t), task.rows_capacity = matches_capacity,

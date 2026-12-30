@@ -11,7 +11,7 @@ from std.sys.info import size_of
 from stringzilla.devices import Stream
 from stringzilla.library import Library
 from stringzilla.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Match,
@@ -64,7 +64,7 @@ comptime SubdocumentsInitKernel = def(
     SubdocumentsOptions,
     Pointer[Size, MutAnyOrigin],
     Int,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The engine, the paths, the format and options, the first malformed path, the allocator, and the capabilities."""
@@ -99,7 +99,7 @@ comptime SubdocumentsCountsKernel = def(
 ) thin abi("C") -> c_int
 """The engine, the strings, the counts with their stride, the first malformed one, the overflow, and the scratch."""
 
-comptime SubdocumentsFindKernel = def(
+comptime SubdocumentsSearchKernel = def(
     Input,
     Input,
     Optional[Output],
@@ -137,7 +137,7 @@ struct _SubdocumentsEngine(Movable):
 # endregion Signatures
 
 
-struct SubdocumentsEngine[vendor: Capabilities](Movable):
+struct SubdocumentsEngine[vendor: Capability](Movable):
     """JSON or XML paths compiled once, selected in any number of documents: `sz_subdocuments_engine_t`.
 
     No verb writes it, so any number of threads and streams share it, each call in a workspace of its own.
@@ -315,7 +315,7 @@ struct SubdocumentsEngine[vendor: Capabilities](Movable):
             "sz_subdocuments_counts",
         )
 
-    def find(
+    def search(
         self,
         documents: StringsView[_],
         matches: Span[mut=True, Match, _],
@@ -325,7 +325,7 @@ struct SubdocumentsEngine[vendor: Capabilities](Movable):
         workspace: Span[mut=True, UInt8, _],
         stream: Stream[Self.vendor],
     ) raises Error:
-        """Lists the matches of every document, as many as fit. Calls `sz_subdocuments_find`.
+        """Lists the matches of every document, as many as fit. Calls `sz_subdocuments_search`.
 
         Args:
             documents: The documents to search.
@@ -339,11 +339,11 @@ struct SubdocumentsEngine[vendor: Capabilities](Movable):
         Raises:
             `UNEXPECTED_DIMENSIONS` for outputs or a workspace shorter than the call takes, or `INVALID_SYNTAX` for a malformed document.
         """
-        _require(len(matches_offsets) > len(documents), "sz_subdocuments_find")
+        _require(len(matches_offsets) > len(documents), "sz_subdocuments_search")
         _check(
             stream.library()
             .symbols()
-            .subdocuments_find(
+            .subdocuments_search(
                 _input_slot(self._engine),
                 _input_slot(documents),
                 _optional_output(matches),
@@ -355,5 +355,5 @@ struct SubdocumentsEngine[vendor: Capabilities](Movable):
                 len(workspace),
                 stream.handle(),
             ),
-            "sz_subdocuments_find",
+            "sz_subdocuments_search",
         )

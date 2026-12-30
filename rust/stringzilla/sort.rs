@@ -6,7 +6,7 @@
 
 use super::*;
 
-/// Knobs for [`argsort`] and [`argsort_by`].
+/// Knobs for [`sort_order`] and [`sort_order_by`].
 ///
 /// The default is a full, ascending, byte-lexicographic, __stable__ sort (equal elements keep their
 /// input order). Tweak the public fields directly or chain the builder methods:
@@ -14,12 +14,12 @@ use super::*;
 /// ```rust
 /// use stringzilla as sz;
 ///
-/// let descending = sz::ArgsortOptions::default().reversed();
-/// let top_10_folded = sz::ArgsortOptions { uncased: true, top: Some(10), ..Default::default() };
+/// let descending = sz::SortOrderOptions::default().reversed();
+/// let top_10_folded = sz::SortOrderOptions { uncased: true, top: Some(10), ..Default::default() };
 /// # let _ = (descending, top_10_folded);
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ArgsortOptions {
+pub struct SortOrderOptions {
     /// Sort in descending order; equal elements still keep their input order, as the
     /// sort is stable.
     pub reverse: bool,
@@ -31,7 +31,7 @@ pub struct ArgsortOptions {
     pub top: Option<usize>,
 }
 
-impl ArgsortOptions {
+impl SortOrderOptions {
     /// Sort in descending order.
     pub const fn reversed(mut self) -> Self {
         self.reverse = true;
@@ -53,7 +53,7 @@ impl ArgsortOptions {
 ///
 /// The caller supplies an output buffer `order` of length at least `data.len()`, or gets
 /// [`Status::UnexpectedDimensions`]; on success the sorted permutation indices are written into its
-/// first `data.len()` slots. See [`ArgsortOptions`] for descending, uncased, and top-K variants.
+/// first `data.len()` slots. See [`SortOrderOptions`] for descending, uncased, and top-K variants.
 ///
 /// # Example
 ///
@@ -62,22 +62,26 @@ impl ArgsortOptions {
 ///
 /// let fruits = ["banana", "apple", "cherry"];
 /// let mut order = [0; 3];
-/// sz::argsort(&fruits, &mut order, Default::default()).expect("sort failed");
+/// sz::sort_order(&fruits, &mut order, Default::default()).expect("sort failed");
 /// assert_eq!(&order, &[1, 0, 2]); // "apple", "banana", "cherry"
 ///
 /// // Descending, uncased:
 /// let labels = ["beta", "Alpha", "BETA"];
 /// let mut order = [0; 3];
-/// sz::argsort(&labels, &mut order, sz::ArgsortOptions::default().reversed().uncased()).unwrap();
+/// sz::sort_order(&labels, &mut order, sz::SortOrderOptions::default().reversed().uncased()).unwrap();
 /// assert_eq!(labels[order[0]], "beta"); // "beta"/"BETA" (fold-equal) before "Alpha", stable on ties
 /// ```
-pub fn argsort<Element: AsRef<[u8]>>(data: &[Element], order: &mut [usize], options: ArgsortOptions) -> Result<()> {
-    argsort_by(data, |item| item.as_ref(), order, options)
+pub fn sort_order<Element: AsRef<[u8]>>(
+    data: &[Element],
+    order: &mut [usize],
+    options: SortOrderOptions,
+) -> Result<()> {
+    sort_order_by(data, |item| item.as_ref(), order, options)
 }
 
 /// Computes the permutation that sorts `data` by a byte-slice `key` of each element.
 ///
-/// `order` must hold at least `data.len()` entries, as in [`argsort`]. `key` runs inside the C
+/// `order` must hold at least `data.len()` entries, as in [`sort_order`]. `key` runs inside the C
 /// call, where a panic cannot unwind and aborts the process.
 ///
 /// # Example
@@ -92,10 +96,15 @@ pub fn argsort<Element: AsRef<[u8]>>(data: &[Element], order: &mut [usize], opti
 ///     Person { name: "Bob", age: 30 },
 /// ];
 /// let mut order = [0; 3];
-/// sz::argsort_by(&people, |person| person.name.as_bytes(), &mut order, Default::default()).expect("sort failed");
+/// sz::sort_order_by(&people, |person| person.name.as_bytes(), &mut order, Default::default()).expect("sort failed");
 /// assert_eq!(&order, &[1, 2, 0]); // "Alice", "Bob", "Charlie"
 /// ```
-pub fn argsort_by<Element, Key>(data: &[Element], key: Key, order: &mut [usize], options: ArgsortOptions) -> Result<()>
+pub fn sort_order_by<Element, Key>(
+    data: &[Element],
+    key: Key,
+    order: &mut [usize],
+    options: SortOrderOptions,
+) -> Result<()>
 where
     Key: Fn(&Element) -> &[u8],
 {
@@ -104,9 +113,9 @@ where
         .ok_or(fail(Status::UnexpectedDimensions, "the order must hold one entry per string"))?;
     let top_count = options.top.unwrap_or(0);
     let reverse = options.reverse as i32;
-    let argsort = if options.uncased { sz_sort_uncased_order_best } else { sz_sort_order_best };
+    let kernel = if options.uncased { sz_sort_uncased_order_best } else { sz_sort_order_best };
     with_strings_by(data, key, |strings| unsafe {
-        argsort(
+        kernel(
             strings,
             top_count,
             reverse,
@@ -129,11 +138,11 @@ mod tests {
     use crate::testing::status_of;
 
     #[test]
-    fn argsort_orders_strings_lexicographically() {
+    fn sort_order_orders_strings_lexicographically() {
         // Test with a slice of string literals.
         let fruits = ["banana", "apple", "cherry"];
         let mut order = [0; 3]; // output buffer must be at least fruits.len()
-        sz::argsort(&fruits, &mut order, Default::default()).expect("argsort failed");
+        sz::sort_order(&fruits, &mut order, Default::default()).expect("sort_order failed");
 
         // Reconstruct sorted order using the returned indices.
         let sorted_from_api: Vec<_> = order.iter().map(|&i| fruits[i]).collect();
@@ -146,13 +155,13 @@ mod tests {
 
         let mut short_order = [0; 2];
         assert_eq!(
-            status_of(sz::argsort(&fruits, &mut short_order, Default::default())),
+            status_of(sz::sort_order(&fruits, &mut short_order, Default::default())),
             Some(sz::Status::UnexpectedDimensions)
         );
     }
 
     #[test]
-    fn argsort_by_orders_custom_types_by_key() {
+    fn sort_order_by_orders_custom_types_by_key() {
         // Define a custom type.
         #[derive(Debug)]
         #[allow(dead_code)]
@@ -164,8 +173,8 @@ mod tests {
         let people =
             [Person { name: "Charlie", age: 30 }, Person { name: "Alice", age: 25 }, Person { name: "Bob", age: 40 }];
         let mut order = [0; 3];
-        sz::argsort_by(&people, |person| person.name.as_bytes(), &mut order, Default::default())
-            .expect("argsort_by failed");
+        sz::sort_order_by(&people, |person| person.name.as_bytes(), &mut order, Default::default())
+            .expect("sort_order_by failed");
 
         let sorted_from_api: Vec<_> = order.iter().map(|&i| people[i].name).collect();
 
@@ -177,11 +186,11 @@ mod tests {
     }
 
     #[test]
-    fn argsort_reverse_is_stable() {
+    fn sort_order_reverse_is_stable() {
         // Two equal "beta"s must keep their input order even when sorting descending.
         let labels = ["beta", "alpha", "beta", "gamma"];
         let mut order = [0; 4];
-        sz::argsort(&labels, &mut order, sz::ArgsortOptions::default().reversed()).expect("argsort failed");
+        sz::sort_order(&labels, &mut order, sz::SortOrderOptions::default().reversed()).expect("sort_order failed");
         let sorted: Vec<_> = order.iter().map(|&i| labels[i]).collect();
         assert_eq!(sorted, vec!["gamma", "beta", "beta", "alpha"]);
         // Stability: the first "beta", at index 0, precedes the second, at index 2.
@@ -190,10 +199,10 @@ mod tests {
     }
 
     #[test]
-    fn argsort_top_sorts_only_the_smallest_prefix() {
+    fn sort_order_top_sorts_only_the_smallest_prefix() {
         let words = ["delta", "alpha", "echo", "bravo", "charlie"];
         let mut order = [0; 5];
-        sz::argsort(&words, &mut order, sz::ArgsortOptions::default().top(2)).expect("argsort failed");
+        sz::sort_order(&words, &mut order, sz::SortOrderOptions::default().top(2)).expect("sort_order failed");
         // Only the first two entries are guaranteed sorted, being the two smallest.
         assert_eq!(words[order[0]], "alpha");
         assert_eq!(words[order[1]], "bravo");
@@ -204,10 +213,10 @@ mod tests {
     }
 
     #[test]
-    fn argsort_uncased_keeps_fold_equal_strings_in_input_order() {
+    fn sort_order_uncased_keeps_fold_equal_strings_in_input_order() {
         let labels = ["Banana", "apple", "BANANA", "Apple"];
         let mut order = [0; 4];
-        sz::argsort(&labels, &mut order, sz::ArgsortOptions::default().uncased()).expect("argsort failed");
+        sz::sort_order(&labels, &mut order, sz::SortOrderOptions::default().uncased()).expect("sort_order failed");
         let sorted: Vec<_> = order.iter().map(|&i| labels[i]).collect();
         // Fold-equal strings group together and stay in input order:
         // "apple","Apple" then "Banana","BANANA".

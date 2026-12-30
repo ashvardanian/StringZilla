@@ -647,10 +647,10 @@ STRINGZILLA_API sz_status_t sz_regex_counts_ampere(sz_regex_engine_t const *engi
     return status;
 }
 
-STRINGZILLA_API sz_status_t sz_regex_find_ampere(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                                 sz_match_t *matches, sz_size_t matches_capacity,
-                                                 sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
-                                                 sz_size_t workspace_bytes, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_regex_search_ampere(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                   sz_match_t *matches, sz_size_t matches_capacity,
+                                                   sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_ampere_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);

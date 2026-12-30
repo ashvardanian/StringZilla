@@ -1,8 +1,8 @@
-"""UTF-8 codepoint counting and iteration: sz.utf8_count and sz.utf8_codepoints.
+"""UTF-8 codepoint counting and iteration: sz.utf8_count and sz.utf8_runes.
 
 Mirrors the C++ test/utf8_runes.cpp translation unit.
 
-Covers: utf8_count and utf8_codepoints on ASCII, multi-byte, and mixed-script text, str/String/bytes
+Covers: utf8_count and utf8_runes on ASCII, multi-byte, and mixed-script text, str/String/bytes
 input parity, round-trip fidelity against random valid UTF-8 corpora, malformed-byte safety
 including lossy U+FFFD decoding, and cross-backend agreement on curated, malformed, and random
 corpora.
@@ -12,10 +12,10 @@ self-consistency across every SIMD backend.
 Run:
     uv pip install numpy pyarrow pytest pytest-repeat
     uv pip install -e . --force-reinstall --no-build-isolation
-    uv run --no-project python -m pytest test/utf8_codepoints.py -q
-    STRINGZILLA_SEED=42 STRINGZILLA_SCALE=10 uv run --no-project python -m pytest test/utf8_codepoints.py -q
+    uv run --no-project python -m pytest test/utf8_runes.py -q
+    STRINGZILLA_SEED=42 STRINGZILLA_SCALE=10 uv run --no-project python -m pytest test/utf8_runes.py -q
 
-File: test/utf8_codepoints.py
+File: test/utf8_runes.py
 Author: Ash Vardanian
 Date: November 24, 2025
 """
@@ -67,15 +67,15 @@ def test_utf8_count_counts_scalars_not_bytes():
     assert sz.utf8_count("𐍈") == 1  # Gothic letter (4 bytes)
 
 
-def test_utf8_codepoints_match_python_iteration():
-    """utf8_codepoints yields one int per Unicode scalar value, matching Python's own iteration."""
-    assert list(sz.utf8_codepoints("")) == []
-    assert list(sz.utf8_codepoints("AB")) == [65, 66]
+def test_utf8_runes_match_python_iteration():
+    """utf8_runes yields one int per Unicode scalar value, matching Python's own iteration."""
+    assert list(sz.utf8_runes("")) == []
+    assert list(sz.utf8_runes("AB")) == [65, 66]
     for text in ["café", "日本語", "🎉", "αβγδ", "АБВГ", "𐍈", "hello世界"]:
-        assert list(sz.utf8_codepoints(text)) == [ord(c) for c in text]
+        assert list(sz.utf8_runes(text)) == [ord(c) for c in text]
     # str, String, and bytes inputs agree.
-    assert list(sz.utf8_codepoints(sz.String("café"))) == [ord(c) for c in "café"]
-    assert list(sz.utf8_codepoints("café".encode())) == [ord(c) for c in "café"]
+    assert list(sz.utf8_runes(sz.String("café"))) == [ord(c) for c in "café"]
+    assert list(sz.utf8_runes("café".encode())) == [ord(c) for c in "café"]
 
 
 # endregion Unit
@@ -93,14 +93,14 @@ def test_utf8_count_round_trip(rng: Random):
         assert sz.utf8_count(raw) == len(text)
 
 
-def test_utf8_codepoints_round_trip(rng: Random):
-    """On valid UTF-8 corpora, utf8_codepoints reproduces Python's codepoint sequence for str and bytes inputs."""
+def test_utf8_runes_round_trip(rng: Random):
+    """On valid UTF-8 corpora, utf8_runes reproduces Python's codepoint sequence for str and bytes inputs."""
     for _ in range(scaled_iterations(200)):
         raw = random_segmentation_corpus(rng.randint(1, 400), "valid", None, rng)
         text = raw.decode("utf-8")
         expected = [ord(c) for c in text]
-        assert list(sz.utf8_codepoints(text)) == expected
-        assert list(sz.utf8_codepoints(raw)) == expected
+        assert list(sz.utf8_runes(text)) == expected
+        assert list(sz.utf8_runes(raw)) == expected
 
 
 def test_utf8_count_malformed(rng: Random):
@@ -110,14 +110,14 @@ def test_utf8_count_malformed(rng: Random):
         assert 0 <= count <= len(raw)
 
 
-def test_utf8_codepoints_malformed(rng: Random):
+def test_utf8_runes_malformed(rng: Random):
     """Lossy + total: malformed bytes decode to U+FFFD, iteration never raises, and only scalar values are emitted."""
-    assert list(sz.utf8_codepoints(b"a\xffb")) == [0x61, 0xFFFD, 0x62]
+    assert list(sz.utf8_runes(b"a\xffb")) == [0x61, 0xFFFD, 0x62]
     # A truncated tail is one U+FFFD, also when it starts a fresh batch past a full one.
-    assert list(sz.utf8_codepoints(b"a\xe2\x82")) == [0x61, 0xFFFD]
-    assert list(sz.utf8_codepoints(b"a" * 64 + b"\xe2\x82")) == [0x61] * 64 + [0xFFFD]
+    assert list(sz.utf8_runes(b"a\xe2\x82")) == [0x61, 0xFFFD]
+    assert list(sz.utf8_runes(b"a" * 64 + b"\xe2\x82")) == [0x61] * 64 + [0xFFFD]
     for raw in adversarial_utf8_inputs(rng, random_input_count=scaled_iterations(500)):
-        for codepoint in sz.utf8_codepoints(raw):
+        for codepoint in sz.utf8_runes(raw):
             assert 0 <= codepoint <= 0x10FFFF
             assert not (0xD800 <= codepoint <= 0xDFFF)
 

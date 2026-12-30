@@ -791,11 +791,12 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_metal(sz_subdocuments_engine_
         STRINGZILLA_NULL, 0, STRINGZILLA_NULL, malformed_index, overflow, workspace, workspace_bytes, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_find_metal(sz_subdocuments_engine_t const *engine,
-                                                       sz_strings_view_t const *documents, sz_match_t *matches,
-                                                       sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                       sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
-                                                       sz_size_t workspace_bytes, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_subdocuments_search_metal(sz_subdocuments_engine_t const *engine,
+                                                         sz_strings_view_t const *documents, sz_match_t *matches,
+                                                         sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                         sz_size_t *malformed_index, sz_size_t *overflow,
+                                                         void *workspace, sz_size_t workspace_bytes,
+                                                         sz_stream_t stream) {
     sz_status_t const status = sz_subdocuments_check_metal_(engine, documents, malformed_index, overflow, workspace);
     if (status != sz_success_k) return status;
     return sz_subdocuments_walks_metal_(engine, documents, STRINGZILLA_NULL, STRINGZILLA_NULL, 0, matches,

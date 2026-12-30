@@ -186,10 +186,10 @@ export const memory64Probe = new Uint8Array([
 ]);
 
 /** The SIMD capabilities a WebAssembly module is built for, from the fastest down. */
-export type WasmSimdTier = "v128relaxed" | "v128" | "serial";
+export type WASMCapability = "v128relaxed" | "v128" | "serial";
 
 /** The best capability this engine validates; `serial` where it validates neither probe. */
-export function detectWasmSimdTier(): WasmSimdTier {
+export function detectWASMCapability(): WASMCapability {
     if (WebAssembly.validate(relaxedProbe)) return "v128relaxed";
     if (WebAssembly.validate(simd128Probe)) return "v128";
     return "serial";
@@ -197,7 +197,7 @@ export function detectWasmSimdTier(): WasmSimdTier {
 
 /** Whether the engine runs an extended module: Memory64, Relaxed SIMD and memory shared across
  *  workers, which a browser grants only to a cross-origin isolated page. */
-export function detectWasmExtended(): boolean {
+export function detectWASMExtended(): boolean {
     // Node shares memory without cross-origin isolation and leaves the global undefined.
     const isolated =
         (globalThis as { crossOriginIsolated?: boolean })

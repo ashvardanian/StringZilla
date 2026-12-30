@@ -808,7 +808,7 @@ unsafe extern "C" {
         workspace_bytes: sz_size_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
-    pub(crate) fn sz_substrings_find(
+    pub(crate) fn sz_substrings_search(
         engine: *const SubstringsEngine,
         haystacks: *const sz_strings_view_t,
         matches: *mut Match,
@@ -1062,15 +1062,15 @@ pub trait StringZillableUnary {
     ///
     /// let s1 = b"Hello";
     /// let s2 = b"World";
-    /// assert_ne!(s1.sz_hash(), s2.sz_hash());
+    /// assert_ne!(s1.sz_hash(0), s2.sz_hash(0));
     /// ```
-    fn sz_hash(&self) -> u64;
+    fn sz_hash(&self, seed: u64) -> u64;
 
     /// Returns a lazy UTF-8 character view with SIMD-accelerated operations.
     ///
     /// The view provides:
     /// - `.len()` for character count, computed on demand
-    /// - `.offset_of(n)` for random access to Nth character offset
+    /// - `.seek(n)` for random access to Nth character offset
     /// - `.iter()` for efficient batched iteration over characters
     ///
     /// # Examples
@@ -1085,7 +1085,7 @@ pub trait StringZillableUnary {
     /// assert_eq!(view.len(), 6);
     ///
     /// // Random access (byte offset of Nth character)
-    /// assert_eq!(view.offset_of(5), Some(5)); // 🌍 at byte 5
+    /// assert_eq!(view.seek(5), Some(5)); // 🌍 at byte 5
     ///
     /// // Efficient batched iteration
     /// let chars: Vec<char> = view.iter().collect();
@@ -1176,8 +1176,8 @@ where
         bytesum(self)
     }
 
-    fn sz_hash(&self) -> u64 {
-        hash(self)
+    fn sz_hash(&self, seed: u64) -> u64 {
+        hash(self, seed)
     }
 
     fn sz_utf8_runes(&self) -> UTF8View<'_> {

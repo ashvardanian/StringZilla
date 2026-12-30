@@ -21,7 +21,8 @@ struct strings;
 /**
  *  @brief A borrowed column in any layout of @c sz_strings_view_t, the twin of @c string_view_t.
  *
- *  The verbs over a column, like @c sz::gather and @c sz::join, live in the C++ SDK.
+ *  The verbs over a column, like @c sz::strings_to_tape and @c sz::strings_join,
+ *  live in the C++ SDK.
  */
 struct strings_view_t {
     using value_type = string_view_t;
@@ -76,43 +77,44 @@ struct strings_view_t {
         return {string.start, string.length};
     }
 
-    /** Deleted: <tt>sz::find(strings, needle, positions)</tt>, a kernel of ours. */
+    /** Deleted: <tt>sz::find_strings(strings, needle, positions)</tt>, a kernel of ours. */
     template <typename... arguments_types_>
     void find(arguments_types_ &&...) const = delete;
 
-    /** Deleted: <tt>sz::hashes(strings, hashes)</tt>, a kernel of ours. */
+    /** Deleted: <tt>sz::hash_strings(strings, hashes)</tt>, a kernel of ours. */
     template <typename... arguments_types_>
     void hashes(arguments_types_ &&...) const = delete;
 
-    /** Deleted: <tt>sz::utf8_count(strings, runes, malformed_index)</tt>, a kernel of ours. */
+    /** Deleted: <tt>sz::utf8_count_strings(strings, runes, malformed_index)</tt>,
+     *  a kernel of ours. */
     template <typename... arguments_types_>
     void utf8_count(arguments_types_ &&...) const = delete;
 
-    /** Deleted: <tt>sz::to_rows(strings, rows, width)</tt>, a kernel of ours. */
+    /** Deleted: <tt>sz::strings_to_rows(strings, rows, width)</tt>, a kernel of ours. */
     template <typename... arguments_types_>
     void to_rows(arguments_types_ &&...) const = delete;
 
-    /** Deleted: <tt>sz::gather(strings)</tt>, a kernel of ours. */
+    /** Deleted: <tt>sz::strings_to_tape(strings)</tt>, a kernel of ours. */
     template <typename... arguments_types_>
     void gather(arguments_types_ &&...) const = delete;
 
-    /** Deleted: <tt>sz::escape(strings, kind)</tt>, a kernel of ours. */
+    /** Deleted: <tt>sz::strings_escape(strings, kind)</tt>, a kernel of ours. */
     template <typename... arguments_types_>
     void escape(arguments_types_ &&...) const = delete;
 
-    /** Deleted: <tt>sz::unescape(strings, kind, malformed_index)</tt>, a kernel of ours. */
+    /** Deleted: <tt>sz::strings_unescape(strings, kind, malformed_index)</tt>, a kernel of ours. */
     template <typename... arguments_types_>
     void unescape(arguments_types_ &&...) const = delete;
 
-    /** Deleted: <tt>sz::lookup(strings, table)</tt>, a kernel of ours. */
+    /** Deleted: <tt>sz::strings_lookup(strings, table)</tt>, a kernel of ours. */
     template <typename... arguments_types_>
     void lookup(arguments_types_ &&...) const = delete;
 
-    /** Deleted: <tt>sz::normalize(strings, form)</tt>, a kernel of ours. */
+    /** Deleted: <tt>sz::strings_normalize(strings, form)</tt>, a kernel of ours. */
     template <typename... arguments_types_>
     void normalize(arguments_types_ &&...) const = delete;
 
-    /** Deleted: <tt>sz::join(strings, between)</tt>, a kernel of ours. */
+    /** Deleted: <tt>sz::strings_join(strings, between)</tt>, a kernel of ours. */
     template <typename... arguments_types_>
     void join(arguments_types_ &&...) const = delete;
 };
@@ -158,11 +160,11 @@ struct strings {
 
     strings_view_t view() const noexcept sz_lifetime_bound_;
 
-    /** Deleted: <tt>sz::split_into(text, delimiters, kind)</tt>, a kernel of ours. */
+    /** Deleted: <tt>sz::strings_split(text, delimiters, kind)</tt>, a kernel of ours. */
     template <typename... arguments_types_>
     static void split(arguments_types_ &&...) = delete;
 
-    /** Deleted: <tt>sz::split_lines(text)</tt>, a kernel of ours. */
+    /** Deleted: <tt>sz::strings_split_lines(text)</tt>, a kernel of ours. */
     template <typename... arguments_types_>
     static void split_lines(arguments_types_ &&...) = delete;
 

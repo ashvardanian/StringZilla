@@ -433,7 +433,7 @@ impl AES256GCMEncryptor {
     /// Returns [`Status::UnexpectedDimensions`], absorbing nothing, if `output` is not as long as
     /// `text`.
     /// Returns [`Status::OverflowRisk`], absorbing nothing, if the message passes 2³⁶ − 32 bytes.
-    pub fn encrypt_into(&mut self, text: &[u8], output: &mut [u8]) -> Result<&mut Self> {
+    pub fn update_into(&mut self, text: &[u8], output: &mut [u8]) -> Result<&mut Self> {
         if text.len() != output.len() {
             return Err(fail(Status::UnexpectedDimensions, "the output must be as long as the text"));
         }
@@ -454,7 +454,7 @@ impl AES256GCMEncryptor {
     /// Encrypts one chunk in place and folds its ciphertext into the running tag.
     ///
     /// Returns [`Status::OverflowRisk`], absorbing nothing, if the message passes 2³⁶ − 32 bytes.
-    pub fn encrypt_in_place(&mut self, text: &mut [u8]) -> Result<&mut Self> {
+    pub fn update_in_place(&mut self, text: &mut [u8]) -> Result<&mut Self> {
         let length = text.len();
         let pointer = text.as_mut_ptr() as *mut c_void;
         unsafe {
@@ -537,7 +537,7 @@ impl AES256GCMDecryptor {
     /// Returns [`Status::UnexpectedDimensions`], absorbing nothing, if `output` is not as long as
     /// `text`.
     /// Returns [`Status::OverflowRisk`], absorbing nothing, if the message passes 2³⁶ − 32 bytes.
-    pub fn decrypt_unverified_into(&mut self, text: &[u8], output: &mut [u8]) -> Result<&mut Self> {
+    pub fn update_unverified_into(&mut self, text: &[u8], output: &mut [u8]) -> Result<&mut Self> {
         if text.len() != output.len() {
             return Err(fail(Status::UnexpectedDimensions, "the output must be as long as the text"));
         }
@@ -558,11 +558,11 @@ impl AES256GCMDecryptor {
     /// Decrypts one chunk in place and folds its ciphertext into the running tag.
     ///
     /// The emitted bytes are __not authenticated__, exactly as in
-    /// [`Self::decrypt_unverified_into`], and in place they also overwrite the ciphertext a failed
+    /// [`Self::update_unverified_into`], and in place they also overwrite the ciphertext a failed
     /// [`Self::verify`] would have to discard.
     ///
     /// Returns [`Status::OverflowRisk`], absorbing nothing, if the message passes 2³⁶ − 32 bytes.
-    pub fn decrypt_unverified_in_place(&mut self, text: &mut [u8]) -> Result<&mut Self> {
+    pub fn update_unverified_in_place(&mut self, text: &mut [u8]) -> Result<&mut Self> {
         let length = text.len();
         let pointer = text.as_mut_ptr() as *mut c_void;
         unsafe {
@@ -831,7 +831,7 @@ mod tests {
             for offset in (0..plaintext.len()).step_by(chunk) {
                 let taken = chunk.min(plaintext.len() - offset);
                 encryptor
-                    .encrypt_into(&plaintext[offset..offset + taken], &mut streamed[offset..offset + taken])
+                    .update_into(&plaintext[offset..offset + taken], &mut streamed[offset..offset + taken])
                     .unwrap();
             }
             assert_eq!(streamed, whole);
@@ -843,7 +843,7 @@ mod tests {
             for offset in (0..plaintext.len()).step_by(chunk) {
                 let taken = chunk.min(plaintext.len() - offset);
                 decryptor
-                    .decrypt_unverified_into(&whole[offset..offset + taken], &mut recovered[offset..offset + taken])
+                    .update_unverified_into(&whole[offset..offset + taken], &mut recovered[offset..offset + taken])
                     .unwrap();
             }
             decryptor.verify(&whole_tag).expect("the genuine tag must verify");
@@ -852,19 +852,19 @@ mod tests {
 
         // The streaming path emits bytes before anything authenticates them, so the refusal comes
         // from `verify` and the caller is left holding output it must discard itself. That is the
-        // risk `decrypt_unverified_into` names, and the reason the one-shot call exists.
+        // risk `update_unverified_into` names, and the reason the one-shot call exists.
         let mut forged_tag = whole_tag;
         forged_tag[15] ^= 0x80;
         let mut recovered = vec![0u8; plaintext.len()];
         let mut decryptor = sz::AES256GCMDecryptor::new(&key, &nonce);
         decryptor.associate(associated).unwrap();
-        decryptor.decrypt_unverified_into(&whole, &mut recovered).unwrap();
+        decryptor.update_unverified_into(&whole, &mut recovered).unwrap();
         assert_eq!(status_of(decryptor.verify(&forged_tag)), Some(sz::Status::AuthenticationFailed));
         assert_eq!(recovered, plaintext);
 
         // Associated data arriving after the message has begun is refused and absorbs nothing.
         let mut encryptor = sz::AES256GCMEncryptor::new(&key, &nonce);
-        encryptor.associate(associated).unwrap().encrypt_into(&plaintext, &mut recovered).unwrap();
+        encryptor.associate(associated).unwrap().update_into(&plaintext, &mut recovered).unwrap();
         assert_eq!(status_of(encryptor.associate(b"late")), Some(sz::Status::UnexpectedDimensions));
         assert_eq!(status_of(decryptor.associate(b"late")), Some(sz::Status::UnexpectedDimensions));
         assert_eq!(encryptor.digest(), whole_tag);
@@ -875,8 +875,8 @@ mod tests {
         encryptor.state.text_length = (1 << 36) - 32;
         decryptor.state.text_length = (1 << 36) - 32;
         let mut refused = [0x55u8; 1];
-        assert_eq!(status_of(encryptor.encrypt_in_place(&mut refused)), Some(sz::Status::OverflowRisk));
-        assert_eq!(status_of(decryptor.decrypt_unverified_in_place(&mut refused)), Some(sz::Status::OverflowRisk));
+        assert_eq!(status_of(encryptor.update_in_place(&mut refused)), Some(sz::Status::OverflowRisk));
+        assert_eq!(status_of(decryptor.update_unverified_in_place(&mut refused)), Some(sz::Status::OverflowRisk));
         assert_eq!(refused, [0x55u8; 1]);
     }
 
@@ -898,7 +898,7 @@ mod tests {
 
         // Drive it so the keystream and the pending block hold live material rather than zeros.
         let mut text = *b"material that must not survive the drop";
-        unsafe { (*slot.as_mut_ptr()).encrypt_in_place(&mut text) }.unwrap();
+        unsafe { (*slot.as_mut_ptr()).update_in_place(&mut text) }.unwrap();
         unsafe { core::ptr::drop_in_place(slot.as_mut_ptr()) };
 
         let payload =
@@ -928,7 +928,7 @@ mod tests {
         for offset in (0..ciphertext.len()).step_by(23) {
             let taken = 23.min(ciphertext.len() - offset);
             decryptor
-                .decrypt_unverified_into(&ciphertext[offset..offset + taken], &mut opened[offset..offset + taken])
+                .update_unverified_into(&ciphertext[offset..offset + taken], &mut opened[offset..offset + taken])
                 .unwrap();
         }
         decryptor.verify(&tag).expect("the genuine tag must verify");
@@ -940,7 +940,7 @@ mod tests {
         let mut decryptor = sz::AES256GCMDecryptor::new(&key, &nonce);
         decryptor.associate(associated).unwrap();
         for chunk in opened_in_place.chunks_mut(23) {
-            decryptor.decrypt_unverified_in_place(chunk).unwrap();
+            decryptor.update_unverified_in_place(chunk).unwrap();
         }
         decryptor.verify(&tag).expect("the genuine tag must verify");
         assert_eq!(opened_in_place, plaintext);
@@ -949,7 +949,7 @@ mod tests {
         // sender sealed, so the same tag must be refused.
         let mut unassociated = ciphertext.clone();
         let mut decryptor = sz::AES256GCMDecryptor::new(&key, &nonce);
-        decryptor.decrypt_unverified_in_place(&mut unassociated).unwrap();
+        decryptor.update_unverified_in_place(&mut unassociated).unwrap();
         assert_eq!(status_of(decryptor.verify(&tag)), Some(sz::Status::AuthenticationFailed));
 
         // A decryptor started on the wrong nonce emits neither the plaintext nor a matching tag.
@@ -958,7 +958,7 @@ mod tests {
         let mut mismatched = ciphertext.clone();
         let mut decryptor = sz::AES256GCMDecryptor::new(&key, &wrong_nonce);
         decryptor.associate(associated).unwrap();
-        decryptor.decrypt_unverified_in_place(&mut mismatched).unwrap();
+        decryptor.update_unverified_in_place(&mut mismatched).unwrap();
         assert_eq!(status_of(decryptor.verify(&tag)), Some(sz::Status::AuthenticationFailed));
         assert_ne!(mismatched, plaintext);
     }

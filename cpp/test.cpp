@@ -3,8 +3,8 @@
  *  @author Ash Vardanian
  *  @date November 26, 2026
  *  @brief The smoke test of the C++ SDK: an @c sz::string built and grown past its inline buffer,
- *      a find and an rfind, a seeded hash, an argsort, an intersect, an escape into a caller tape
- *      and an owned one, one round through each batch engine, and what the SDK refuses to compile.
+ *      a find and an rfind, a seeded hash, a sort, an intersect, an escape into a caller tape and
+ *      an owned one, one round through each batch engine, and what the SDK refuses to compile.
  *
  *  It links the archive a @c stringzilla::cpp consumer links, not the header-only engine, so every
  *  call dispatches through the compiled kernels. The suites in @c test/ check each kernel and each
@@ -21,10 +21,10 @@
 #include <string>          // `std::string` - the owning temporary the ranges refuse
 #include <string_view>     // `std::string_view` - the borrowed view the ranges accept
 #include <type_traits>     // `std::is_convertible_v`
-#include <vector>          // `std::vector` - the argsort input
+#include <vector>          // `std::vector` - the sort input
 
 #include "stringzilla/stringzilla.h"   // `sz_version_major`, the C ABI the banner reports
-#include "stringzilla/stringzilla.hpp" // `sz::string`, `sz::argsort`, `sz::intersect`, the engines
+#include "stringzilla/stringzilla.hpp" // `sz::string`, `sz::sort_order`, `sz::intersect`, the engines
 
 namespace sz = ashvardanian::stringzilla;
 
@@ -110,12 +110,12 @@ consteval int host_verbs_taking() {
     allocator_type_ const *allocator = nullptr;
     int taking = 0;
     taking += requires { typename sz::strings<allocator_type_>; };
-    taking += requires { sz::gather(*column, *allocator); };
-    taking += requires { sz::join(*column, ",", *allocator); };
-    taking += requires { sz::argsort(*texts, 0, direction, *allocator); };
-    taking += requires { sz::argsort(*texts, extract, order, 0, direction, *allocator); };
-    taking += requires { sz::argsort_utf8_uncased(*texts, 0, direction, *allocator); };
-    taking += requires { sz::argsort_utf8_uncased(*texts, extract, order, 0, direction, *allocator); };
+    taking += requires { sz::strings_to_tape(*column, *allocator); };
+    taking += requires { sz::strings_join(*column, ",", *allocator); };
+    taking += requires { sz::sort_order(*texts, 0, direction, *allocator); };
+    taking += requires { sz::sort_order(*texts, extract, order, 0, direction, *allocator); };
+    taking += requires { sz::sort_uncased_order(*texts, 0, direction, *allocator); };
+    taking += requires { sz::sort_uncased_order(*texts, extract, order, 0, direction, *allocator); };
     taking += requires { sz::intersect(*texts, *texts, 0, *allocator); };
     taking += requires { sz::intersect(*texts, extract, *texts, extract, 0, order, order, *allocator); };
     return taking;
@@ -213,7 +213,7 @@ static void test_string_find() noexcept {
     if (!expect_true(sz::succeeded(status))) return;
     expect_true(sz::find(text, "abra") == 0 && sz::rfind(text, "abra") == 7);
     expect_true(sz::find(text, "cad") == 4 && sz::find(text, "abra", 1) == 7);
-    expect_true(sz::find(text, 'c') == 4 && sz::rfind(text, 'a') == 10);
+    expect_true(sz::find_byte(text, 'c') == 4 && sz::rfind_byte(text, 'a') == 10);
     expect_true(sz::find(text, "xyz") == sz::string_t::npos && sz::rfind(text, "xyz") == sz::string_t::npos);
     expect_true(sz::count(sz::string_view_t(), "") == 1);
     std::size_t split_bytes = 0;
@@ -241,14 +241,14 @@ static void test_string_hash() noexcept {
 }
 
 /** The permutation that sorts four words, two of them equal. */
-static void test_argsort() noexcept {
+static void test_sort_order() noexcept {
     std::vector<sz::string_view_t> const words {"banana", "apple", "cherry", "apple"};
-    auto [order, status] = sz::argsort(words);
+    auto [order, status] = sz::sort_order(words);
     if (!expect_true(sz::succeeded(status) && order.size() == words.size())) return;
     expect_true(order[0] == 1 && order[1] == 3);
     expect_true(order[2] == 0 && order[3] == 2);
 
-    auto [descending, descending_status] = sz::argsort(words, 0, sz::sort_direction_t::descending_k);
+    auto [descending, descending_status] = sz::sort_order(words, 0, sz::sort_direction_t::descending_k);
     if (!expect_true(sz::succeeded(descending_status) && descending.size() == words.size())) return;
     expect_true(descending[0] == 2 && descending[1] == 0);
 }
@@ -360,12 +360,12 @@ static void test_substrings_engine() noexcept {
     expect_true(counts[0] == 2 && counts[1] == 0 && overflow == 0);
     sz_match_t matches[2] {};
     std::size_t offsets[3] {};
-    expect_true(sz::succeeded(engine.find(sz::strings_view_t(haystacks), matches, offsets, overflow, workspace)));
+    expect_true(sz::succeeded(engine.search(sz::strings_view_t(haystacks), matches, offsets, overflow, workspace)));
     expect_true(offsets[1] == 2 && offsets[2] == 2 && overflow == 0);
-    expect_true(engine.find(sz::strings_view_t(haystacks), matches, {offsets, 2}, overflow, workspace) ==
+    expect_true(engine.search(sz::strings_view_t(haystacks), matches, {offsets, 2}, overflow, workspace) ==
                 sz::status_t::unexpected_dimensions_k);
-    expect_true(engine.find(sz::strings_view_t(haystacks), matches, offsets, overflow,
-                            {workspace.data(), workspace_bytes - 1}) == sz::status_t::unexpected_dimensions_k);
+    expect_true(engine.search(sz::strings_view_t(haystacks), matches, offsets, overflow,
+                              {workspace.data(), workspace_bytes - 1}) == sz::status_t::unexpected_dimensions_k);
 }
 
 /** One JSON path counted in a document holding it and in one without, then in a malformed one. */
@@ -427,29 +427,30 @@ static void test_strings_escape() noexcept {
     sz::string_view_t const texts[] {"a\"b", "cd"};
     sz::strings_view_t const strings(texts);
     std::size_t payload_capacity = 0;
-    auto const [needed, sized] = sz::escape_workspace(2, 5, sz_escape_json_k, payload_capacity);
+    auto const [needed, sized] = sz::strings_escape_workspace(2, 5, sz_escape_json_k, payload_capacity);
     if (!expect_true(sz::succeeded(sized) && needed.device.fastest_bytes == 0 && payload_capacity == 30)) return;
     char payload[30] {};
     sz_u32_t offsets[3] {};
     sz_strings_span_t tape {};
     tape.layout = sz_strings_u32_tape_k, tape.count = 2, tape.payload_bytes = payload_capacity;
     tape.data.u32_tape.data = payload, tape.data.u32_tape.offsets = offsets;
-    expect_true(sz::succeeded(sz::escape(strings, sz_escape_json_k, tape, {})) && offsets[2] == 6 &&
+    expect_true(sz::succeeded(sz::strings_escape(strings, sz_escape_json_k, tape, {})) && offsets[2] == 6 &&
                 sz::string_view_t(payload, 6) == "a\\\"bcd");
     tape.payload_bytes = 6;
-    expect_true(sz::succeeded(sz::escape(strings, sz_escape_json_k, tape, {})) && offsets[2] == 6);
+    expect_true(sz::succeeded(sz::strings_escape(strings, sz_escape_json_k, tape, {})) && offsets[2] == 6);
     // Short, the offsets still name every string, so the last one asks for 6 bytes.
     tape.payload_bytes = 3;
-    expect_true(sz::succeeded(sz::escape(strings, sz_escape_json_k, tape, {})) && offsets[1] == 4 && offsets[2] == 6);
+    expect_true(sz::succeeded(sz::strings_escape(strings, sz_escape_json_k, tape, {})) && offsets[1] == 4 &&
+                offsets[2] == 6);
 
-    auto const [escaped, escaped_status] = sz::escape(strings, sz_escape_json_k);
+    auto const [escaped, escaped_status] = sz::strings_escape(strings, sz_escape_json_k);
     expect_true(sz::succeeded(escaped_status) && escaped.size() == 2 && escaped[0] == "a\\\"b" && escaped[1] == "cd");
 
     // Columns of no payload bytes, one of no strings at all included, need no payload block.
     sz::string_view_t const empty_texts[] {""};
-    auto const [empty, empty_status] = sz::escape(sz::strings_view_t(empty_texts), sz_escape_json_k);
+    auto const [empty, empty_status] = sz::strings_escape(sz::strings_view_t(empty_texts), sz_escape_json_k);
     expect_true(sz::succeeded(empty_status) && empty.size() == 1 && empty[0].empty());
-    auto const [none, none_status] = sz::escape(sz::strings_t {}.view(), sz_escape_hex_k);
+    auto const [none, none_status] = sz::strings_escape(sz::strings_t {}.view(), sz_escape_hex_k);
     expect_true(sz::succeeded(none_status) && none.empty());
 }
 
@@ -459,9 +460,9 @@ int main() {
     run_test_case("sz::string::append", test_string_append);
     run_test_case("sz::string::find", test_string_find);
     run_test_case("sz::string_view_t::hash", test_string_hash);
-    run_test_case("sz::argsort", test_argsort);
+    run_test_case("sz::sort_order", test_sort_order);
     run_test_case("sz::intersect", test_intersect);
-    run_test_case("sz::escape", test_strings_escape);
+    run_test_case("sz::strings_escape", test_strings_escape);
     run_test_case("sz::levenshtein_engine_t", test_levenshtein_engine);
     run_test_case("sz::ngrams_engine_t", test_ngrams_engine);
     run_test_case("sz::substrings_engine_t", test_substrings_engine);

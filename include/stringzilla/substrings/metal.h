@@ -547,11 +547,11 @@ STRINGZILLA_API sz_status_t sz_substrings_counts_metal(sz_substrings_engine_t co
     return sz_metal_commit_(&call, status);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_find_metal(sz_substrings_engine_t const *engine,
-                                                     sz_strings_view_t const *haystacks, sz_match_t *matches,
-                                                     sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                     sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
-                                                     sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_substrings_search_metal(sz_substrings_engine_t const *engine,
+                                                       sz_strings_view_t const *haystacks, sz_match_t *matches,
+                                                       sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                       sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                                       sz_stream_t stream) {
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_substrings_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_substrings_arguments_metal_t arguments;

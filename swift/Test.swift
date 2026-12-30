@@ -15,29 +15,29 @@ import Testing
 /// Mixes ASCII with one astral codepoint, so runes and UTF-8 bytes disagree.
 let greeting = "Hello, world! Welcome to StringZilla. 👋"
 
-@Test func countRunes() {
+@Test func utf8Count() {
     #expect(greeting.utf8.count == 42)
-    #expect(greeting.countRunes() == greeting.unicodeScalars.count)
-    #expect(greeting.countRunes() == 39)
-    #expect("".countRunes() == 0)
-    #expect("abc".countRunes() == 3)
+    #expect(greeting.utf8Count() == greeting.unicodeScalars.count)
+    #expect(greeting.utf8Count() == 39)
+    #expect("".utf8Count() == 0)
+    #expect("abc".utf8Count() == 3)
 }
 
-@Test func indexOfRune() throws {
+@Test func utf8Seek() throws {
     let mixed = "aé中𝄞b"  // 1, 2, 3, 4 and 1 bytes
-    #expect((mixed.countRunes(), mixed.utf8.count) == (5, 11))
-    #expect(mixed.index(ofRune: 0) == mixed.startIndex)
-    #expect(mixed[try #require(mixed.index(ofRune: 2))...] == "中𝄞b")
-    #expect(mixed[try #require(mixed.index(ofRune: 3))...] == "𝄞b")
-    #expect(mixed[try #require(mixed.index(ofRune: 4))...] == "b")
-    #expect(mixed.index(ofRune: 5) == nil)
-    #expect(mixed.index(ofRune: 99) == nil)
-    #expect(mixed.index(ofRune: -1) == nil)
+    #expect((mixed.utf8Count(), mixed.utf8.count) == (5, 11))
+    #expect(mixed.utf8Seek(0) == mixed.startIndex)
+    #expect(mixed[try #require(mixed.utf8Seek(2))...] == "中𝄞b")
+    #expect(mixed[try #require(mixed.utf8Seek(3))...] == "𝄞b")
+    #expect(mixed[try #require(mixed.utf8Seek(4))...] == "b")
+    #expect(mixed.utf8Seek(5) == nil)
+    #expect(mixed.utf8Seek(99) == nil)
+    #expect(mixed.utf8Seek(-1) == nil)
 }
 
-@Test func indexOfRuneMatchesUnicodeScalars() {
+@Test func utf8SeekMatchesUnicodeScalars() {
     for (offset, position) in greeting.unicodeScalars.indices.enumerated() {
-        #expect(greeting.index(ofRune: offset) == position.samePosition(in: greeting))
+        #expect(greeting.utf8Seek(offset) == position.samePosition(in: greeting))
     }
 }
 
@@ -55,12 +55,12 @@ struct Search: Sendable, CustomTestStringConvertible {
 }
 
 @Test(arguments: [
-    Search("first substring", "world! Welcome to StringZilla. 👋") { $0.findFirst(substring: "world") },
-    Search("last substring", "o StringZilla. 👋") { $0.findLast(substring: "o") },
-    Search("first vowel", "ello, world! Welcome to StringZilla. 👋") { $0.findFirst(characterFrom: "aeiou") },
-    Search("last vowel", "a. 👋") { $0.findLast(characterFrom: "aeiou") },
-    Search("first non-vowel", greeting) { $0.findFirst(characterNotFrom: "aeiou") },
-    Search("last non-vowel", "👋") { $0.findLast(characterNotFrom: "aeiou") },
+    Search("first substring", "world! Welcome to StringZilla. 👋") { $0.find("world") },
+    Search("last substring", "o StringZilla. 👋") { $0.rfind("o") },
+    Search("first vowel", "ello, world! Welcome to StringZilla. 👋") { $0.findByteset("aeiou") },
+    Search("last vowel", "a. 👋") { $0.rfindByteset("aeiou") },
+    Search("first non-vowel", greeting) { $0.findNotByteset("aeiou") },
+    Search("last non-vowel", "👋") { $0.rfindNotByteset("aeiou") },
 ])
 func search(_ search: Search) throws {
     let index = try #require(search.find(greeting))
@@ -68,7 +68,7 @@ func search(_ search: Search) throws {
 }
 
 @Test func searchWithoutMatch() {
-    #expect("aeiou".findLast(characterNotFrom: "aeiou") == nil)
+    #expect("aeiou".rfindNotByteset("aeiou") == nil)
 }
 
 #if canImport(ObjectiveC)
@@ -77,14 +77,14 @@ func search(_ search: Search) throws {
         let bridged = NSString(string: greeting) as String
         try #require(bridged.utf8.withContiguousStorageIfAvailable { _ in true } == nil)
         #expect(bridged.utf8.hash() == greeting.hash())
-        #expect(bridged[...].utf8.countRunes() == greeting.countRunes())
-        let found = try #require(bridged.utf8.findFirst(substring: "world".utf8))
+        #expect(bridged[...].utf8.utf8Count() == greeting.utf8Count())
+        let found = try #require(bridged.utf8.find("world".utf8))
         #expect(bridged.utf8.distance(from: bridged.utf8.startIndex, to: found) == 7)
     }
 #endif
 
-@Test func utf8UncasedFoldedBytes() throws {
-    #expect(try "Straße".utf8UncasedFoldedBytes() == Array("strasse".utf8))
+@Test func utf8UncasedFold() throws {
+    #expect(try "Straße".utf8UncasedFold() == Array("strasse".utf8))
 }
 
 @Test func utf8UncasedSearch() throws {
@@ -92,17 +92,17 @@ func search(_ search: Search) throws {
         "Die Temperaturschwankungen im kosmischen Mikrowellenhintergrund sind ein Maß von etwa 20 µK.\n"
         + "Typografisch sieht man auch: ein Maß von etwa 20 μK."
     let needle = "EIN MASS VON ETWA 20 μK"
-    let first = try #require(haystack.utf8UncasedSearch(substring: needle))
+    let first = try #require(haystack.utf8UncasedSearch(needle))
     #expect(haystack[first] == "ein Maß von etwa 20 µK")
     let rest = String(haystack[first.upperBound...])
-    let second = try #require(try UTF8UncasedNeedle(needle).findFirst(in: rest))
+    let second = try #require(try UTF8UncasedNeedle(needle).searchIn(rest))
     #expect(rest[second] == "ein Maß von etwa 20 μK")
 }
 
 @Test func utf8UncasedSearchEmptyNeedle() throws {
     let empty = "aé".startIndex ..< "aé".startIndex
-    #expect("aé".utf8UncasedSearch(substring: "") == empty)
-    #expect(try UTF8UncasedNeedle("").findFirst(in: "aé") == empty)
+    #expect("aé".utf8UncasedSearch("") == empty)
+    #expect(try UTF8UncasedNeedle("").searchIn("aé") == empty)
 }
 
 @Test func hash() {
@@ -120,7 +120,7 @@ func search(_ search: Search) throws {
 func streamed(_ chunks: String..., seed: UInt64 = 0) -> UInt64 {
     let hasher = Hasher(seed: seed)
     for chunk in chunks { hasher.update(chunk) }
-    return hasher.finalize()
+    return hasher.digest()
 }
 
 @Test func streamingHash() {
@@ -129,19 +129,19 @@ func streamed(_ chunks: String..., seed: UInt64 = 0) -> UInt64 {
     #expect(streamed("Hello, world!") == streamed("Hello", ", world!"))
     #expect(streamed("", "test", "") == streamed("test"))
     #expect(streamed("test", seed: 0) != streamed("test", seed: 123))
-    #expect(Hasher().update("Hello").update(", ").update("world!").finalize() == streamed("Hello, world!"))
+    #expect(Hasher().update("Hello").update(", ").update("world!").digest() == streamed("Hello, world!"))
 }
 
 @Test func streamingHashReset() {
     let hasher = Hasher(seed: 42)
     hasher.update("first")
-    let seeded = hasher.finalize()
+    let seeded = hasher.digest()
     hasher.reset(seed: 42)
     hasher.update("first")
-    #expect(hasher.finalize() == seeded)
+    #expect(hasher.digest() == seeded)
     hasher.reset(seed: 123)
     hasher.update("first")
-    #expect(hasher.finalize() != seeded)
+    #expect(hasher.digest() != seeded)
 }
 
 /// NIST test vectors.
@@ -165,14 +165,16 @@ func sha256(_ message: String, _ hex: String) {
     #expect(hasher.digest() == "test".sha256())
 }
 
-@Test func utf8WordsTileInput() {
+@Test func utf8WordbreaksTileInput() {
     let text = "Hello, world! 👋"
-    let words = text.utf8Words().map { String(text[$0]) }
+    let words = text.utf8Wordbreaks().map { String(text[$0]) }
     #expect(words.joined() == text)
     #expect(words.contains("Hello"))
     #expect(words.contains("world"))
     let long = String(repeating: "word ", count: 100)  // 200 segments, four 64-entry batches
-    #expect(long.utf8Words().map { String(long[$0]) } == Array(repeating: ["word", " "], count: 100).flatMap { $0 })
+    #expect(
+        long.utf8Wordbreaks().map { String(long[$0]) } == Array(repeating: ["word", " "], count: 100).flatMap { $0 }
+    )
 }
 
 /// One split of `text`, and the segments it must produce.
@@ -196,51 +198,53 @@ struct Split: Sendable, CustomTestStringConvertible {
 }
 
 @Test(arguments: [
-    Split("lines keep empty gaps", "a\n\nb\n", ["a", "", "b", ""]) { $0.utf8Lines() },
-    Split("lines skip empty gaps", "a\n\nb\n", ["a", "b"]) { $0.utf8Lines(skipEmpty: true) },
-    Split("CR LF is one delimiter", "a\r\nb", ["a", "b"]) { $0.utf8Lines() },
-    Split("lines without a trailing newline", "a\nb", ["a", "b"]) { $0.utf8Lines() },
-    Split("an empty text is one empty line", "", [""]) { $0.utf8Lines() },
-    Split("an empty text has no non-empty lines", "", []) { $0.utf8Lines(skipEmpty: true) },
+    Split("lines keep empty gaps", "a\n\nb\n", ["a", "", "b", ""]) { $0.utf8SplitNewlines() },
+    Split("lines skip empty gaps", "a\n\nb\n", ["a", "b"]) { $0.utf8SplitNewlines(skipEmpty: true) },
+    Split("CR LF is one delimiter", "a\r\nb", ["a", "b"]) { $0.utf8SplitNewlines() },
+    Split("lines without a trailing newline", "a\nb", ["a", "b"]) { $0.utf8SplitNewlines() },
+    Split("an empty text is one empty line", "", [""]) { $0.utf8SplitNewlines() },
+    Split("an empty text has no non-empty lines", "", []) { $0.utf8SplitNewlines(skipEmpty: true) },
     Split(
         "lines across delimiter batches",
         String(repeating: "a\n", count: 100),
         Array(repeating: "a", count: 100) + [""]
     ) {
-        $0.utf8Lines()
+        $0.utf8SplitNewlines()
     },
-    Split("tokens keep empty gaps", "  hi  ", ["", "", "hi", "", ""]) { $0.utf8Tokens() },
-    Split("tokens skip empty gaps", "  hi  ", ["hi"]) { $0.utf8Tokens(skipEmpty: true) },
+    Split("tokens keep empty gaps", "  hi  ", ["", "", "hi", "", ""]) { $0.utf8SplitWhitespaces() },
+    Split("tokens skip empty gaps", "  hi  ", ["hi"]) { $0.utf8SplitWhitespaces(skipEmpty: true) },
     Split("spaces, tabs and newlines all separate", "the quick\tbrown\nfox", ["the", "quick", "brown", "fox"]) {
-        $0.utf8Tokens(skipEmpty: true)
+        $0.utf8SplitWhitespaces(skipEmpty: true)
     },
-    Split("U+3000 separates as one 3-byte codepoint", "a\u{3000}b", ["a", "b"]) { $0.utf8Tokens(skipEmpty: true) },
+    Split("U+3000 separates as one 3-byte codepoint", "a\u{3000}b", ["a", "b"]) {
+        $0.utf8SplitWhitespaces(skipEmpty: true)
+    },
 ])
 func split(_ row: Split) {
     #expect(row.split(row.text).map { String(row.text[$0]) } == row.segments)
 }
 
 @Test func byteOrder() {
-    #expect("apple".compare("banana") == .ascending)
-    #expect("banana".compare("apple") == .descending)
-    #expect("apple".compare("apple") == .equal)
-    #expect("app".compare("apple") == .ascending)  // a prefix orders before its extensions
+    #expect("apple".order("banana") == .less)
+    #expect("banana".order("apple") == .greater)
+    #expect("apple".order("apple") == .equal)
+    #expect("app".order("apple") == .less)  // a prefix orders before its extensions
 }
 
 @Test func equals() {
-    #expect("StringZilla".equals("StringZilla"))
-    #expect(!"StringZilla".equals("StringZillb"))
-    #expect(!"String".equals("StringZilla"))  // a shared prefix is not enough
+    #expect("StringZilla".equal("StringZilla"))
+    #expect(!"StringZilla".equal("StringZillb"))
+    #expect(!"String".equal("StringZilla"))  // a shared prefix is not enough
 }
 
 @Test func utf8UncasedOrder() {
     #expect("HELLO".utf8UncasedOrder("hello") == .equal)
     #expect("Straße".utf8UncasedOrder("STRASSE") == .equal)  // ß folds to "ss"
-    #expect("apple".utf8UncasedOrder("BANANA") == .ascending)
+    #expect("apple".utf8UncasedOrder("BANANA") == .less)
 }
 
 /// Text, form, and the bytes it normalizes to.
-let normalizations: [(String, StringZillaNormalizationForm, String)] = [
+let normalizations: [(String, NormalForm, String)] = [
     ("e\u{0301}", .nfc, "\u{00E9}"),
     ("\u{00E9}", .nfd, "e\u{0301}"),
     ("", .nfc, ""),
@@ -248,13 +252,13 @@ let normalizations: [(String, StringZillaNormalizationForm, String)] = [
 ]
 
 @Test(arguments: normalizations)
-func normalize(_ text: String, _ form: StringZillaNormalizationForm, _ normalized: String) throws {
+func normalize(_ text: String, _ form: NormalForm, _ normalized: String) throws {
     // Bytes, since `String` equality already treats canonical equivalents as equal.
-    #expect(try text.utf8Normalized(form) == Array(normalized.utf8))
+    #expect(try text.utf8Normalize(form) == Array(normalized.utf8))
 }
 
 /// Text, form, and whether the text is already in that form.
-let normalizationChecks: [(String, StringZillaNormalizationForm, Bool)] = [
+let normalizationChecks: [(String, NormalForm, Bool)] = [
     ("\u{00E9}", .nfc, true),
     ("e\u{0301}", .nfc, false),
     ("e\u{0301}", .nfd, true),
@@ -265,15 +269,14 @@ let normalizationChecks: [(String, StringZillaNormalizationForm, Bool)] = [
 ]
 
 @Test(arguments: normalizationChecks)
-func detectNormalization(_ text: String, _ form: StringZillaNormalizationForm, _ isNormalized: Bool) {
-    #expect(text.isUTF8Normalized(form) == isNormalized)
-    #expect((text.utf8NormalizationViolation(form) == nil) == isNormalized)
+func detectNormalization(_ text: String, _ form: NormalForm, _ isNormalized: Bool) {
+    #expect((text.utf8FindDenormalized(form) == nil) == isNormalized)
 }
 
 @Test func capabilities() throws {
     let cpu = Device.cpu
     let enabled = try cpu.capabilitiesEnabled
-    let names: [(Capabilities, String)] = [
+    let names: [(Capability, String)] = [
         (.serial, "serial"), (.westmere, "westmere"), (.goldmont, "goldmont"), (.haswell, "haswell"),
         (.skylake, "skylake"), (.iceLake, "icelake"), (.neon, "neon"), (.neonAES, "neonaes"), (.neonSHA, "neonsha"),
         (.sve, "sve"), (.sve2, "sve2"), (.sve2AES, "sve2aes"), (.rvv, "rvv"), (.rvvCrypto, "rvvcrypto"),
@@ -282,18 +285,18 @@ func detectNormalization(_ text: String, _ form: StringZillaNormalizationForm, _
         (.cdna3, "cdna3"), (.cdna4, "cdna4"), (.cdna5, "cdna5"), (.metal, "metal"),
     ]
     for (capability, name) in names { #expect(capability.description == name) }
-    #expect(Capabilities.cpus.union(.gpus).isSubset(of: .any))
-    #expect(Capabilities.cpus.intersection(.gpus).isEmpty)
+    #expect(Capability.cpus.union(.gpus).isSubset(of: .any))
+    #expect(Capability.cpus.intersection(.gpus).isEmpty)
     #expect(enabled.contains(.serial))
     #expect(enabled.isSubset(of: try cpu.capabilitiesDetected.intersection(cpu.capabilitiesCompiled)))
     try cpu.configureThread(enabled)
     if let gpu = try? Device(kind: .metal, ordinal: 0) {
         #expect(throws: StringZilla.Error.self) { try gpu.configureThread(.any) }
     }
-    #expect(try Device.count(.cpu) == 1)
+    #expect(try Device.countDevices(.cpu) == 1)
     #expect(throws: StringZilla.Error.self) { try Device(kind: .cpu, ordinal: 1) }
     for kind in [DeviceKind.cuda, .rocm, .metal] {
-        let count = try Device.count(kind)
+        let count = try Device.countDevices(kind)
         #expect(throws: StringZilla.Error.self) { try Device(kind: kind, ordinal: count) }
     }
 }

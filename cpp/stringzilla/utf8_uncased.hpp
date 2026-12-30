@@ -80,13 +80,13 @@ struct matcher_utf8_uncased_search {
     utf8_uncased_needle_t needle_;
 
     /** Byte span of the last match, as folding may change it. */
-    size_type matched_length_ = 0;
+    size_type match_length_ = 0;
 
     /** Bytes to step past the last match: all of it, or one codepoint for an empty one. */
     size_type skipped_length_ = 0;
 
     matcher_utf8_uncased_search(utf8_uncased_needle_t needle) noexcept : needle_(needle) {}
-    size_type needle_length() const noexcept { return matched_length_; }
+    size_type needle_length() const noexcept { return match_length_; }
     size_type skip_length() const noexcept { return skipped_length_; }
     size_type operator()(string_type_ haystack) noexcept {
         sz_size_t match_length = 0;
@@ -97,26 +97,26 @@ struct matcher_utf8_uncased_search {
         if (!match) return string_type_::npos;
         size_type const offset = static_cast<size_type>(match - haystack.data());
         size_type const rest = haystack.size() - offset;
-        matched_length_ = static_cast<size_type>(match_length);
-        skipped_length_ = match_length || !rest ? matched_length_
+        match_length_ = static_cast<size_type>(match_length);
+        skipped_length_ = match_length || !rest ? match_length_
                                                 : sz_min_of_two(utf8_lead_length_(sz_bitcast_(sz_u8_t, *match)), rest);
         return offset;
     }
 };
 
 /** A case-insensitive match: its byte offset and its byte length, which folding may change. */
-struct sized_match_t {
+struct utf8_uncased_match_t {
     std::size_t offset {};
     std::size_t length {};
 
-    sized_match_t() noexcept = default;
-    sized_match_t(std::size_t o, std::size_t l) noexcept : offset(o), length(l) {}
+    utf8_uncased_match_t() noexcept = default;
+    utf8_uncased_match_t(std::size_t o, std::size_t l) noexcept : offset(o), length(l) {}
 
     operator bool() const noexcept { return offset != string_view_t::npos; }
-    bool operator==(sized_match_t const &other) const noexcept {
+    bool operator==(utf8_uncased_match_t const &other) const noexcept {
         return offset == other.offset && length == other.length;
     }
-    bool operator!=(sized_match_t const &other) const noexcept { return !(*this == other); }
+    bool operator!=(utf8_uncased_match_t const &other) const noexcept { return !(*this == other); }
 };
 
 /**
@@ -125,8 +125,8 @@ struct sized_match_t {
  *  @sa sz_utf8_uncased_search_best
  */
 template <a_string haystack_type_, sz_capability_t vendor_>
-expected<sized_match_t> utf8_uncased_search(haystack_type_ const &haystack, utf8_uncased_needle_t const &needle,
-                                            stream<vendor_> const &stream) noexcept {
+expected<utf8_uncased_match_t> utf8_uncased_search(haystack_type_ const &haystack, utf8_uncased_needle_t const &needle,
+                                                   stream<vendor_> const &stream) noexcept {
     string_view_t const text = view_of(haystack);
     sz_size_t match_length = 0;
     sz_cptr_t match = nullptr;
@@ -138,13 +138,13 @@ expected<sized_match_t> utf8_uncased_search(haystack_type_ const &haystack, utf8
 
 /** Finds the first case-insensitive match of @p needle in @p haystack, on the default stream. */
 template <a_string haystack_type_>
-sized_match_t utf8_uncased_search(haystack_type_ const &haystack, utf8_uncased_needle_t const &needle) noexcept {
+utf8_uncased_match_t utf8_uncased_search(haystack_type_ const &haystack, utf8_uncased_needle_t const &needle) noexcept {
     return default_mask_value_(utf8_uncased_search(haystack, needle, cpu_stream_t {}));
 }
 
 /** Finds the first case-insensitive match of @p needle, preparing it for this one search. */
 template <a_string haystack_type_, a_string needle_type_>
-sized_match_t utf8_uncased_search(haystack_type_ const &haystack, needle_type_ const &needle) noexcept {
+utf8_uncased_match_t utf8_uncased_search(haystack_type_ const &haystack, needle_type_ const &needle) noexcept {
     return utf8_uncased_search(haystack, utf8_uncased_needle_t(view_of(needle)));
 }
 

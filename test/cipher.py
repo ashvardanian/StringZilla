@@ -321,14 +321,14 @@ def test_gcm_streaming_at_every_chunk_size(rng: Random):
     for chunk_size in range(1, 41):
         encryptor = sz.AES256GCMEncryptor(key, AUTHENTICATED_NONCE)
         encryptor.associate(associated)
-        pieces = [encryptor.encrypt(body[start : start + chunk_size]) for start in range(0, span, chunk_size)]
+        pieces = [encryptor.update(body[start : start + chunk_size]) for start in range(0, span, chunk_size)]
         assert b"".join(pieces) == expected_ciphertext
         assert encryptor.digest() == expected_tag
 
         decryptor = sz.AES256GCMDecryptor(key, AUTHENTICATED_NONCE)
         decryptor.associate(associated)
         pieces = [
-            decryptor.decrypt_unverified(expected_ciphertext[start : start + chunk_size])
+            decryptor.update_unverified(expected_ciphertext[start : start + chunk_size])
             for start in range(0, span, chunk_size)
         ]
         assert b"".join(pieces) == body
@@ -346,7 +346,7 @@ def test_gcm_streaming_associated_in_chunks(rng: Random):
         encryptor = sz.AES256GCMEncryptor(key, AUTHENTICATED_NONCE)
         for start in range(0, len(associated), chunk_size):
             encryptor.associate(associated[start : start + chunk_size])
-        assert encryptor.encrypt(body) == expected_ciphertext
+        assert encryptor.update(body) == expected_ciphertext
         assert encryptor.digest() == expected_tag
 
 
@@ -359,7 +359,7 @@ def test_gcm_streaming_refuses_a_forged_tag(rng: Random):
     mutated = bytearray(ciphertext)
     mutated[len(mutated) // 2] ^= 0x40
     decryptor = sz.AES256GCMDecryptor(key, AUTHENTICATED_NONCE)
-    decryptor.decrypt_unverified(bytes(mutated))
+    decryptor.update_unverified(bytes(mutated))
     with pytest.raises(sz.AuthenticationError):
         decryptor.verify(tag)
 
@@ -370,19 +370,19 @@ def test_gcm_streaming_refuses_bytes_out_of_order():
     ciphertext, tag = key.encrypt(b"payload", AUTHENTICATED_NONCE, b"header")
 
     encryptor = sz.AES256GCMEncryptor(key, AUTHENTICATED_NONCE).associate(b"header")
-    assert encryptor.encrypt(b"payload") == ciphertext
+    assert encryptor.update(b"payload") == ciphertext
     with pytest.raises(ValueError, match="associate"):
         encryptor.associate(b"late")
     assert encryptor.digest() == tag
-    with pytest.raises(OverflowError, match="encrypt"):
-        encryptor.encrypt(b"more")
+    with pytest.raises(OverflowError, match="update"):
+        encryptor.update(b"more")
     with pytest.raises(ValueError, match="associate"):
         encryptor.associate(b"late")
     with pytest.raises(OverflowError, match="digest"):
         encryptor.digest()
 
     decryptor = sz.AES256GCMDecryptor(key, AUTHENTICATED_NONCE).associate(b"header")
-    assert decryptor.decrypt_unverified(ciphertext) == b"payload"
+    assert decryptor.update_unverified(ciphertext) == b"payload"
     with pytest.raises(ValueError, match="associate"):
         decryptor.associate(b"late")
     assert decryptor.verify(tag) is None
@@ -394,11 +394,11 @@ def test_gcm_direction_is_carried_by_the_type():
     key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
 
     encryptor = sz.AES256GCMEncryptor(key, AUTHENTICATED_NONCE)
-    assert not hasattr(encryptor, "decrypt_unverified")
+    assert not hasattr(encryptor, "update_unverified")
     assert not hasattr(encryptor, "verify")
 
     decryptor = sz.AES256GCMDecryptor(key, AUTHENTICATED_NONCE)
-    assert not hasattr(decryptor, "encrypt")
+    assert not hasattr(decryptor, "update")
     assert not hasattr(decryptor, "digest")
 
     # The retired flag must not survive as a silently ignored keyword on either type.
@@ -416,9 +416,9 @@ def test_gcm_chunked_outlives_its_key():
     encryptor = sz.AES256GCMEncryptor(key, AUTHENTICATED_NONCE)
     decryptor = sz.AES256GCMDecryptor(key, AUTHENTICATED_NONCE)
     del key
-    assert encryptor.encrypt(b"payload") == expected_ciphertext
+    assert encryptor.update(b"payload") == expected_ciphertext
     assert encryptor.digest() == expected_tag
-    assert decryptor.decrypt_unverified(expected_ciphertext) == b"payload"
+    assert decryptor.update_unverified(expected_ciphertext) == b"payload"
     assert decryptor.verify(expected_tag) is None
 
 
@@ -498,9 +498,9 @@ def test_keyword_and_positional_arguments_agree():
         authenticated_key.encrypt(b"payload", AUTHENTICATED_NONCE, unknown=1)
 
     encryptor = sz.AES256GCMEncryptor(key=authenticated_key, nonce=AUTHENTICATED_NONCE)
-    assert encryptor.encrypt(b"payload") == ciphertext
+    assert encryptor.update(b"payload") == ciphertext
     decryptor = sz.AES256GCMDecryptor(authenticated_key, nonce=AUTHENTICATED_NONCE)
-    assert decryptor.decrypt_unverified(ciphertext) == b"payload"
+    assert decryptor.update_unverified(ciphertext) == b"payload"
 
     for chunked_type in (sz.AES256GCMEncryptor, sz.AES256GCMDecryptor):
         with pytest.raises(TypeError, match="must be an AES256GCMKey object"):
@@ -626,7 +626,7 @@ def test_gcm_streaming_agrees_across_backends(backend_results, chunk_size: int, 
         encryptor = sz.AES256GCMEncryptor(key, AUTHENTICATED_NONCE, capabilities=capabilities)
         encryptor.associate(associated, capabilities=capabilities)
         pieces = [
-            encryptor.encrypt(body[start : start + chunk_size], capabilities=capabilities)
+            encryptor.update(body[start : start + chunk_size], capabilities=capabilities)
             for start in range(0, span, chunk_size)
         ]
         return b"".join(pieces), encryptor.digest(capabilities=capabilities)
@@ -721,7 +721,7 @@ def test_gcm_streaming_matches_pycryptodome(chunk_size: int, rng: Random):
     encryptor = sz.AES256GCMEncryptor(key, AUTHENTICATED_NONCE)
     for start in range(0, len(associated), chunk_size):
         encryptor.associate(associated[start : start + chunk_size])
-    sealed = [encryptor.encrypt(body[start : start + chunk_size]) for start in range(0, span, chunk_size)]
+    sealed = [encryptor.update(body[start : start + chunk_size]) for start in range(0, span, chunk_size)]
     assert b"".join(sealed) == expected_ciphertext
     assert encryptor.digest() == expected_tag
 
@@ -729,7 +729,7 @@ def test_gcm_streaming_matches_pycryptodome(chunk_size: int, rng: Random):
     for start in range(0, len(associated), chunk_size):
         decryptor.associate(associated[start : start + chunk_size])
     opened = [
-        decryptor.decrypt_unverified(expected_ciphertext[start : start + chunk_size])
+        decryptor.update_unverified(expected_ciphertext[start : start + chunk_size])
         for start in range(0, span, chunk_size)
     ]
     assert b"".join(opened) == body

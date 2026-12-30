@@ -339,24 +339,25 @@ void test_strings_columns_unit() {
         static_assert(std::is_nothrow_default_constructible_v<sz::strings_view_t>,
                       "A noexcept call that fails returns an empty column beside its status");
         sz::strings_view_t const none;
-        expect_true(none.empty() && none.begin() == none.end() && sz::hashes(none, {}) == sz::status_t::success_k);
-        auto const [none_gathered, none_gather_status] = sz::gather(none);
+        expect_true(none.empty() && none.begin() == none.end() &&
+                    sz::hash_strings(none, {}) == sz::status_t::success_k);
+        auto const [none_gathered, none_gather_status] = sz::strings_to_tape(none);
         expect_true(none_gather_status == sz::status_t::success_k && none_gathered.empty());
-        auto const [none_joined, none_join_status] = sz::join(none, "|"_sv);
+        auto const [none_joined, none_join_status] = sz::strings_join(none, "|"_sv);
         expect_true(none_join_status == sz::status_t::success_k && none_joined.empty());
         std::size_t none_malformed = 1;
-        expect_true(sz::utf8_count(none, {}, none_malformed) == sz::status_t::success_k && none_malformed == 0);
+        expect_true(sz::utf8_count_strings(none, {}, none_malformed) == sz::status_t::success_k && none_malformed == 0);
 
         sz_u64_t hashes[3];
-        expect_true(sz::hashes(wide, hashes) == sz::status_t::success_k && hashes[2] == sz::hash(wide[2]));
+        expect_true(sz::hash_strings(wide, hashes) == sz::status_t::success_k && hashes[2] == sz::hash(wide[2]));
         char upper_table[256];
         sz_strings_lookup_init_upper(upper_table);
-        auto const [upper, lookup_status] = sz::lookup(wide, sz::look_up_table_t(upper_table));
+        auto const [upper, lookup_status] = sz::strings_lookup(wide, sz::look_up_table_t(upper_table));
         expect_true(lookup_status == sz::status_t::success_k && upper[0] == "ALPHA"_sv);
 
         sz::strings_view_t const slice(payload, narrow_offsets + 1, 2);
         expect_true(slice[0] == "beta"_sv && slice[1] == "gamma"_sv);
-        auto const [gathered, gather_status] = sz::gather(slice);
+        auto const [gathered, gather_status] = sz::strings_to_tape(slice);
         expect_true(gather_status == sz::status_t::success_k && gathered.size() == 2);
         expect_true(gathered.raw.data.u32_tape.offsets[0] == 0 && gathered[1] == "gamma"_sv);
     }
@@ -367,16 +368,18 @@ void test_strings_columns_unit() {
         sz::strings_view_t const strings(views);
         expect_true(strings.raw.layout == sz_strings_accessor_k && strings[2] == "a\"b\n"_sv);
         std::size_t positions[3];
-        expect_equal(sz::find(strings, "a"_sv, positions), sz::status_t::success_k);
+        expect_equal(sz::find_strings(strings, "a"_sv, positions), sz::status_t::success_k);
         expect_true(positions[0] == 4 && positions[1] == STRINGZILLA_SIZE_MAX && positions[2] == 0);
-        expect_equal(sz::find(strings, "a"_sv, std::span(positions).first(2)), sz::status_t::unexpected_dimensions_k);
-        auto const [folded, normalize_status] = sz::normalize(strings, sz_normal_form_nfkc_casefold_k);
+        expect_equal(sz::find_strings(strings, "a"_sv, std::span(positions).first(2)),
+                     sz::status_t::unexpected_dimensions_k);
+        auto const [folded, normalize_status] = sz::strings_normalize(strings, sz_normal_form_nfkc_casefold_k);
         expect_true(normalize_status == sz::status_t::success_k && folded[0] == "alpha"_sv);
 
-        auto const [escaped, escape_status] = sz::escape(strings, sz_escape_json_k);
+        auto const [escaped, escape_status] = sz::strings_escape(strings, sz_escape_json_k);
         expect_true(escape_status == sz::status_t::success_k && escaped[2] == "a\\\"b\\n"_sv);
         std::size_t malformed_index = 0;
-        auto const [unescaped, unescape_status] = sz::unescape(escaped.view(), sz_escape_json_k, malformed_index);
+        auto const [unescaped, unescape_status] = sz::strings_unescape(escaped.view(), sz_escape_json_k,
+                                                                       malformed_index);
         expect_equal(unescape_status, sz::status_t::success_k);
         expect_true(std::equal(unescaped.begin(), unescaped.end(), views.begin(), views.end()));
     }
@@ -385,11 +388,11 @@ void test_strings_columns_unit() {
     // tape, and joins frame the columns back into one string, alone or side by side as CSV, as long
     // as all the columns are equally long.
     {
-        auto const [each, each_status] = sz::split_into(",a,,b"_sv, ","_bs, sz_split_each_k);
+        auto const [each, each_status] = sz::strings_split(",a,,b"_sv, ","_bs, sz_split_each_k);
         expect_true(each_status == sz::status_t::success_k && each.size() == 4 && each[0].empty() && each[3] == "b"_sv);
-        auto const [runs, runs_status] = sz::split_into(" a \t b "_sv, " \t"_bs, sz_split_runs_k);
+        auto const [runs, runs_status] = sz::strings_split(" a \t b "_sv, " \t"_bs, sz_split_runs_k);
         expect_true(runs_status == sz::status_t::success_k && runs.size() == 2 && runs[1] == "b"_sv);
-        auto const [lines, lines_status] = sz::split_lines("one\r\ntwo\xC2\x85three\n"_sv);
+        auto const [lines, lines_status] = sz::strings_split_lines("one\r\ntwo\xC2\x85three\n"_sv);
         expect_true(lines_status == sz::status_t::success_k && lines.size() == 3 && lines[2] == "three"_sv);
         char caller_payload[16] {};
         sz_u32_t caller_offsets[4] {};
@@ -397,20 +400,20 @@ void test_strings_columns_unit() {
         caller_tape.layout = sz_strings_u32_tape_k, caller_tape.count = 3, caller_tape.payload_bytes = 16;
         caller_tape.data.u32_tape.data = caller_payload, caller_tape.data.u32_tape.offsets = caller_offsets;
         std::size_t caller_count = 0;
-        expect_equal(sz::split_into("a,b,c"_sv, ","_bs, sz_split_each_k, caller_tape, caller_count),
+        expect_equal(sz::strings_split("a,b,c"_sv, ","_bs, sz_split_each_k, caller_tape, caller_count),
                      sz::status_t::success_k);
         expect_true(caller_count == 3 && caller_offsets[3] == 3);
-        expect_equal(sz::split_lines("x\r\ny\n"_sv, caller_tape, caller_count), sz::status_t::success_k);
+        expect_equal(sz::strings_split_lines("x\r\ny\n"_sv, caller_tape, caller_count), sz::status_t::success_k);
         expect_true(caller_count == 2 && caller_offsets[2] == 2 && std::string_view(caller_payload, 2) == "xy");
 
-        auto const [joined, join_status] = sz::join(each.view(), "|"_sv);
+        auto const [joined, join_status] = sz::strings_join(each.view(), "|"_sv);
         expect_true(join_status == sz::status_t::success_k && joined == "|a||b"_sv);
         sz_strings_view_t const columns[] {lines.view().raw, sz::strings_view_t(payload, narrow_offsets, 3).raw};
         sz_string_view_t const frames[] {{"\"", 1}, {"\",", 2}, {"", 0}};
-        auto const [csv, csv_status] = sz::join(columns, frames, "\n"_sv);
+        auto const [csv, csv_status] = sz::strings_join(columns, frames, "\n"_sv);
         expect_true(csv_status == sz::status_t::success_k && csv == "\"one\",alpha\n\"two\",beta\n\"three\",gamma"_sv);
         sz_strings_view_t const ragged[] {lines.view().raw, each.view().raw};
-        auto const [rejected, rejected_status] = sz::join(ragged, frames, "\n"_sv);
+        auto const [rejected, rejected_status] = sz::strings_join(ragged, frames, "\n"_sv);
         expect_true(rejected_status == sz::status_t::unexpected_dimensions_k && rejected.empty());
     }
 
@@ -418,10 +421,11 @@ void test_strings_columns_unit() {
     {
         std::array<sz::string_view_t, 3> const texts {"héllo"_sv, "ok"_sv, "\xC3("_sv};
         std::size_t runes[3], malformed_index = 0;
-        expect_equal(sz::utf8_count(sz::strings_view_t(std::span(texts).first(2)), runes, malformed_index),
+        expect_equal(sz::utf8_count_strings(sz::strings_view_t(std::span(texts).first(2)), runes, malformed_index),
                      sz::status_t::success_k);
         expect_true(runes[0] == 5 && runes[1] == 2 && malformed_index == 2);
-        expect_equal(sz::utf8_count(sz::strings_view_t(texts), {}, malformed_index), sz::status_t::invalid_utf8_k);
+        expect_equal(sz::utf8_count_strings(sz::strings_view_t(texts), {}, malformed_index),
+                     sz::status_t::invalid_utf8_k);
         expect_equal(malformed_index, 2);
     }
 
@@ -454,13 +458,14 @@ void test_strings_columns_unit() {
             std::array<sz::string_view_t, 2> const hex {"6869"_sv, "6g"_sv};
             std::size_t malformed_index = 0;
             sz::strings_view_t const escaped(hex);
-            auto const [decoded, decode_status] = sz::unescape(escaped, sz_escape_hex_k, malformed_index, allocator);
+            auto const [decoded, decode_status] = sz::strings_unescape(escaped, sz_escape_hex_k, malformed_index,
+                                                                       allocator);
             expect_true(decode_status == sz::status_t::invalid_utf8_k && malformed_index == 1);
             expect_true(decoded.size() == 0 && decoded.raw.data.u32_tape.offsets == nullptr && state.live_bytes == 0);
 
             sz::strings_view_t const column(payload, narrow_offsets, 3);
-            auto [first, first_status] = sz::gather(column, allocator);
-            auto [second, second_status] = sz::gather(column, allocator);
+            auto [first, first_status] = sz::strings_to_tape(column, allocator);
+            auto [second, second_status] = sz::strings_to_tape(column, allocator);
             expect_true(first_status == sz::status_t::success_k && second_status == sz::status_t::success_k);
             sz_cptr_t const first_payload = first.raw.data.u32_tape.data;
             sz::strings<policy_allocator<char>> moved(std::move(first));
@@ -487,7 +492,7 @@ void test_strings_columns_unit() {
         }
         expect_equal(state.live_bytes, 0);
         state.limit = 2 * sizeof(sz_u32_t);
-        auto const [refused, refused_status] = sz::split_into("a"_sv, ","_bs, sz_split_each_k, allocator);
+        auto const [refused, refused_status] = sz::strings_split("a"_sv, ","_bs, sz_split_each_k, allocator);
         expect_true(refused_status == sz::status_t::bad_alloc_k && refused.empty() && state.live_bytes == 0);
 
         state.limit = 3 * sizeof(sz_u64_t);
@@ -497,7 +502,7 @@ void test_strings_columns_unit() {
         wide.data.u64_tape.offsets = static_cast<sz_u64_t *>(counting.allocate(state.limit, &state, nullptr));
         if (!expect_true(wide.data.u64_tape.offsets != nullptr)) return;
         std::size_t count = 0;
-        expect_equal(sz::split_into(","_sv, ","_bs, sz_split_each_k, wide, count), sz::status_t::success_k);
+        expect_equal(sz::strings_split(","_sv, ","_bs, sz_split_each_k, wide, count), sz::status_t::success_k);
         expect_true(count == 2 && wide.data.u64_tape.offsets[2] == 0);
         sz_strings_span_free(&wide, &counting, sz_cap_serial_k, nullptr);
         expect_equal(state.live_bytes, 0);
@@ -508,10 +513,11 @@ void test_strings_columns_unit() {
         std::size_t live_bytes = 0;
         {
             std::array<sz::string_view_t, 1> const empty {""_sv};
-            auto const [escaped, escape_status] = sz::escape(sz::strings_view_t(empty), sz_escape_json_k,
-                                                             accounting_allocator_t {&live_bytes});
+            auto const [escaped, escape_status] = sz::strings_escape(sz::strings_view_t(empty), sz_escape_json_k,
+                                                                     accounting_allocator_t {&live_bytes});
             expect_true(escape_status == sz::status_t::success_k && escaped.size() == 1 && escaped[0].empty());
-            auto const [empty_lines, split_status] = sz::split_lines("\n"_sv, accounting_allocator_t {&live_bytes});
+            auto const [empty_lines, split_status] = sz::strings_split_lines("\n"_sv,
+                                                                             accounting_allocator_t {&live_bytes});
             expect_true(split_status == sz::status_t::success_k && empty_lines.size() == 1 && empty_lines[0].empty());
             // A split fills a tape over its text's length, so it holds the newline's one byte.
             expect_true(!escaped.raw.data.u32_tape.data && empty_lines.raw.payload_bytes == 1);
@@ -597,10 +603,10 @@ void test_allocator_unit() {
         expect_equal(storage.resize_uninitialized(STRINGZILLA_SIZE_MAX), sz::status_t::bad_alloc_k);
         char const source[6] = {'k', 'i', 't', 't', 'e', 'n'};
         char target[6] {};
-        expect_equal(sz::copy(target, source, sizeof(source)), sz::status_t::success_k);
+        expect_equal(sz::memory_copy(target, source, sizeof(source)), sz::status_t::success_k);
         expect_true(std::memcmp(target, source, sizeof(source)) == 0);
-        expect_equal(sz::copy(target, source, sizeof(source),
-                              sz::cpu_stream_t::from_raw(sz_cap_cpus_k, reinterpret_cast<sz_stream_t>(target))),
+        expect_equal(sz::memory_copy(target, source, sizeof(source),
+                                     sz::cpu_stream_t::from_raw(sz_cap_cpus_k, reinterpret_cast<sz_stream_t>(target))),
                      sz::status_t::device_memory_mismatch_k);
     }
     // Device memory belongs to a stream's device, so no vendor allocates it without one.
@@ -650,8 +656,8 @@ void check_device_allocators_(std::size_t devices) {
     if (!expect_equal(target.resize_uninitialized(kitten.size()), sz::status_t::success_k)) return;
     if (!expect_equal(resident.resize_uninitialized(kitten.size()), sz::status_t::success_k)) return;
     std::memset(target.data(), '#', target.size());
-    expect_equal(sz::copy(resident.data(), source.data(), kitten.size(), stream), sz::status_t::success_k);
-    expect_equal(sz::copy(target.data(), resident.data(), kitten.size(), stream), sz::status_t::success_k);
+    expect_equal(sz::memory_copy(resident.data(), source.data(), kitten.size(), stream), sz::status_t::success_k);
+    expect_equal(sz::memory_copy(target.data(), resident.data(), kitten.size(), stream), sz::status_t::success_k);
     expect_equal(sz_stream_synchronize_best(stream.capabilities(), stream.get()), sz_success_k);
     expect_equal(std::string_view(target.data(), target.size()), kitten);
 }
@@ -981,12 +987,12 @@ void test_stl_reads_unit() {
 #endif
 
     // Character search in normal and reverse directions.
-    expect_equal(sz::find(str("hello"), 'e'), 1);
-    expect_equal(sz::find(str("hello"), 'e', 1), 1);
-    expect_equal(sz::find(str("hello"), 'e', 2), str::npos);
-    expect_equal(sz::rfind(str("hello"), 'l'), 3);
-    expect_equal(sz::rfind(str("hello"), 'l', 2), 2);
-    expect_equal(sz::rfind(str("hello"), 'l', 1), str::npos);
+    expect_equal(sz::find_byte(str("hello"), 'e'), 1);
+    expect_equal(sz::find_byte(str("hello"), 'e', 1), 1);
+    expect_equal(sz::find_byte(str("hello"), 'e', 2), str::npos);
+    expect_equal(sz::rfind_byte(str("hello"), 'l'), 3);
+    expect_equal(sz::rfind_byte(str("hello"), 'l', 2), 2);
+    expect_equal(sz::rfind_byte(str("hello"), 'l', 1), str::npos);
 
     // Substring search in normal and reverse directions.
     expect_equal(sz::find(str(), ""), 0);
@@ -1049,21 +1055,21 @@ void test_stl_reads_unit() {
     expect_equal(sz::find(str("_abcdef_abcdefg_"), "abcdefg"), 8);
     expect_equal(sz::rfind(str("_abcdefg_abcdef_"), "abcdefg"), 1);
 
-    // ! `rfind` and `find_last_of` are not consistent in meaning of their arguments.
-    expect_equal(sz::find_first_of(str("hello"), "le"), 1);
-    expect_equal(sz::find_first_of(str("hello"), "le", 1), 1);
-    expect_equal(sz::find_last_of(str("hello"), "le"), 3);
-    expect_equal(sz::find_last_of(str("hello"), "le", 2), 2);
-    expect_equal(sz::find_first_not_of(str("hello"), "hel"), 4);
-    expect_equal(sz::find_first_not_of(str("hello"), "hel", 1), 4);
-    expect_equal(sz::find_last_not_of(str("hello"), "hel"), 4);
-    expect_equal(sz::find_last_not_of(str("hello"), "hel", 4), 4);
+    // ! `rfind` and `rfind_byteset` are not consistent in meaning of their arguments.
+    expect_equal(sz::find_byteset(str("hello"), "le"), 1);
+    expect_equal(sz::find_byteset(str("hello"), "le", 1), 1);
+    expect_equal(sz::rfind_byteset(str("hello"), "le"), 3);
+    expect_equal(sz::rfind_byteset(str("hello"), "le", 2), 2);
+    expect_equal(sz::find_not_byteset(str("hello"), "hel"), 4);
+    expect_equal(sz::find_not_byteset(str("hello"), "hel", 1), 4);
+    expect_equal(sz::rfind_not_byteset(str("hello"), "hel"), 4);
+    expect_equal(sz::rfind_not_byteset(str("hello"), "hel", 4), 4);
 
     // Try longer strings to enforce SIMD.
-    expect_equal(sz::find(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), 'x'), 23);
-    expect_equal(sz::find(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), 'X'), 49);
-    expect_equal(sz::rfind(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), 'x'), 23);
-    expect_equal(sz::rfind(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), 'X'), 49);
+    expect_equal(sz::find_byte(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), 'x'), 23);
+    expect_equal(sz::find_byte(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), 'X'), 49);
+    expect_equal(sz::rfind_byte(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), 'x'), 23);
+    expect_equal(sz::rfind_byte(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), 'X'), 49);
 
     expect_equal(sz::find(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), "xy"), 23);
     expect_equal(sz::find(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), "XY"), 49);
@@ -1082,31 +1088,31 @@ void test_stl_reads_unit() {
     expect_equal(sz::rfind(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), "xyzA"), 23);
     expect_equal(sz::rfind(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), "XYZ0"), 49);
 
-    expect_equal(sz::find_first_of(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), "xyz"), 23);
-    expect_equal(sz::find_first_of(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), "XYZ"), 49);
-    expect_equal(sz::find_last_of(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), "xyz"), 25);
-    expect_equal(sz::find_last_of(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), "XYZ"), 51);
+    expect_equal(sz::find_byteset(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), "xyz"), 23);
+    expect_equal(sz::find_byteset(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), "XYZ"), 49);
+    expect_equal(sz::rfind_byteset(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), "xyz"), 25);
+    expect_equal(sz::rfind_byteset(str("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-"), "XYZ"), 51);
 
     // Using single-byte non-ASCII values, e.g., À (0xC0), Æ (0xC6). The `\xFA`/`0` boundary is
     // load-bearing: a literal hex digit after `\xFA` would extend the escape, so keep it split.
     {
         char const *non_ascii_set = "abcdefgh\x01\xC6ijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\xC0\xFA" //
                                     "0123456789+-";                                                        // 68 bytes
-        expect_equal(sz::find_first_of(str(non_ascii_set, 68), "\xC6\xC7"), 9);
-        expect_equal(sz::find_first_of(str(non_ascii_set, 68), "\xC0\xC1"), 54);
-        expect_equal(sz::find_last_of(str(non_ascii_set, 68), "\xC6\xC7"), 9);
-        expect_equal(sz::find_last_of(str(non_ascii_set, 68), "\xC0\xC1"), 54);
+        expect_equal(sz::find_byteset(str(non_ascii_set, 68), "\xC6\xC7"), 9);
+        expect_equal(sz::find_byteset(str(non_ascii_set, 68), "\xC0\xC1"), 54);
+        expect_equal(sz::rfind_byteset(str(non_ascii_set, 68), "\xC6\xC7"), 9);
+        expect_equal(sz::rfind_byteset(str(non_ascii_set, 68), "\xC0\xC1"), 54);
     }
 
     // Boundary conditions.
     expect_equal(sz::rfind(str("hello"), "ell", str::npos), 1);
-    expect_equal(sz::find_last_of(str("hello"), "le", str::npos), 3);
-    expect_equal(sz::find_first_of(str("hello"), "ox", 4), 4);
-    expect_equal(sz::find_first_of(str("hello"), "ox", 5), str::npos);
-    expect_equal(sz::find_last_of(str("hello"), "ox", 4), 4);
-    expect_equal(sz::find_last_of(str("hello"), "ox", 5), 4);
-    expect_equal(sz::find_first_of(str("hello"), "hx", 0), 0);
-    expect_equal(sz::find_last_of(str("hello"), "hx", 0), 0);
+    expect_equal(sz::rfind_byteset(str("hello"), "le", str::npos), 3);
+    expect_equal(sz::find_byteset(str("hello"), "ox", 4), 4);
+    expect_equal(sz::find_byteset(str("hello"), "ox", 5), str::npos);
+    expect_equal(sz::rfind_byteset(str("hello"), "ox", 4), 4);
+    expect_equal(sz::rfind_byteset(str("hello"), "ox", 5), 4);
+    expect_equal(sz::find_byteset(str("hello"), "hx", 0), 0);
+    expect_equal(sz::rfind_byteset(str("hello"), "hx", 0), 0);
 
     // More complex relative patterns
     expect_true(str("0123456789012345678901234567890123456789012345678901234567890123") <=
@@ -2031,17 +2037,17 @@ void test_extensions_updates_unit() {
     for (char c = 'A'; c <= 'Z'; c++) invert_case[c] = c - 'A' + 'a';
     {
         str s = owned_("hello");
-        expect_true(sz::succeeded(sz::lookup(s.span(), invert_case)));
+        expect_true(sz::succeeded(sz::strings_lookup(s.span(), invert_case)));
         expect_equal(s, "HELLO");
     }
     {
         str s = owned_("HeLLo");
-        expect_true(sz::succeeded(sz::lookup(s.span(), invert_case)));
+        expect_true(sz::succeeded(sz::strings_lookup(s.span(), invert_case)));
         expect_equal(s, "hEllO");
     }
     {
         str s = owned_("H-lL0");
-        expect_true(sz::succeeded(sz::lookup(s.span(), invert_case)));
+        expect_true(sz::succeeded(sz::strings_lookup(s.span(), invert_case)));
         expect_equal(s, "h-Ll0");
     }
 
@@ -2107,34 +2113,33 @@ void test_extensions_updates_unit() {
  */
 void test_extensions_ranges_unit() {
     // Searching for a set of characters
-    expect_equal(sz::find_first_of(sz::string_view_t("a"), "az"), 0);
-    expect_equal(sz::find_last_of(sz::string_view_t("a"), "az"), 0);
-    expect_equal(sz::find_first_of(sz::string_view_t("a"), "xz"), sz::string_view_t::npos);
-    expect_equal(sz::find_last_of(sz::string_view_t("a"), "xz"), sz::string_view_t::npos);
+    expect_equal(sz::find_byteset(sz::string_view_t("a"), "az"), 0);
+    expect_equal(sz::rfind_byteset(sz::string_view_t("a"), "az"), 0);
+    expect_equal(sz::find_byteset(sz::string_view_t("a"), "xz"), sz::string_view_t::npos);
+    expect_equal(sz::rfind_byteset(sz::string_view_t("a"), "xz"), sz::string_view_t::npos);
 
-    expect_equal(sz::find_first_not_of(sz::string_view_t("a"), "xz"), 0);
-    expect_equal(sz::find_last_not_of(sz::string_view_t("a"), "xz"), 0);
-    expect_equal(sz::find_first_not_of(sz::string_view_t("a"), "az"), sz::string_view_t::npos);
-    expect_equal(sz::find_last_not_of(sz::string_view_t("a"), "az"), sz::string_view_t::npos);
+    expect_equal(sz::find_not_byteset(sz::string_view_t("a"), "xz"), 0);
+    expect_equal(sz::rfind_not_byteset(sz::string_view_t("a"), "xz"), 0);
+    expect_equal(sz::find_not_byteset(sz::string_view_t("a"), "az"), sz::string_view_t::npos);
+    expect_equal(sz::rfind_not_byteset(sz::string_view_t("a"), "az"), sz::string_view_t::npos);
 
-    expect_equal(sz::find_first_of(sz::string_view_t("aXbYaXbY"), "XY"), 1);
-    expect_equal(sz::find_first_of(sz::string_view_t("axbYaxbY"), "Y"), 3);
-    expect_equal(sz::find_last_of(sz::string_view_t("YbXaYbXa"), "XY"), 6);
-    expect_equal(sz::find_last_of(sz::string_view_t("YbxaYbxa"), "Y"), 4);
-    expect_equal(sz::find_first_of(sz::string_view_t(sz::base64(), sizeof(sz::base64())), "_"),
-                 sz::string_view_t::npos);
-    expect_equal(sz::find_first_of(sz::string_view_t(sz::base64(), sizeof(sz::base64())), "+"), 62);
-    expect_true(sz::find_first_of(sz::string_view_t(sz::ascii_printables(), sizeof(sz::ascii_printables())), "~") !=
+    expect_equal(sz::find_byteset(sz::string_view_t("aXbYaXbY"), "XY"), 1);
+    expect_equal(sz::find_byteset(sz::string_view_t("axbYaxbY"), "Y"), 3);
+    expect_equal(sz::rfind_byteset(sz::string_view_t("YbXaYbXa"), "XY"), 6);
+    expect_equal(sz::rfind_byteset(sz::string_view_t("YbxaYbxa"), "Y"), 4);
+    expect_equal(sz::find_byteset(sz::string_view_t(sz::base64(), sizeof(sz::base64())), "_"), sz::string_view_t::npos);
+    expect_equal(sz::find_byteset(sz::string_view_t(sz::base64(), sizeof(sz::base64())), "+"), 62);
+    expect_true(sz::find_byteset(sz::string_view_t(sz::ascii_printables(), sizeof(sz::ascii_printables())), "~") !=
                 sz::string_view_t::npos);
 
     // Forward searches starting past the end find nothing, even for an empty needle
     expect_equal(sz::find("abc"_sv, "", 3), 3);
     expect_equal(sz::find("abc"_sv, "", 4), sz::string_view_t::npos);
     expect_equal(sz::find("abc"_sv, "b", 4), sz::string_view_t::npos);
-    expect_equal(sz::find("abc"_sv, 'b', 4), sz::string_view_t::npos);
-    expect_equal(sz::find_first_of("abc"_sv, "b", 4), sz::string_view_t::npos);
-    expect_equal(sz::find_first_not_of("abc"_sv, "b", 4), sz::string_view_t::npos);
-    expect_equal(sz::find("abc"_sv, 'b', sz::string_view_t::npos), sz::string_view_t::npos); // Largest position
+    expect_equal(sz::find_byte("abc"_sv, 'b', 4), sz::string_view_t::npos);
+    expect_equal(sz::find_byteset("abc"_sv, "b", 4), sz::string_view_t::npos);
+    expect_equal(sz::find_not_byteset("abc"_sv, "b", 4), sz::string_view_t::npos);
+    expect_equal(sz::find_byte("abc"_sv, 'b', sz::string_view_t::npos), sz::string_view_t::npos); // Largest position
     expect_equal(sz::find(sz::string_view_t(), "", 1), sz::string_view_t::npos);             // Default view has no data
 
     expect_equal(sz::remove_prefix("aabaa"_sv, "a"), "abaa");
@@ -2181,17 +2186,17 @@ void test_extensions_ranges_unit() {
     expect_equal(sz::find_all("a.b.c.d"_sv, ".").size(), 3);
     expect_equal(sz::find_all("a.,b.,c.,d"_sv, ".,").size(), 3);
     expect_equal(sz::rfind_all("a.,b.,c.,d"_sv, ".,").size(), 3);
-    expect_equal(sz::find_all_characters("a.b,c.d"_sv, ".,"_bs).size(), 3);
+    expect_equal(sz::find_all_byteset("a.b,c.d"_sv, ".,"_bs).size(), 3);
     expect_equal(sz::rfind_all("a...b...c"_sv, "..").size(), 4);
     expect_equal(sz::rfind_all("a...b...c"_sv, "..", sz::include_overlaps_t {}).size(), 4);
     expect_equal(sz::rfind_all("a...b...c"_sv, "..", sz::exclude_overlaps_t {}).size(), 2);
 
     {
-        auto finds = sz::find_all_characters("a.b.c"_sv, "abcd"_bs).template to<std::vector<std::string>>();
+        auto finds = sz::find_all_byteset("a.b.c"_sv, "abcd"_bs).template to<std::vector<std::string>>();
         expect_true(finds.size() == 3 && finds[0] == "a");
     }
     {
-        auto rfinds = sz::rfind_all_characters("a.b.c"_sv, "abcd"_bs).template to<std::vector<std::string>>();
+        auto rfinds = sz::rfind_all_byteset("a.b.c"_sv, "abcd"_bs).template to<std::vector<std::string>>();
         expect_true(rfinds.size() == 3 && rfinds[0] == "c");
     }
 
@@ -2235,7 +2240,7 @@ void test_extensions_ranges_unit() {
         expect_equal(sz::find_all(view, needle).size(), 2);
         expect_equal(sz::split(owning, "-").size(), 3);
         expect_equal(sz::rsplit(view, needle).size(), 3);
-        expect_equal(sz::split_characters(owning, "-").size(), 3);
+        expect_equal(sz::split_byteset(owning, "-").size(), 3);
         sz::string_t const &read_only = owning;
         expect_equal(sz::find_all(read_only.c_str(), "-").size(), 2);
         expect_equal(sz::split(owning.c_str(), "-").size(), 3);
@@ -2244,7 +2249,7 @@ void test_extensions_ranges_unit() {
 
     // Check splitting - the inverse of `find_all` ranges
     {
-        auto splits = sz::split_characters(".a..c."_sv, "."_bs).template to<std::vector<std::string>>();
+        auto splits = sz::split_byteset(".a..c."_sv, "."_bs).template to<std::vector<std::string>>();
         expect_true(splits.size() == 5 && splits[0] == "" && splits[1] == "a" && splits[4] == "");
     }
     {
@@ -2277,10 +2282,10 @@ void test_extensions_ranges_unit() {
     expect_equal(*std::next(sz::split("a.b.c.d"_sv, ".").begin(), 3), "d");
     expect_equal(*std::next(sz::rsplit("a.b.c.d"_sv, ".").begin(), 3), "a");
     expect_equal(sz::split("a.b.,c,d"_sv, ".,").size(), 2);
-    expect_equal(sz::split_characters("a.b,c.d"_sv, ".,"_bs).size(), 4);
+    expect_equal(sz::split_byteset("a.b,c.d"_sv, ".,"_bs).size(), 4);
 
     {
-        auto rsplits = sz::rsplit_characters(".a..c."_sv, "."_bs).template to<std::vector<std::string>>();
+        auto rsplits = sz::rsplit_byteset(".a..c."_sv, "."_bs).template to<std::vector<std::string>>();
         expect_true(rsplits.size() == 5 && rsplits[0] == "" && rsplits[1] == "c" && rsplits[4] == "");
     }
 }

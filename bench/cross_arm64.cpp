@@ -45,7 +45,7 @@ void bench_cross_arm64([[maybe_unused]] environment_t &env) {
         bench_levenshtein_distances_kernels<sz_levenshtein_engine_init_neon, sz_levenshtein_distances_neon>(
             env, "neon", sz_levenshtein_runes_k);
         bench_ngrams_overlaps_kernels<sz_ngrams_engine_init_neon, sz_ngrams_overlaps_neon>(env, "neon");
-        bench_substrings_kernels<sz_substrings_engine_init_neon, sz_substrings_counts_neon, sz_substrings_find_neon,
+        bench_substrings_kernels<sz_substrings_engine_init_neon, sz_substrings_counts_neon, sz_substrings_search_neon,
                                  sz_substrings_replace_neon, sz_substrings_bm25_scores_neon>(env, "neon");
     }
 #endif // STRINGZILLA_TARGET_NEON

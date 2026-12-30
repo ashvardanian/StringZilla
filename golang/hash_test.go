@@ -2,6 +2,7 @@
 //
 // File: golang/hash_test.go
 // Author: Ash Vardanian
+// Date: September 25, 2026
 
 package sz_test
 
@@ -28,8 +29,8 @@ func TestHashing(t *testing.T) {
 	h := sz.NewHasher(42)
 	h.Write([]byte("Hello, "))
 	h.Write([]byte("world!"))
-	if a != h.Digest() {
-		t.Fatalf("Streaming digest mismatch: %d != %d", a, h.Digest())
+	if a != h.Sum64() {
+		t.Fatalf("Streaming digest mismatch: %d != %d", a, h.Sum64())
 	}
 
 	// Test hash.Hash64 interface compliance

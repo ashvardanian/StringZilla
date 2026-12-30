@@ -9,26 +9,26 @@ package sz
 // #include <stringzilla/stringzilla.h>
 import "C"
 import (
-	"io"
+	"hash"
 	"unsafe"
 )
 
 // Bytesum computes a simple 64-bit checksum by summing bytes.
-func Bytesum(str string) uint64 {
-	strPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(str)))
-	strLen := C.sz_size_t(len(str))
+func Bytesum(text string) uint64 {
+	textPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(text)))
+	textLen := C.sz_size_t(len(text))
 	var checksum C.sz_u64_t
-	check(C.sz_bytesum_best(strPtr, strLen, &checksum, C.sz_cap_cpus_k, nil))
+	check(C.sz_bytesum_best(textPtr, textLen, &checksum, C.sz_cap_cpus_k, nil))
 	return uint64(checksum)
 }
 
 // Hash computes a 64-bit non-cryptographic hash with a seed.
-func Hash(str string, seed uint64) uint64 {
-	strPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(str)))
-	strLen := C.sz_size_t(len(str))
-	var hash C.sz_u64_t
-	check(C.sz_hash_best(strPtr, strLen, (C.sz_u64_t)(seed), &hash, C.sz_cap_cpus_k, nil))
-	return uint64(hash)
+func Hash(text string, seed uint64) uint64 {
+	textPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(text)))
+	textLen := C.sz_size_t(len(text))
+	var digest C.sz_u64_t
+	check(C.sz_hash_best(textPtr, textLen, (C.sz_u64_t)(seed), &digest, C.sz_cap_cpus_k, nil))
+	return uint64(digest)
 }
 
 // Hasher is a streaming 64-bit non-cryptographic hasher that implements hash.Hash64 and io.Writer.
@@ -39,7 +39,7 @@ type Hasher struct {
 }
 
 // Compile-time interface checks
-var _ io.Writer = (*Hasher)(nil)
+var _ hash.Hash64 = (*Hasher)(nil)
 
 // NewHasher creates a new streaming hasher with the given seed.
 func NewHasher(seed uint64) *Hasher {
@@ -88,10 +88,4 @@ func (h *Hasher) Sum64() uint64 {
 	var digest C.sz_u64_t
 	check(C.sz_hash_state_digest_best(&h.state, &digest, C.sz_cap_cpus_k, nil))
 	return uint64(digest)
-}
-
-// Digest returns the current 64-bit hash without consuming the state.
-// This is an alias for [Hasher.Sum64].
-func (h *Hasher) Digest() uint64 {
-	return h.Sum64()
 }

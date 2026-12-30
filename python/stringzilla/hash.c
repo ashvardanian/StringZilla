@@ -205,8 +205,8 @@ PyObject *String_like_hash(PyObject *self, PyObject *const *args, Py_ssize_t pos
     return PyLong_FromUnsignedLongLong((unsigned long long)result);
 }
 
-char const doc_Strings_hashes[] =                                                                         //
-    "hashes(seed=0, *, out=None, capabilities=None) -> tuple | buffer\n"                                  //
+char const doc_Strings_hash[] =                                                                           //
+    "hash(seed=0, *, out=None, capabilities=None) -> tuple | buffer\n"                                    //
     "\n"                                                                                                  //
     "Hash every string under one seed, each equal to `sz.hash(text, seed)`, like the built-in `hash`\n"   //
     "over each but stable across runs and platforms, for group-by keys, joins and sharding.\n"            //
@@ -220,13 +220,13 @@ char const doc_Strings_hashes[] =                                               
     "  tuple[int, ...]: One unsigned 64-bit hash per string, or `out` itself when an `out` buffer is\n"   //
     "    given.\n"                                                                                        //
     "Example:\n"                                                                                          //
-    "  >>> sz.Strings(['a', 'b']).hashes(7) == (sz.hash('a', 7), sz.hash('b', 7))\n"                      //
+    "  >>> sz.Strings(['a', 'b']).hash(7) == (sz.hash('a', 7), sz.hash('b', 7))\n"                        //
     "  True";
 
-PyObject *Strings_hashes(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                         PyObject *args_names_tuple) {
+PyObject *Strings_hash(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                       PyObject *args_names_tuple) {
     if (positional_args_count > 1)
-        return PyErr_Format(PyExc_TypeError, "hashes() takes at most 1 positional argument, got %zd",
+        return PyErr_Format(PyExc_TypeError, "hash() takes at most 1 positional argument, got %zd",
                             positional_args_count);
     PyObject *seed_obj = positional_args_count ? args[0] : NULL, *out_obj = NULL, *capabilities_object = NULL;
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
@@ -236,8 +236,8 @@ PyObject *Strings_hashes(Strings *self, PyObject *const *args, Py_ssize_t positi
                           : PyUnicode_CompareWithASCIIString(key, "out") == 0          ? &out_obj
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
                                                                                        : NULL;
-        if (!slot) return PyErr_Format(PyExc_TypeError, "hashes() got an unexpected keyword argument '%U'", key);
-        if (*slot) return PyErr_Format(PyExc_TypeError, "hashes() got multiple values for argument '%U'", key);
+        if (!slot) return PyErr_Format(PyExc_TypeError, "hash() got an unexpected keyword argument '%U'", key);
+        if (*slot) return PyErr_Format(PyExc_TypeError, "hash() got multiple values for argument '%U'", key);
         *slot = args[positional_args_count + keyword_index];
     }
     sz_capability_t capabilities;
@@ -267,11 +267,11 @@ PyObject *Strings_hashes(Strings *self, PyObject *const *args, Py_ssize_t positi
     if (out_obj) {
         PyBuffer_Release(&out_view);
         if (status == sz_success_k) return Py_NewRef(out_obj);
-        sz_py_raise_status(status, "hashes()");
+        sz_py_raise_status(status, "hash()");
         return NULL;
     }
     PyObject *result = status == sz_success_k ? PyTuple_New((Py_ssize_t)count) : NULL;
-    if (status != sz_success_k) sz_py_raise_status(status, "hashes()");
+    if (status != sz_success_k) sz_py_raise_status(status, "hash()");
     for (sz_size_t i = 0; result && i != count; ++i) {
         PyObject *const hash = PyLong_FromUnsignedLongLong((unsigned long long)hashes[i]);
         if (hash) PyTuple_SetItem(result, (Py_ssize_t)i, hash);
@@ -1526,19 +1526,19 @@ typedef struct {
 
     /** The pinned allocator of the capabilities the lanes were placed for, which frees them. */
     sz_allocator_t placement;
-} SHA256s;
+} SHA256Multistate;
 
 /** Starts @p lanes_count lanes over, on the host, which alone has single-state kernels. */
-static sz_status_t SHA256s_restart_lanes_(sz_sha256_state_t *states, sz_size_t lanes_count) {
+static sz_status_t SHA256Multistate_restart_lanes_(sz_sha256_state_t *states, sz_size_t lanes_count) {
     sz_status_t status = sz_success_k;
     for (sz_size_t lane_index = 0; lane_index != lanes_count && status == sz_success_k; ++lane_index)
         status = sz_sha256_state_init_best(&states[lane_index], sz_cap_cpus_k, NULL);
     return status;
 }
 
-/** Frees what @c SHA256s_init allocated for @p lanes_count lanes in @p placement. */
-static void SHA256s_free_lanes_(sz_sha256_state_t *states, sz_string_view_t *chunks, sz_size_t lanes_count,
-                                sz_allocator_t placement) {
+/** Frees what @c SHA256Multistate_init allocated for @p lanes_count lanes in @p placement. */
+static void SHA256Multistate_free_lanes_(sz_sha256_state_t *states, sz_string_view_t *chunks, sz_size_t lanes_count,
+                                         sz_allocator_t placement) {
     free(chunks);
     if (!states) return;
     // A null stream, as `Strings` frees its copies, since the lanes' own stream may be gone.
@@ -1547,29 +1547,29 @@ static void SHA256s_free_lanes_(sz_sha256_state_t *states, sz_string_view_t *chu
     sz_py_free_end_(released);
 }
 
-static void SHA256s_dealloc(SHA256s *self) {
-    SHA256s_free_lanes_(self->states, self->chunks, self->lanes_count, self->placement);
+static void SHA256Multistate_dealloc(SHA256Multistate *self) {
+    SHA256Multistate_free_lanes_(self->states, self->chunks, self->lanes_count, self->placement);
     sz_py_free_(self);
 }
 
-static PyObject *SHA256s_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+static PyObject *SHA256Multistate_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
     sz_unused_(args), sz_unused_(kwds);
-    SHA256s *self = (SHA256s *)PyType_GenericAlloc(type, 0);
+    SHA256Multistate *self = (SHA256Multistate *)PyType_GenericAlloc(type, 0);
     if (!self) return NULL;
     self->states = NULL, self->chunks = NULL, self->lanes_count = 0;
     sz_unused_(sz_allocator_init_heap(&self->placement));
     return (PyObject *)self;
 }
 
-static int SHA256s_init(SHA256s *self, PyObject *args, PyObject *kwargs) {
+static int SHA256Multistate_init(SHA256Multistate *self, PyObject *args, PyObject *kwargs) {
     // Calls hold the lanes without a lock, so rebuilding them under them is refused.
     if (self->states) {
-        PyErr_SetString(PyExc_RuntimeError, "SHA256s() is already initialized");
+        PyErr_SetString(PyExc_RuntimeError, "SHA256Multistate() is already initialized");
         return -1;
     }
     Py_ssize_t const positional_args_count = PyTuple_Size(args);
     if (positional_args_count != 1) {
-        PyErr_SetString(PyExc_TypeError, "SHA256s() takes exactly one positional argument: the lane count");
+        PyErr_SetString(PyExc_TypeError, "SHA256Multistate() takes exactly one positional argument: the lane count");
         return -1;
     }
     PyObject *capabilities_object = NULL, *stream_object = NULL;
@@ -1597,7 +1597,7 @@ static int SHA256s_init(SHA256s *self, PyObject *args, PyObject *kwargs) {
     if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return -1;
     sz_status_t status = sz_allocator_init_pinned_best(&allocator, capabilities);
     if (status != sz_success_k) {
-        sz_py_raise_status(status, "SHA256s()");
+        sz_py_raise_status(status, "SHA256Multistate()");
         return -1;
     }
 
@@ -1608,15 +1608,15 @@ static int SHA256s_init(SHA256s *self, PyObject *args, PyObject *kwargs) {
                                                          allocator.handle, stream);
         chunks = (sz_string_view_t *)malloc((size_t)lanes_count * sizeof(sz_string_view_t));
         if (!states || !chunks) {
-            SHA256s_free_lanes_(states, chunks, (sz_size_t)lanes_count, allocator);
+            SHA256Multistate_free_lanes_(states, chunks, (sz_size_t)lanes_count, allocator);
             PyErr_NoMemory();
             return -1;
         }
     }
-    status = SHA256s_restart_lanes_(states, (sz_size_t)lanes_count);
+    status = SHA256Multistate_restart_lanes_(states, (sz_size_t)lanes_count);
     if (status != sz_success_k) {
-        SHA256s_free_lanes_(states, chunks, (sz_size_t)lanes_count, allocator);
-        sz_py_raise_status(status, "SHA256s()");
+        SHA256Multistate_free_lanes_(states, chunks, (sz_size_t)lanes_count, allocator);
+        sz_py_raise_status(status, "SHA256Multistate()");
         return -1;
     }
     self->states = states, self->chunks = chunks, self->lanes_count = (sz_size_t)lanes_count;
@@ -1624,9 +1624,9 @@ static int SHA256s_init(SHA256s *self, PyObject *args, PyObject *kwargs) {
     return 0;
 }
 
-static PyObject *SHA256s_update(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
-                                PyObject *args_names_tuple) {
-    SHA256s *self = (SHA256s *)self_obj;
+static PyObject *SHA256Multistate_update(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
+                                         PyObject *args_names_tuple) {
+    SHA256Multistate *self = (SHA256Multistate *)self_obj;
     if (positional_args_count != 1) {
         PyErr_SetString(PyExc_TypeError, "update() takes exactly one positional argument: the chunks");
         return NULL;
@@ -1675,9 +1675,9 @@ static PyObject *SHA256s_update(PyObject *self_obj, PyObject *const *args, Py_ss
     return self_obj;
 }
 
-static PyObject *SHA256s_digest(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
-                                PyObject *args_names_tuple) {
-    SHA256s *self = (SHA256s *)self_obj;
+static PyObject *SHA256Multistate_digest(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
+                                         PyObject *args_names_tuple) {
+    SHA256Multistate *self = (SHA256Multistate *)self_obj;
     PyObject *out_obj = NULL;
     if (positional_args_count > 1) {
         PyErr_SetString(PyExc_TypeError, "digest() takes at most one positional argument: the output buffer");
@@ -1745,8 +1745,8 @@ static PyObject *SHA256s_digest(PyObject *self_obj, PyObject *const *args, Py_ss
     return result;
 }
 
-static PyObject *SHA256s_hexdigest(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
-                                   PyObject *args_names_tuple) {
+static PyObject *SHA256Multistate_hexdigest(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
+                                            PyObject *args_names_tuple) {
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     int takes_out = 0;
     for (Py_ssize_t i = 0; i < args_names_count; ++i)
@@ -1755,7 +1755,7 @@ static PyObject *SHA256s_hexdigest(PyObject *self_obj, PyObject *const *args, Py
         PyErr_SetString(PyExc_TypeError, "hexdigest() takes only the `capabilities` and `stream` keywords");
         return NULL;
     }
-    PyObject *result = SHA256s_digest(self_obj, args, 0, args_names_tuple);
+    PyObject *result = SHA256Multistate_digest(self_obj, args, 0, args_names_tuple);
     for (Py_ssize_t lane_index = 0; result && lane_index != PyList_Size(result); ++lane_index) {
         sz_u8_t const *digest = (sz_u8_t const *)PyBytes_AsString(PyList_GetItem(result, lane_index));
         char text[STRINGZILLA_SHA256_DIGEST_LENGTH * 2 + 1];
@@ -1768,10 +1768,10 @@ static PyObject *SHA256s_hexdigest(PyObject *self_obj, PyObject *const *args, Py
     return result;
 }
 
-static PyObject *SHA256s_reset(PyObject *self_obj, PyObject *noargs) {
+static PyObject *SHA256Multistate_reset(PyObject *self_obj, PyObject *noargs) {
     sz_unused_(noargs);
-    SHA256s *self = (SHA256s *)self_obj;
-    sz_status_t const status = SHA256s_restart_lanes_(self->states, self->lanes_count);
+    SHA256Multistate *self = (SHA256Multistate *)self_obj;
+    sz_status_t const status = SHA256Multistate_restart_lanes_(self->states, self->lanes_count);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "reset()");
         return NULL;
@@ -1780,10 +1780,10 @@ static PyObject *SHA256s_reset(PyObject *self_obj, PyObject *noargs) {
     return self_obj;
 }
 
-static PyObject *SHA256s_copy(PyObject *self_obj, PyObject *noargs) {
+static PyObject *SHA256Multistate_copy(PyObject *self_obj, PyObject *noargs) {
     sz_unused_(noargs);
-    SHA256s *self = (SHA256s *)self_obj;
-    SHA256s *copy = (SHA256s *)SHA256s_new(SHA256sType, NULL, NULL);
+    SHA256Multistate *self = (SHA256Multistate *)self_obj;
+    SHA256Multistate *copy = (SHA256Multistate *)SHA256Multistate_new(SHA256MultistateType, NULL, NULL);
     if (!copy) return NULL;
     copy->lanes_count = self->lanes_count, copy->placement = self->placement;
     if (self->lanes_count) {
@@ -1799,10 +1799,12 @@ static PyObject *SHA256s_copy(PyObject *self_obj, PyObject *noargs) {
     return (PyObject *)copy;
 }
 
-static Py_ssize_t SHA256s_length(PyObject *self_obj) { return (Py_ssize_t)((SHA256s *)self_obj)->lanes_count; }
+static Py_ssize_t SHA256Multistate_length(PyObject *self_obj) {
+    return (Py_ssize_t)((SHA256Multistate *)self_obj)->lanes_count;
+}
 
-static PyObject *SHA256s_lane(PyObject *self_obj, Py_ssize_t lane_index) {
-    SHA256s *self = (SHA256s *)self_obj;
+static PyObject *SHA256Multistate_lane(PyObject *self_obj, Py_ssize_t lane_index) {
+    SHA256Multistate *self = (SHA256Multistate *)self_obj;
     if (lane_index < 0 || (sz_size_t)lane_index >= self->lanes_count) {
         PyErr_SetString(PyExc_IndexError, "Lane index out of range");
         return NULL;
@@ -1815,8 +1817,8 @@ static PyObject *SHA256s_lane(PyObject *self_obj, Py_ssize_t lane_index) {
 
 /** Installs @p lane_obj into a lane, so a finished lane can be retired without disturbing its
  *  neighbours - the pattern that lets a fixed pool of lanes stream a longer list of files. */
-static int SHA256s_set_lane(PyObject *self_obj, Py_ssize_t lane_index, PyObject *lane_obj) {
-    SHA256s *self = (SHA256s *)self_obj;
+static int SHA256Multistate_set_lane(PyObject *self_obj, Py_ssize_t lane_index, PyObject *lane_obj) {
+    SHA256Multistate *self = (SHA256Multistate *)self_obj;
     if (lane_index < 0 || (sz_size_t)lane_index >= self->lanes_count) {
         PyErr_SetString(PyExc_IndexError, "Lane index out of range");
         return -1;
@@ -1836,8 +1838,8 @@ static int SHA256s_set_lane(PyObject *self_obj, Py_ssize_t lane_index, PyObject 
     return 0;
 }
 
-static char const doc_SHA256s[] =                                                                    //
-    "SHA256s(lanes, *, capabilities=None, stream=None)\n"                                            //
+static char const doc_SHA256Multistate[] =                                                           //
+    "SHA256Multistate(lanes, *, capabilities=None, stream=None)\n"                                   //
     "\n"                                                                                             //
     "Incremental SHA-256 over many independent messages at once, one message per lane.\n"            //
     "\n"                                                                                             //
@@ -1856,15 +1858,15 @@ static char const doc_SHA256s[] =                                               
     "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"             //
     "    on the CPU. `update` and `digest` take their own capabilities and stream.\n"                //
     "Example:\n"                                                                                     //
-    "  >>> lanes = sz.SHA256s(2)\n"                                                                  //
+    "  >>> lanes = sz.SHA256Multistate(2)\n"                                                         //
     "  >>> _ = lanes.update([b'Hello, ', b'Goodbye, '])\n"                                           //
     "  >>> _ = lanes.update([b'world!', b'world!'])\n"                                               //
     "  >>> hello, goodbye = lanes.digest()\n"                                                        //
     "  >>> hello == sz.SHA256().update(b'Hello, world!').digest()\n"                                 //
     "  True";
 
-static char const doc_SHA256s_update[] =                                                               //
-    "update(chunks, *, capabilities=None, stream=None) -> SHA256s\n"                                   //
+static char const doc_SHA256Multistate_update[] =                                                      //
+    "update(chunks, *, capabilities=None, stream=None) -> SHA256Multistate\n"                          //
     "\n"                                                                                               //
     "Append the next chunk of every lane's message.\n"                                                 //
     "\n"                                                                                               //
@@ -1872,12 +1874,12 @@ static char const doc_SHA256s_update[] =                                        
     "  chunks (Strings | sequence): Exactly one string-like chunk per lane; may be empty. A Strings\n" //
     "       is read in place, whatever its layout, so a tape never leaves its buffer.\n"               //
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled\n"    //
-    "       ones; a GPU mask reads chunks from `Strings.copy`.\n"                                      //
+    "       ones; a GPU mask reads chunks from `Strings.to_tape`.\n"                                   //
     "  stream (Stream, optional): A stream of that vendor, joined before returning.\n"                 //
     "Returns:\n"                                                                                       //
-    "  SHA256s: The same object, to allow chaining.";
+    "  SHA256Multistate: The same object, to allow chaining.";
 
-static char const doc_SHA256s_digest[] =                                                          //
+static char const doc_SHA256Multistate_digest[] =                                                 //
     "digest(out=None, *, capabilities=None, stream=None) -> list[bytes] | buffer\n"               //
     "\n"                                                                                          //
     "Return each lane's 32-byte digest, leaving every lane able to accept more data.\n"           //
@@ -1891,13 +1893,13 @@ static char const doc_SHA256s_digest[] =                                        
     "Returns:\n"                                                                                  //
     "  list[bytes]: One digest per lane in lane order, or `out` itself when a buffer is given.\n" //
     "Example:\n"                                                                                  //
-    "  >>> lanes = sz.SHA256s(2)\n"                                                               //
+    "  >>> lanes = sz.SHA256Multistate(2)\n"                                                      //
     "  >>> digests = bytearray(len(lanes) * sz.SHA256.digest_length)\n"                           //
     "  >>> _ = lanes.update([b'abc', b'abc']).digest(out=digests)\n"                              //
     "  >>> bytes(digests[:sz.SHA256.digest_length]) == sz.SHA256().update(b'abc').digest()\n"     //
     "  True";
 
-static char const doc_SHA256s_hexdigest[] =                                              //
+static char const doc_SHA256Multistate_hexdigest[] =                                     //
     "hexdigest(*, capabilities=None, stream=None) -> list[str]\n"                        //
     "\n"                                                                                 //
     "Return each lane's digest as a 64-character lowercase hex string, in lane order.\n" //
@@ -1905,44 +1907,44 @@ static char const doc_SHA256s_hexdigest[] =                                     
     "Returns:\n"                                                                         //
     "  list[str]: One 64-digit hex string per lane.";
 
-static char const doc_SHA256s_reset[] =                                 //
-    "reset() -> SHA256s\n"                                              //
+static char const doc_SHA256Multistate_reset[] =                        //
+    "reset() -> SHA256Multistate\n"                                     //
     "\n"                                                                //
     "Return every lane to the initial state, reusing the allocation.\n" //
     "\n"                                                                //
     "Returns:\n"                                                        //
-    "  SHA256s: The same object, to allow chaining.";
+    "  SHA256Multistate: The same object, to allow chaining.";
 
-static char const doc_SHA256s_copy[] =                                         //
-    "copy() -> SHA256s\n"                                                      //
+static char const doc_SHA256Multistate_copy[] =                                //
+    "copy() -> SHA256Multistate\n"                                             //
     "\n"                                                                       //
     "Return an independent batch whose lanes hold identical internal state.\n" //
     "\n"                                                                       //
     "Returns:\n"                                                               //
-    "  SHA256s: A new object that can be advanced separately from the original.";
+    "  SHA256Multistate: A new object that can be advanced separately from the original.";
 
-static PyMethodDef SHA256s_methods[] = {
-    {"update", (PyCFunction)SHA256s_update, STRINGZILLA_METHOD_FLAGS, doc_SHA256s_update},          //
-    {"digest", (PyCFunction)SHA256s_digest, STRINGZILLA_METHOD_FLAGS, doc_SHA256s_digest},          //
-    {"hexdigest", (PyCFunction)SHA256s_hexdigest, STRINGZILLA_METHOD_FLAGS, doc_SHA256s_hexdigest}, //
-    {"reset", (PyCFunction)SHA256s_reset, METH_NOARGS, doc_SHA256s_reset},                          //
-    {"copy", (PyCFunction)SHA256s_copy, METH_NOARGS, doc_SHA256s_copy},                             //
+static PyMethodDef SHA256Multistate_methods[] = {
+    {"update", (PyCFunction)SHA256Multistate_update, STRINGZILLA_METHOD_FLAGS, doc_SHA256Multistate_update},          //
+    {"digest", (PyCFunction)SHA256Multistate_digest, STRINGZILLA_METHOD_FLAGS, doc_SHA256Multistate_digest},          //
+    {"hexdigest", (PyCFunction)SHA256Multistate_hexdigest, STRINGZILLA_METHOD_FLAGS, doc_SHA256Multistate_hexdigest}, //
+    {"reset", (PyCFunction)SHA256Multistate_reset, METH_NOARGS, doc_SHA256Multistate_reset},                          //
+    {"copy", (PyCFunction)SHA256Multistate_copy, METH_NOARGS, doc_SHA256Multistate_copy},                             //
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject *SHA256sType;
+PyTypeObject *SHA256MultistateType;
 
-static PyType_Slot SHA256sType_slots[] = {
-    {Py_tp_doc, (void *)doc_SHA256s},           {Py_tp_new, (void *)SHA256s_new},
-    {Py_tp_init, (void *)SHA256s_init},         {Py_tp_dealloc, (void *)SHA256s_dealloc},
-    {Py_tp_methods, (void *)SHA256s_methods},   {Py_tp_getset, (void *)SHA256_getset},
-    {Py_sq_length, (void *)SHA256s_length},     {Py_sq_item, (void *)SHA256s_lane},
-    {Py_sq_ass_item, (void *)SHA256s_set_lane}, {0, NULL},
+static PyType_Slot SHA256MultistateType_slots[] = {
+    {Py_tp_doc, (void *)doc_SHA256Multistate},           {Py_tp_new, (void *)SHA256Multistate_new},
+    {Py_tp_init, (void *)SHA256Multistate_init},         {Py_tp_dealloc, (void *)SHA256Multistate_dealloc},
+    {Py_tp_methods, (void *)SHA256Multistate_methods},   {Py_tp_getset, (void *)SHA256_getset},
+    {Py_sq_length, (void *)SHA256Multistate_length},     {Py_sq_item, (void *)SHA256Multistate_lane},
+    {Py_sq_ass_item, (void *)SHA256Multistate_set_lane}, {0, NULL},
 };
 
-PyType_Spec SHA256sType_spec = {
-    .name = "stringzilla.SHA256s",
-    .basicsize = sizeof(SHA256s),
+PyType_Spec SHA256MultistateType_spec = {
+    .name = "stringzilla.SHA256Multistate",
+    .basicsize = sizeof(SHA256Multistate),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
-    .slots = SHA256sType_slots,
+    .slots = SHA256MultistateType_slots,
 };

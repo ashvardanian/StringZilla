@@ -1,5 +1,5 @@
 /**
- *  @file java/src/main/java/com/stringzilla/StringZilla.java
+ *  @file java/src/main/java/com/stringzilla/Sz.java
  *  @author Ash Vardanian
  *  @date June 29, 2026
  *  @brief Zero-copy Java bindings for the StringZilla core C library, via the Foreign Function &
@@ -7,13 +7,14 @@
  *
  *  Exposes the core single-string operations over UTF-8 byte buffers:
  *
- *  - Search: `indexOf`, `lastIndexOf`, and byte-set search
- *  - Comparison: `equal` and `compare`
- *  - Hashing: `hash`, `byteSum`, incremental `Hasher`, and `Sha256`
+ *  - Search: `find`, `rfind`, and byte-set search
+ *  - Comparison: `equal` and `order`
+ *  - Hashing: `hash`, `bytesum`, incremental `Hasher`, and `SHA256`
  *  - UTF-8: codepoint count/seek/decode, segmentation, case folding, and normalization
- *  - Iteration: lazy `runes`, `words`/`graphemes`/`sentences`/`lineBreaks` over zero-copy views
- *  - Splitting: `split`/`rsplit`/`splitAny`, separator-token splits, `matches`, and `partition`
- *  - Collections: `argSort` (of a list or of one buffer's segments) and `intersect`
+ *  - Iteration: lazy `utf8Runes`, `utf8Wordbreaks`/`utf8Graphemes`/`utf8Sentences`/`utf8Linebreaks` over
+ *      zero-copy views
+ *  - Splitting: `split`/`rsplit`/`splitByteset`, separator-token splits, `matches`, and `partition`
+ *  - Collections: `sortOrder` (of a list or of one buffer's segments) and `intersect`
  *
  *  All offsets are UTF-8 byte offsets. Inputs may be on-heap `byte[]` or off-heap `MemorySegment`
  *  (e.g. a Lucene `BytesRef` or Spark `UTF8String`); see the README for zero-copy guidance.
@@ -49,9 +50,9 @@ import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 /** Core StringZilla operations: search, compare, hash. Pure FFM, JDK 25+. */
-public final class StringZilla {
+public final class Sz {
 
-    private StringZilla() {}
+    private Sz() {}
 
     private static final Linker LINKER = Linker.nativeLinker();
     private static final SymbolLookup LOOKUP = NativeLoader.load();
@@ -246,7 +247,7 @@ public final class StringZilla {
     // region Search (MemorySegment)
 
     /** First byte offset of {@code needle} in the off-heap {@code haystack}, or -1. */
-    public static long indexOf(MemorySegment haystack, MemorySegment needle) {
+    public static long find(MemorySegment haystack, MemorySegment needle) {
         long n = needle.byteSize();
         if (n == 0) return 0;
         if (n > haystack.byteSize()) return -1;
@@ -262,7 +263,7 @@ public final class StringZilla {
     }
 
     /** Last byte offset of {@code needle} in the off-heap {@code haystack}, or -1. */
-    public static long lastIndexOf(MemorySegment haystack, MemorySegment needle) {
+    public static long rfind(MemorySegment haystack, MemorySegment needle) {
         long n = needle.byteSize();
         if (n == 0) return haystack.byteSize();
         if (n > haystack.byteSize()) return -1;
@@ -281,29 +282,29 @@ public final class StringZilla {
 
     // region Search (byte[])
 
-    /** First byte offset of {@code needle} in {@code haystack}, or -1. Like {@link String#indexOf(String)},
-     *  but SIMD-accelerated over UTF-8 bytes. Keywords: find, search, substring. */
-    public static long indexOf(byte[] haystack, byte[] needle) {
-        return indexOf(haystack, 0, haystack.length, needle);
+    /** First byte offset of {@code needle} in {@code haystack}, or -1. Like the substring search of
+     *  {@link String}, but SIMD-accelerated over UTF-8 bytes. Keywords: find, search, substring. */
+    public static long find(byte[] haystack, byte[] needle) {
+        return find(haystack, 0, haystack.length, needle);
     }
 
-    /** Like {@link #indexOf(byte[], byte[])}, but searches {@code len} bytes of {@code haystack}
-     *  from {@code off}, and the returned offset is relative to {@code off}. */
-    public static long indexOf(byte[] haystack, int off, int len, byte[] needle) {
+    /** Like {@link #find(byte[], byte[])}, but searches {@code length} bytes of {@code haystack}
+     *  from {@code offset}, and the returned offset is relative to {@code offset}. */
+    public static long find(byte[] haystack, int offset, int length, byte[] needle) {
         if (needle.length == 0) return 0;
-        if (needle.length > len) return -1;
+        if (needle.length > length) return -1;
         try (Arena a = Arena.ofConfined()) {
-            MemorySegment h = a.allocate(len);
-            MemorySegment.copy(haystack, off, h, JAVA_BYTE, 0, len);
+            MemorySegment h = a.allocate(length);
+            MemorySegment.copy(haystack, offset, h, JAVA_BYTE, 0, length);
             MemorySegment n = a.allocate(needle.length);
             MemorySegment.copy(needle, 0, n, JAVA_BYTE, 0, needle.length);
-            return indexOf(h, n);
+            return find(h, n);
         }
     }
 
     /** Last byte offset of {@code needle} in {@code haystack}, or -1. The {@code byte[]} form of
-     *  {@link #lastIndexOf(MemorySegment, MemorySegment)}. */
-    public static long lastIndexOf(byte[] haystack, byte[] needle) {
+     *  {@link #rfind(MemorySegment, MemorySegment)}. */
+    public static long rfind(byte[] haystack, byte[] needle) {
         if (needle.length == 0) return haystack.length;
         if (needle.length > haystack.length) return -1;
         try (Arena a = Arena.ofConfined()) {
@@ -311,25 +312,25 @@ public final class StringZilla {
             MemorySegment.copy(haystack, 0, h, JAVA_BYTE, 0, haystack.length);
             MemorySegment n = a.allocate(needle.length);
             MemorySegment.copy(needle, 0, n, JAVA_BYTE, 0, needle.length);
-            return lastIndexOf(h, n);
+            return rfind(h, n);
         }
     }
 
-    /** First offset of any byte in {@code set}, or -1. */
-    public static long indexOfAny(byte[] haystack, Byteset set) {
+    /** First offset of any byte in {@code byteset}, or -1. */
+    public static long findByteset(byte[] haystack, Byteset byteset) {
         try (Arena a = Arena.ofConfined()) {
             MemorySegment h = a.allocate(haystack.length == 0 ? 1 : haystack.length);
             MemorySegment.copy(haystack, 0, h, JAVA_BYTE, 0, haystack.length);
-            return findByteset(h.asSlice(0, haystack.length), set.toSegment(a));
+            return findByteset(h.asSlice(0, haystack.length), byteset.toSegment(a));
         }
     }
 
-    /** Last offset of any byte in {@code set}, or -1. The reverse of {@link #indexOfAny}. */
-    public static long lastIndexOfAny(byte[] haystack, Byteset set) {
+    /** Last offset of any byte in {@code byteset}, or -1. The reverse of {@link #findByteset}. */
+    public static long rfindByteset(byte[] haystack, Byteset byteset) {
         try (Arena a = Arena.ofConfined()) {
             MemorySegment h = a.allocate(haystack.length == 0 ? 1 : haystack.length);
             MemorySegment.copy(haystack, 0, h, JAVA_BYTE, 0, haystack.length);
-            return rfindByteset(h.asSlice(0, haystack.length), set.toSegment(a));
+            return rfindByteset(h.asSlice(0, haystack.length), byteset.toSegment(a));
         }
     }
 
@@ -357,7 +358,7 @@ public final class StringZilla {
     }
 
     /** Lexicographic byte comparison: -1, 0, or 1. Like {@link java.util.Arrays#compare(byte[], byte[])}. */
-    public static int compare(byte[] a, byte[] b) {
+    public static int order(byte[] a, byte[] b) {
         try {
             int[] ordering = new int[1];
             check("sz_order_best", (int) STRINGZILLA_ORDER.invokeExact(
@@ -379,7 +380,7 @@ public final class StringZilla {
     // region Hashing
 
     /** Fast 64-bit AES-based hash (SMHasher-quality), stable across runs and identical across all
-     *  StringZilla bindings — unlike {@link String#hashCode()}. For cryptographic hashing use {@link Sha256}. */
+     *  StringZilla bindings — unlike {@link String#hashCode()}. For cryptographic hashing use {@link SHA256}. */
     public static long hash(byte[] data) {
         return hash(data, 0L);
     }
@@ -402,7 +403,7 @@ public final class StringZilla {
     }
 
     /** Sums the bytes of {@code data}, computed by the native {@code sz_bytesum_best}. */
-    public static long byteSum(byte[] data) {
+    public static long bytesum(byte[] data) {
         try {
             long[] checksum = new long[1];
             check("sz_bytesum_best", (int) STRINGZILLA_BYTESUM.invokeExact(
@@ -424,12 +425,12 @@ public final class StringZilla {
     /** Counts Unicode scalar values (codepoints). Like {@code String.codePointCount} /
      *  {@link Character#codePointCount}, SIMD-accelerated over UTF-8 bytes. For example, "你好世界" counts
      *  4 and "Hello🌍" counts 6 — the astral emoji is a single scalar. */
-    public static long countRunes(byte[] text) {
-        return countRunes(MemorySegment.ofArray(text));
+    public static long utf8Count(byte[] text) {
+        return utf8Count(MemorySegment.ofArray(text));
     }
 
-    /** Like {@link #countRunes(byte[])}, over a {@code MemorySegment}. */
-    public static long countRunes(MemorySegment text) {
+    /** Like {@link #utf8Count(byte[])}, over a {@code MemorySegment}. */
+    public static long utf8Count(MemorySegment text) {
         try {
             long[] count = new long[1];
             check("sz_utf8_count_best", (int) STRINGZILLA_UTF8_COUNT.invokeExact(
@@ -441,7 +442,7 @@ public final class StringZilla {
     }
 
     /** Byte offset of the {@code index}-th codepoint (0-based), or -1 if fewer exist. */
-    public static long seekRune(byte[] text, long index) {
+    public static long utf8Seek(byte[] text, long index) {
         try (Arena a = Arena.ofConfined()) {
             MemorySegment t = a.allocate(Math.max(text.length, 1));
             MemorySegment.copy(text, 0, t, JAVA_BYTE, 0, text.length);
@@ -458,12 +459,12 @@ public final class StringZilla {
     /** Decodes codepoints into {@code destination} (one Int32 scalar each; ill-formed or truncated
      *  → U+FFFD) and returns the count written, stopping early only when {@code destination} fills.
      *  Like {@code String.codePoints()}, SIMD-accelerated. */
-    public static int decode(byte[] text, int[] destination) {
-        return decode(MemorySegment.ofArray(text), destination);
+    public static int utf8Decode(byte[] text, int[] destination) {
+        return utf8Decode(MemorySegment.ofArray(text), destination);
     }
 
-    /** Like {@link #decode(byte[], int[])}, over a {@code MemorySegment}. */
-    public static int decode(MemorySegment text, int[] destination) {
+    /** Like {@link #utf8Decode(byte[], int[])}, over a {@code MemorySegment}. */
+    public static int utf8Decode(MemorySegment text, int[] destination) {
         long[] unpacked = new long[1];
         long[] consumedIgnored = new long[1];
         try {
@@ -483,14 +484,14 @@ public final class StringZilla {
     }
 
     /** Allocating convenience: returns all codepoints as a fresh Int32 array. */
-    public static int[] decodeAll(byte[] text) {
-        return decodeAll(MemorySegment.ofArray(text));
+    public static int[] utf8DecodeAll(byte[] text) {
+        return utf8DecodeAll(MemorySegment.ofArray(text));
     }
 
-    /** Like {@link #decodeAll(byte[])}, over a {@code MemorySegment}. */
-    public static int[] decodeAll(MemorySegment text) {
+    /** Like {@link #utf8DecodeAll(byte[])}, over a {@code MemorySegment}. */
+    public static int[] utf8DecodeAll(MemorySegment text) {
         int[] runes = new int[Math.toIntExact(text.byteSize())]; // a rune per byte at most
-        return java.util.Arrays.copyOf(runes, decode(text, runes));
+        return java.util.Arrays.copyOf(runes, utf8Decode(text, runes));
     }
 
     // endregion
@@ -502,11 +503,11 @@ public final class StringZilla {
         /** Grapheme clusters. */
         GRAPHEMES("sz_utf8_graphemes_best"),
         /** Word segments. */
-        WORDS("sz_utf8_wordbreaks_best"),
+        WORDBREAKS("sz_utf8_wordbreaks_best"),
         /** Sentence segments. */
         SENTENCES("sz_utf8_sentences_best"),
         /** Segments between line-break opportunities. */
-        LINE_BREAKS("sz_utf8_linebreaks_best");
+        LINEBREAKS("sz_utf8_linebreaks_best");
 
         private final String function;
         private final MethodHandle kernel;
@@ -550,7 +551,7 @@ public final class StringZilla {
      *  resume at the sum of the lengths; only an empty text yields 0. Like
      *  {@link java.text.BreakIterator} / ICU4J, but deterministic, SIMD-accelerated, over UTF-8
      *  bytes (no locale, no transcode). By {@code GRAPHEMES}, the flag 🇺🇸 is one cluster spanning
-     *  two codepoints; by {@code WORDS}, "Hello, 世界" splits the Latin run from the CJK run. */
+     *  two codepoints; by {@code WORDBREAKS}, "Hello, 世界" splits the Latin run from the CJK run. */
     public static int segment(byte[] text, int textOffset, int textLength, SegmentKind kind, long[] lengths) {
         return segment(MemorySegment.ofArray(text), textOffset, textLength, kind, lengths);
     }
@@ -603,7 +604,7 @@ public final class StringZilla {
 
     /** Folds into the caller's {@code destination} (must hold ≥ text.length*3 bytes) and returns the
      *  bytes written. Allocation-free. */
-    public static int uncasedFold(byte[] text, byte[] destination) {
+    public static int utf8UncasedFold(byte[] text, byte[] destination) {
         if (destination.length < (long) text.length * 3)
             throw new IllegalArgumentException("destination must hold at least text.length*3 bytes");
         try {
@@ -623,28 +624,28 @@ public final class StringZilla {
 
     /** Full Unicode case folding (UAX #21, one-to-many, e.g. ß → "ss"). Fills a gap: the JDK ships
      *  no case folding (only locale {@code toLowerCase}/{@code toUpperCase}). */
-    public static byte[] uncasedFold(byte[] text) {
+    public static byte[] utf8UncasedFold(byte[] text) {
         if (text.length == 0) return new byte[0];
         byte[] dst = new byte[Math.multiplyExact(text.length, 3)]; // worst-case 3x expansion
-        return java.util.Arrays.copyOf(dst, uncasedFold(text, dst));
+        return java.util.Arrays.copyOf(dst, utf8UncasedFold(text, dst));
     }
 
     /** Result of a case-insensitive search: byte {@code offset} (-1 if not found) and the matched
-     *  byte length (may differ from the needle due to folding). */
-    public record Match(long offset, long matchedLength) {}
+     *  byte {@code length} (may differ from the needle due to folding). */
+    public record UTF8UncasedMatch(long offset, long length) {}
 
     /** Case-insensitive (full-fold) search. Fills a gap: no JDK caseless UTF-8 substring search.
-     *  For repeated searches with the same needle, prefer {@link UncasedNeedle}. */
-    public static Match uncasedIndexOf(byte[] haystack, byte[] needle) {
+     *  For repeated searches with the same needle, prefer {@link UTF8UncasedNeedle}. */
+    public static UTF8UncasedMatch utf8UncasedSearch(byte[] haystack, byte[] needle) {
         try (Arena a = Arena.ofConfined()) {
-            MemorySegment prepared = uncasedNeedleInit(nativeView(MemorySegment.ofArray(needle), a), a);
-            return uncasedMatch(nativeView(MemorySegment.ofArray(haystack), a), prepared);
+            MemorySegment prepared = utf8UncasedNeedleInit(nativeView(MemorySegment.ofArray(needle), a), a);
+            return utf8UncasedMatch(nativeView(MemorySegment.ofArray(haystack), a), prepared);
         }
     }
 
     /** Case-insensitive (full-fold) lexicographic comparison: -1, 0, or 1. Fills a gap: no JDK
      *  Unicode case-folded ordinal comparison. */
-    public static int uncasedCompare(byte[] a, byte[] b) {
+    public static int utf8UncasedOrder(byte[] a, byte[] b) {
         try {
             int[] ordering = new int[1];
             check("sz_utf8_uncased_order_best", (int) STRINGZILLA_UTF8_UNCASED_ORDER.invokeExact(
@@ -663,7 +664,7 @@ public final class StringZilla {
 
     /** Prepares the native {@code needle}, which must outlive the result, into an {@code arena}
      *  struct. */
-    private static MemorySegment uncasedNeedleInit(MemorySegment needle, Arena arena) {
+    private static MemorySegment utf8UncasedNeedleInit(MemorySegment needle, Arena arena) {
         MemorySegment prepared = arena.allocate(UNCASED_NEEDLE);
         try {
             check("sz_utf8_uncased_needle_init_best", (int) STRINGZILLA_UTF8_UNCASED_NEEDLE_INIT.invokeExact(
@@ -676,7 +677,7 @@ public final class StringZilla {
 
     /** Offset of the first match of the {@code prepared} needle in the native {@code haystack}, or
      *  -1; {@code found} receives the match address and its byte length. */
-    private static long uncasedSearch(MemorySegment haystack, MemorySegment prepared, long[] found) {
+    private static long utf8UncasedSearch(MemorySegment haystack, MemorySegment prepared, long[] found) {
         try {
             check("sz_utf8_uncased_search_best", (int) STRINGZILLA_UTF8_UNCASED_SEARCH.invokeExact(
                     haystack,
@@ -692,10 +693,10 @@ public final class StringZilla {
         }
     }
 
-    private static Match uncasedMatch(MemorySegment haystack, MemorySegment prepared) {
+    private static UTF8UncasedMatch utf8UncasedMatch(MemorySegment haystack, MemorySegment prepared) {
         long[] found = new long[2];
-        long offset = uncasedSearch(haystack, prepared, found);
-        return offset < 0 ? new Match(-1, 0) : new Match(offset, found[1]);
+        long offset = utf8UncasedSearch(haystack, prepared, found);
+        return offset < 0 ? new UTF8UncasedMatch(-1, 0) : new UTF8UncasedMatch(offset, found[1]);
     }
 
     // endregion
@@ -738,7 +739,7 @@ public final class StringZilla {
     }
 
     /** Byte-wise table transform: {@code destination[i] = lut[source[i]]}. {@code lut} must be 256 bytes. */
-    public static void lookup(byte[] destination, byte[] source, byte[] lut) {
+    public static void stringsLookup(byte[] destination, byte[] source, byte[] lut) {
         if (lut.length != 256) throw new IllegalArgumentException("LUT must be 256 bytes");
         if (destination.length < source.length) throw new IllegalArgumentException("destination too small");
         if (source.length == 0) return;
@@ -807,7 +808,7 @@ public final class StringZilla {
 
     /** Normalizes into the caller's {@code destination} (must hold ≥ text.length*3 bytes for NFD and NFC,
      *  text.length*11 for the others) and returns the bytes written. Allocation-free. */
-    public static int normalize(byte[] text, NormalForm form, byte[] destination) {
+    public static int utf8Normalize(byte[] text, NormalForm form, byte[] destination) {
         if (destination.length < (long) text.length * growth(form))
             throw new IllegalArgumentException("destination must hold at least text.length*" + growth(form) + " bytes");
         try {
@@ -829,26 +830,24 @@ public final class StringZilla {
     /** Normalizes {@code text} to the given form. Equivalent to {@link java.text.Normalizer#normalize},
      *  over UTF-8 bytes with no UTF-16 transcode. For example, "e"+U+0301 composes into a precomposed "é"
      *  under {@code NFC} (and back under {@code NFD}); the ligature "ﬁ" expands into "fi" under {@code NFKC}. */
-    public static byte[] normalize(byte[] text, NormalForm form) {
+    public static byte[] utf8Normalize(byte[] text, NormalForm form) {
         if (text.length == 0) return new byte[0];
         byte[] dst = new byte[Math.multiplyExact(text.length, growth(form))];
-        return java.util.Arrays.copyOf(dst, normalize(text, form, dst));
+        return java.util.Arrays.copyOf(dst, utf8Normalize(text, form, dst));
     }
 
-    /** True if {@code text} is already in the given form. Like {@link java.text.Normalizer#isNormalized}. */
-    public static boolean isNormalized(byte[] text, NormalForm form) {
-        try {
+    /** Byte offset of the first violation of the given form in {@code text}, or -1 if it is already
+     *  normalized. */
+    public static long utf8FindDenormalized(byte[] text, NormalForm form) {
+        try (Arena a = Arena.ofConfined()) {
+            MemorySegment t = a.allocate(Math.max(text.length, 1));
+            MemorySegment.copy(text, 0, t, JAVA_BYTE, 0, text.length);
             long[] violation = new long[1];
             check("sz_utf8_find_denormalized_best", (int) STRINGZILLA_UTF8_FIND_DENORMALIZED.invokeExact(
-                    MemorySegment.ofArray(text),
-                    (long) text.length,
-                    formCode(form),
-                    MemorySegment.ofArray(violation),
-                    CPUS,
-                    MemorySegment.NULL));
-            return violation[0] == 0;
-        } catch (Throwable t) {
-            throw rethrow(t);
+                    t, (long) text.length, formCode(form), MemorySegment.ofArray(violation), CPUS, MemorySegment.NULL));
+            return violation[0] == 0 ? -1 : violation[0] - t.address();
+        } catch (Throwable e) {
+            throw rethrow(e);
         }
     }
 
@@ -859,19 +858,20 @@ public final class StringZilla {
     /** Writes the sorting permutation of {@code items} into {@code order} (must hold ≥ items.size()
      *  entries) and returns the count of sorted indices ({@code top} if &gt; 0, else items.size()).
      *  Like {@code Collections.sort} with an ordinal comparator, but returns indices over UTF-8 bytes. */
-    public static int argSort(java.util.List<byte[]> items, long[] order, boolean reverse, long top, boolean uncased) {
+    public static int sortOrder(
+            java.util.List<byte[]> items, long[] order, boolean reverse, long top, boolean uncased) {
         int n = items.size();
         if (n == 0) return 0;
         if (order.length < n) throw new IllegalArgumentException("order must hold at least " + n + " entries");
         try (Arena a = Arena.ofConfined()) {
-            return argSortStrings(tapeOf(items, a), n, order, reverse, top, uncased, a);
+            return sortOrderStrings(tapeOf(items, a), n, order, reverse, top, uncased, a);
         } catch (Throwable e) {
             throw rethrow(e);
         }
     }
 
     /** Sorts the {@code n} strings an off-heap {@code sz_strings_view_t} describes into {@code order}. */
-    private static int argSortStrings(
+    private static int sortOrderStrings(
             MemorySegment strings, int n, long[] order, boolean reverse, long top, boolean uncased, Arena arena)
             throws Throwable {
         MemorySegment orderSeg = arena.allocate(JAVA_LONG, n);
@@ -884,25 +884,25 @@ public final class StringZilla {
     }
 
     /** Allocating convenience: returns a fresh permutation array. */
-    public static long[] argSort(java.util.List<byte[]> items, boolean reverse, long top, boolean uncased) {
+    public static long[] sortOrder(java.util.List<byte[]> items, boolean reverse, long top, boolean uncased) {
         int n = items.size();
         if (n == 0) return new long[0];
         long[] order = new long[n];
-        int count = argSort(items, order, reverse, top, uncased);
+        int count = sortOrder(items, order, reverse, top, uncased);
         return count == n ? order : java.util.Arrays.copyOf(order, count);
     }
 
     /** Returns the ascending, case-sensitive permutation of all {@code items}, as
-     *  {@link #argSort} with no limit. */
-    public static long[] argSort(java.util.List<byte[]> items) {
-        return argSort(items, false, 0, false);
+     *  {@link #sortOrder} with no limit. */
+    public static long[] sortOrder(java.util.List<byte[]> items) {
+        return sortOrder(items, false, 0, false);
     }
 
     /** Sorts the segments of a single buffer — given per-segment {@code starts} and {@code lengths} (as
      *  produced by the split iterators) — writing their sorting permutation into {@code order} (must hold
      *  ≥ starts.length entries) and returning the count. Sort the lines of a file without building a
      *  {@code byte[][]}: collect ranges from a {@link Splitter}, then sort them here. */
-    public static int argSort(
+    public static int sortOrder(
             byte[] text, long[] starts, long[] lengths, long[] order, boolean reverse, long top, boolean uncased) {
         int n = starts.length;
         if (n == 0) return 0;
@@ -912,7 +912,7 @@ public final class StringZilla {
         for (int i = 0; i < n; i++) java.util.Objects.checkFromIndexSize(starts[i], lengths[i], text.length);
         try (Arena a = Arena.ofConfined()) {
             SegmentRanges ranges = new SegmentRanges(text, starts, lengths, a);
-            return argSortStrings(ranges.strings(n, a), n, order, reverse, top, uncased, a);
+            return sortOrderStrings(ranges.strings(n, a), n, order, reverse, top, uncased, a);
         } catch (Throwable e) {
             throw rethrow(e);
         }
@@ -958,56 +958,56 @@ public final class StringZilla {
     // region Iteration
 
     /** Decodes the Unicode scalar values (codepoints) as an {@code IntStream}. Like {@code String.codePoints()}.
-     *  Eager (decodes the whole input up front); for incremental decoding use {@link #decode(byte[], int[])}. */
-    public static IntStream runes(byte[] text) {
-        return IntStream.of(decodeAll(text));
+     *  Eager (decodes the whole input up front); for incremental decoding use {@link #utf8Decode(byte[], int[])}. */
+    public static IntStream utf8Runes(byte[] text) {
+        return IntStream.of(utf8DecodeAll(text));
     }
 
-    /** Like {@link #runes(byte[])}, over a {@code MemorySegment}. */
-    public static IntStream runes(MemorySegment text) {
-        return IntStream.of(decodeAll(text));
+    /** Like {@link #utf8Runes(byte[])}, over a {@code MemorySegment}. */
+    public static IntStream utf8Runes(MemorySegment text) {
+        return IntStream.of(utf8DecodeAll(text));
     }
 
     /** Lazily yields the word segments (UAX #29) as zero-copy {@link MemorySegment} views, or a
      *  zero-allocation {@link Segmenter} cursor via {@link Segments#cursor()}. Accepts an on-heap
      *  {@code byte[]} or any {@link MemorySegment} (e.g. a Spark {@code UTF8String} or an mmap'd file). */
-    public static Segments words(byte[] text) {
-        return new Segments(MemorySegment.ofArray(text), SegmentKind.WORDS);
+    public static Segments utf8Wordbreaks(byte[] text) {
+        return new Segments(MemorySegment.ofArray(text), SegmentKind.WORDBREAKS);
     }
 
-    /** Like {@link #words(byte[])}, over a {@code MemorySegment}. */
-    public static Segments words(MemorySegment text) {
-        return new Segments(text, SegmentKind.WORDS);
+    /** Like {@link #utf8Wordbreaks(byte[])}, over a {@code MemorySegment}. */
+    public static Segments utf8Wordbreaks(MemorySegment text) {
+        return new Segments(text, SegmentKind.WORDBREAKS);
     }
 
-    /** Lazily yields the grapheme cluster segments, like {@link #words(byte[])}. */
-    public static Segments graphemes(byte[] text) {
+    /** Lazily yields the grapheme cluster segments, like {@link #utf8Wordbreaks(byte[])}. */
+    public static Segments utf8Graphemes(byte[] text) {
         return new Segments(MemorySegment.ofArray(text), SegmentKind.GRAPHEMES);
     }
 
-    /** Like {@link #graphemes(byte[])}, over a {@code MemorySegment}. */
-    public static Segments graphemes(MemorySegment text) {
+    /** Like {@link #utf8Graphemes(byte[])}, over a {@code MemorySegment}. */
+    public static Segments utf8Graphemes(MemorySegment text) {
         return new Segments(text, SegmentKind.GRAPHEMES);
     }
 
-    /** Lazily yields the sentence segments, like {@link #words(byte[])}. */
-    public static Segments sentences(byte[] text) {
+    /** Lazily yields the sentence segments, like {@link #utf8Wordbreaks(byte[])}. */
+    public static Segments utf8Sentences(byte[] text) {
         return new Segments(MemorySegment.ofArray(text), SegmentKind.SENTENCES);
     }
 
-    /** Like {@link #sentences(byte[])}, over a {@code MemorySegment}. */
-    public static Segments sentences(MemorySegment text) {
+    /** Like {@link #utf8Sentences(byte[])}, over a {@code MemorySegment}. */
+    public static Segments utf8Sentences(MemorySegment text) {
         return new Segments(text, SegmentKind.SENTENCES);
     }
 
-    /** Lazily yields the segments between line-break opportunities, like {@link #words(byte[])}. */
-    public static Segments lineBreaks(byte[] text) {
-        return new Segments(MemorySegment.ofArray(text), SegmentKind.LINE_BREAKS);
+    /** Lazily yields the segments between line-break opportunities, like {@link #utf8Wordbreaks(byte[])}. */
+    public static Segments utf8Linebreaks(byte[] text) {
+        return new Segments(MemorySegment.ofArray(text), SegmentKind.LINEBREAKS);
     }
 
-    /** Like {@link #lineBreaks(byte[])}, over a {@code MemorySegment}. */
-    public static Segments lineBreaks(MemorySegment text) {
-        return new Segments(text, SegmentKind.LINE_BREAKS);
+    /** Like {@link #utf8Linebreaks(byte[])}, over a {@code MemorySegment}. */
+    public static Segments utf8Linebreaks(MemorySegment text) {
+        return new Segments(text, SegmentKind.LINEBREAKS);
     }
 
     // endregion
@@ -1039,53 +1039,53 @@ public final class StringZilla {
     }
 
     /** Lazily splits on any byte in {@code separators} (like splitting on a character set). */
-    public static Splits splitAny(byte[] text, Byteset separators) {
+    public static Splits splitByteset(byte[] text, Byteset separators) {
         return Splits.byteset(MemorySegment.ofArray(text), separators, false);
     }
 
-    /** Like {@link #splitAny(byte[], Byteset)}, over a {@code MemorySegment}. */
-    public static Splits splitAny(MemorySegment text, Byteset separators) {
+    /** Like {@link #splitByteset(byte[], Byteset)}, over a {@code MemorySegment}. */
+    public static Splits splitByteset(MemorySegment text, Byteset separators) {
         return Splits.byteset(text, separators, false);
     }
 
-    /** As {@link #splitAny} but scanning from the end. */
-    public static Splits rsplitAny(byte[] text, Byteset separators) {
+    /** As {@link #splitByteset} but scanning from the end. */
+    public static Splits rsplitByteset(byte[] text, Byteset separators) {
         return Splits.byteset(MemorySegment.ofArray(text), separators, true);
     }
 
-    /** Like {@link #rsplitAny(byte[], Byteset)}, over a {@code MemorySegment}. */
-    public static Splits rsplitAny(MemorySegment text, Byteset separators) {
+    /** Like {@link #rsplitByteset(byte[], Byteset)}, over a {@code MemorySegment}. */
+    public static Splits rsplitByteset(MemorySegment text, Byteset separators) {
         return Splits.byteset(text, separators, true);
     }
 
     /** Lazily splits on Unicode newline runs, yielding the lines between them. Chain
      *  {@code .withSeparators()} for a lossless interleave or {@code .skipEmpty()} to drop blanks. */
-    public static TokenSplits splitNewlines(byte[] text) {
+    public static TokenSplits utf8SplitNewlines(byte[] text) {
         return new TokenSplits(MemorySegment.ofArray(text), TokenKind.NEWLINES, SplitParts.BETWEEN, false);
     }
 
-    /** Like {@link #splitNewlines(byte[])}, over a {@code MemorySegment}. */
-    public static TokenSplits splitNewlines(MemorySegment text) {
+    /** Like {@link #utf8SplitNewlines(byte[])}, over a {@code MemorySegment}. */
+    public static TokenSplits utf8SplitNewlines(MemorySegment text) {
         return new TokenSplits(text, TokenKind.NEWLINES, SplitParts.BETWEEN, false);
     }
 
-    /** Lazily splits on Unicode whitespace, as {@link #splitNewlines(byte[])} does on newlines. */
-    public static TokenSplits splitWhitespaces(byte[] text) {
+    /** Lazily splits on Unicode whitespace, as {@link #utf8SplitNewlines(byte[])} does on newlines. */
+    public static TokenSplits utf8SplitWhitespaces(byte[] text) {
         return new TokenSplits(MemorySegment.ofArray(text), TokenKind.WHITESPACES, SplitParts.BETWEEN, false);
     }
 
-    /** Like {@link #splitWhitespaces(byte[])}, over a {@code MemorySegment}. */
-    public static TokenSplits splitWhitespaces(MemorySegment text) {
+    /** Like {@link #utf8SplitWhitespaces(byte[])}, over a {@code MemorySegment}. */
+    public static TokenSplits utf8SplitWhitespaces(MemorySegment text) {
         return new TokenSplits(text, TokenKind.WHITESPACES, SplitParts.BETWEEN, false);
     }
 
-    /** Lazily splits on Unicode delimiters, as {@link #splitNewlines(byte[])} does on newlines. */
-    public static TokenSplits splitDelimiters(byte[] text) {
+    /** Lazily splits on Unicode delimiters, as {@link #utf8SplitNewlines(byte[])} does on newlines. */
+    public static TokenSplits utf8SplitDelimiters(byte[] text) {
         return new TokenSplits(MemorySegment.ofArray(text), TokenKind.DELIMITERS, SplitParts.BETWEEN, false);
     }
 
-    /** Like {@link #splitDelimiters(byte[])}, over a {@code MemorySegment}. */
-    public static TokenSplits splitDelimiters(MemorySegment text) {
+    /** Like {@link #utf8SplitDelimiters(byte[])}, over a {@code MemorySegment}. */
+    public static TokenSplits utf8SplitDelimiters(MemorySegment text) {
         return new TokenSplits(text, TokenKind.DELIMITERS, SplitParts.BETWEEN, false);
     }
 
@@ -1101,15 +1101,15 @@ public final class StringZilla {
     }
 
     /** Lazily enumerates case-insensitive (full-fold) matches; chain {@code .overlapping()}. Each
-     *  {@link Match} carries the offset and matched length (folding may make the latter differ). An
+     *  {@link UTF8UncasedMatch} carries the offset and matched length (folding may make the latter differ). An
      *  empty needle matches at every codepoint boundary, the end included. */
-    public static UncasedMatches uncasedMatches(byte[] haystack, byte[] needle) {
-        return new UncasedMatches(MemorySegment.ofArray(haystack), MemorySegment.ofArray(needle), false);
+    public static UTF8UncasedMatches utf8UncasedMatches(byte[] haystack, byte[] needle) {
+        return new UTF8UncasedMatches(MemorySegment.ofArray(haystack), MemorySegment.ofArray(needle), false);
     }
 
-    /** Like {@link #uncasedMatches(byte[], byte[])}, over {@code MemorySegment} inputs. */
-    public static UncasedMatches uncasedMatches(MemorySegment haystack, MemorySegment needle) {
-        return new UncasedMatches(haystack, needle, false);
+    /** Like {@link #utf8UncasedMatches(byte[], byte[])}, over {@code MemorySegment} inputs. */
+    public static UTF8UncasedMatches utf8UncasedMatches(MemorySegment haystack, MemorySegment needle) {
+        return new UTF8UncasedMatches(haystack, needle, false);
     }
 
     /** Splits at the first occurrence of {@code separator} into (before, separator, after) views; if
@@ -1122,7 +1122,7 @@ public final class StringZilla {
     public static Partition partition(MemorySegment text, MemorySegment separator) {
         long at;
         try (Arena arena = Arena.ofConfined()) {
-            at = indexOf(nativeView(text, arena), nativeView(separator, arena));
+            at = find(nativeView(text, arena), nativeView(separator, arena));
         }
         long separatorLength = separator.byteSize();
         if (at < 0) return new Partition(text, text.asSlice(text.byteSize(), 0), text.asSlice(text.byteSize(), 0));
@@ -1139,7 +1139,7 @@ public final class StringZilla {
     public static Partition rpartition(MemorySegment text, MemorySegment separator) {
         long at;
         try (Arena arena = Arena.ofConfined()) {
-            at = lastIndexOf(nativeView(text, arena), nativeView(separator, arena));
+            at = rfind(nativeView(text, arena), nativeView(separator, arena));
         }
         long separatorLength = separator.byteSize();
         if (at < 0) return new Partition(text.asSlice(0, 0), text.asSlice(0, 0), text);
@@ -1175,7 +1175,7 @@ public final class StringZilla {
         /** Device {@code ordinal} of {@code kind}, throwing {@link StatusException} past the last one. */
         public Device {
             java.util.Objects.requireNonNull(kind);
-            if (ordinal < 0 || ordinal >= count(kind))
+            if (ordinal < 0 || ordinal >= countDevices(kind))
                 throw new StatusException("Device(" + kind + ", " + ordinal + ")", STATUS_MISSING_GPU);
         }
 
@@ -1186,7 +1186,7 @@ public final class StringZilla {
 
         /** How many devices of {@code kind} the process sees: one CPU, or the GPUs its runtime counts, zero
          *  without one. */
-        public static long count(DeviceKind kind) {
+        public static long countDevices(DeviceKind kind) {
             return switch (kind) {
                 case CPU -> 1;
                 case CUDA -> query(STRINGZILLA_COUNT_DEVICES_CUDA, "sz_count_devices_cuda");
@@ -1355,7 +1355,7 @@ public final class StringZilla {
         }
 
         /** Adds every byte of {@code values} to the set and returns this set. */
-        public Byteset addAll(byte[] values) {
+        public Byteset add(byte[] values) {
             for (byte v : values) add(v);
             return this;
         }
@@ -1374,7 +1374,7 @@ public final class StringZilla {
 
         /** A set holding exactly the bytes of {@code values}. */
         public static Byteset of(byte[] values) {
-            return new Byteset().addAll(values);
+            return new Byteset().add(values);
         }
     }
 
@@ -1431,19 +1431,19 @@ public final class StringZilla {
 
     /** A case-folding search needle, prepared once and reusable from any thread. Close to free
      *  native memory. */
-    public static final class UncasedNeedle implements AutoCloseable {
+    public static final class UTF8UncasedNeedle implements AutoCloseable {
         private final Arena arena = Arena.ofShared();
         private final MemorySegment prepared; // points into the arena's copy of the needle
 
         /** Prepares {@code needle} for case-insensitive search. */
-        public UncasedNeedle(byte[] needle) {
-            prepared = uncasedNeedleInit(nativeView(MemorySegment.ofArray(needle), arena), arena);
+        public UTF8UncasedNeedle(byte[] needle) {
+            prepared = utf8UncasedNeedleInit(nativeView(MemorySegment.ofArray(needle), arena), arena);
         }
 
         /** First match of this needle in {@code haystack} (caseless), or offset -1. */
-        public Match indexIn(byte[] haystack) {
+        public UTF8UncasedMatch searchIn(byte[] haystack) {
             try (Arena a = Arena.ofConfined()) {
-                return uncasedMatch(nativeView(MemorySegment.ofArray(haystack), a), prepared);
+                return utf8UncasedMatch(nativeView(MemorySegment.ofArray(haystack), a), prepared);
             }
         }
 
@@ -1455,11 +1455,11 @@ public final class StringZilla {
     }
 
     /** Incremental SHA-256. Close to free the native state. */
-    public static final class Sha256 implements AutoCloseable {
+    public static final class SHA256 implements AutoCloseable {
         private final Arena arena = Arena.ofShared();
         private final MemorySegment state;
 
-        public Sha256() {
+        public SHA256() {
             state = arena.allocate(128, 64); // sz_sha256_state_t is 112 bytes
             try {
                 check("sz_sha256_state_init_best", (int)
@@ -1470,7 +1470,7 @@ public final class StringZilla {
         }
 
         /** Feeds {@code data} into the digest and returns this instance. */
-        public Sha256 update(byte[] data) {
+        public SHA256 update(byte[] data) {
             try {
                 check("sz_sha256_state_update_best", (int) STRINGZILLA_SHA256_UPDATE.invokeExact(
                         state, MemorySegment.ofArray(data), (long) data.length, CPUS, MemorySegment.NULL));
@@ -1499,8 +1499,8 @@ public final class StringZilla {
         }
 
         /** One-shot SHA-256. Equivalent to {@code MessageDigest.getInstance("SHA-256")}, SIMD-accelerated. */
-        public static byte[] hashData(byte[] data) {
-            try (Sha256 h = new Sha256()) {
+        public static byte[] hash(byte[] data) {
+            try (SHA256 h = new SHA256()) {
                 return h.update(data).digest();
             }
         }
@@ -1657,7 +1657,7 @@ public final class StringZilla {
         @Override
         public Iterator<MemorySegment> iterator() {
             Segmenter cursor = cursor();
-            return StringZilla.iterator(cursor::next, cursor::current);
+            return Sz.iterator(cursor::next, cursor::current);
         }
 
         /** A sequential stream of the segments. */
@@ -1724,7 +1724,7 @@ public final class StringZilla {
         }
 
         private long find(MemorySegment rest) {
-            if (needle != null) return reverse ? lastIndexOf(rest, needle) : indexOf(rest, needle);
+            if (needle != null) return reverse ? rfind(rest, needle) : Sz.find(rest, needle);
             return reverse ? rfindByteset(rest, byteset) : findByteset(rest, byteset);
         }
 
@@ -1807,7 +1807,7 @@ public final class StringZilla {
         @Override
         public Iterator<MemorySegment> iterator() {
             Splitter cursor = cursor();
-            return StringZilla.iterator(cursor::next, cursor::current);
+            return Sz.iterator(cursor::next, cursor::current);
         }
 
         /** A sequential stream of the splits. */
@@ -1912,7 +1912,7 @@ public final class StringZilla {
         @Override
         public Iterator<MemorySegment> iterator() {
             TokenSplitter cursor = cursor();
-            return StringZilla.iterator(cursor::next, cursor::current);
+            return Sz.iterator(cursor::next, cursor::current);
         }
 
         /** A sequential stream of the pieces. */
@@ -1937,7 +1937,7 @@ public final class StringZilla {
         /** Advances to the next match, returning false when no match remains. */
         public boolean next() {
             if (cursor > data.byteSize()) return false;
-            long found = indexOf(data.asSlice(cursor), needle);
+            long found = find(data.asSlice(cursor), needle);
             if (found < 0) {
                 cursor = data.byteSize() + 1;
                 return false;
@@ -1997,14 +1997,14 @@ public final class StringZilla {
     }
 
     /** Zero-allocation cursor over case-insensitive matches of a needle prepared once. */
-    public static final class UncasedMatcher {
+    public static final class UTF8UncasedMatcher {
         private final MemorySegment data;
         private final MemorySegment needle; // prepared
         private final boolean overlapping;
         private final long[] found = new long[2]; // the match address and length the search writes
         private long cursor, offset; // cursor passes the end once exhausted
 
-        UncasedMatcher(MemorySegment data, MemorySegment needle, boolean overlapping) {
+        UTF8UncasedMatcher(MemorySegment data, MemorySegment needle, boolean overlapping) {
             this.data = data;
             this.needle = needle;
             this.overlapping = overlapping;
@@ -2014,7 +2014,7 @@ public final class StringZilla {
         public boolean next() {
             long textLength = data.byteSize();
             if (cursor > textLength) return false;
-            long at = uncasedSearch(data.asSlice(cursor), needle, found);
+            long at = utf8UncasedSearch(data.asSlice(cursor), needle, found);
             if (at < 0) {
                 cursor = textLength + 1;
                 return false;
@@ -2036,46 +2036,46 @@ public final class StringZilla {
         }
 
         /** The matched byte length, which folding may make differ from the needle's. */
-        public long matchedLength() {
+        public long length() {
             return found[1];
         }
     }
 
     /** Streamable view over case-insensitive matches; {@link #overlapping()} and {@link #cursor()} mirror
      *  {@link Matches}. */
-    public static final class UncasedMatches {
+    public static final class UTF8UncasedMatches {
         private final MemorySegment haystack;
         private final MemorySegment needle;
         private final boolean overlapping;
 
-        UncasedMatches(MemorySegment haystack, MemorySegment needle, boolean overlapping) {
+        UTF8UncasedMatches(MemorySegment haystack, MemorySegment needle, boolean overlapping) {
             this.haystack = haystack;
             this.needle = needle;
             this.overlapping = overlapping;
         }
 
         /** Reports overlapping matches, stepping one codepoint past each match. */
-        public UncasedMatches overlapping() {
-            return new UncasedMatches(haystack, needle, true);
+        public UTF8UncasedMatches overlapping() {
+            return new UTF8UncasedMatches(haystack, needle, true);
         }
 
-        /** A new zero-allocation {@link UncasedMatcher}; the needle is prepared once per call. */
-        public UncasedMatcher cursor() {
+        /** A new zero-allocation {@link UTF8UncasedMatcher}; the needle is prepared once per call. */
+        public UTF8UncasedMatcher cursor() {
             Arena arena = Arena.ofAuto();
-            MemorySegment needle = uncasedNeedleInit(nativeView(this.needle, arena), arena);
-            return new UncasedMatcher(nativeView(haystack, arena), needle, overlapping);
+            MemorySegment needle = utf8UncasedNeedleInit(nativeView(this.needle, arena), arena);
+            return new UTF8UncasedMatcher(nativeView(haystack, arena), needle, overlapping);
         }
 
-        /** All matches in order, as {@link Match} records. */
-        public java.util.List<Match> toList() {
-            UncasedMatcher cursor = cursor();
-            java.util.List<Match> out = new java.util.ArrayList<>();
-            while (cursor.next()) out.add(new Match(cursor.offset(), cursor.matchedLength()));
+        /** All matches in order, as {@link UTF8UncasedMatch} records. */
+        public java.util.List<UTF8UncasedMatch> toList() {
+            UTF8UncasedMatcher cursor = cursor();
+            java.util.List<UTF8UncasedMatch> out = new java.util.ArrayList<>();
+            while (cursor.next()) out.add(new UTF8UncasedMatch(cursor.offset(), cursor.length()));
             return out;
         }
 
-        /** The matches in order, as a stream of {@link Match} records. */
-        public Stream<Match> stream() {
+        /** The matches in order, as a stream of {@link UTF8UncasedMatch} records. */
+        public Stream<UTF8UncasedMatch> stream() {
             return toList().stream();
         }
     }
@@ -2153,7 +2153,7 @@ public final class StringZilla {
         static SymbolLookup load() {
             String os = osName();
             String resource = "/native/" + os + "-" + archName() + "/" + libFileName(os);
-            try (InputStream in = StringZilla.class.getResourceAsStream(resource)) {
+            try (InputStream in = Sz.class.getResourceAsStream(resource)) {
                 if (in == null) throw new UnsatisfiedLinkError("bundled native library not found: " + resource);
                 Path tmp = Files.createTempFile("stringzilla", suffix(os));
                 tmp.toFile().deleteOnExit();

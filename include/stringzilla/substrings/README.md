@@ -1,6 +1,6 @@
 # Substrings: Multi-Pattern Search Over One Automaton
 
-This directory holds the kernels behind `sz_substrings_engine_init`, `sz_substrings_workspace`, `sz_substrings_counts`, `sz_substrings_find`, `sz_substrings_replace` and `sz_substrings_bm25_scores`, on the host and on the device alike.
+This directory holds the kernels behind `sz_substrings_engine_init`, `sz_substrings_workspace`, `sz_substrings_counts`, `sz_substrings_search`, `sz_substrings_replace` and `sz_substrings_bm25_scores`, on the host and on the device alike.
 One engine owns the compiled vocabulary and the overlap policy a workspace is sized for, while every round runs in a workspace the caller owns, so no compute verb writes the engine, joins or allocates.
 A vocabulary of needles compiles once into a byte-level Aho-Corasick automaton, and every haystack then streams through it in one pass whatever the needle count, since the alternative is one search per needle per haystack.
 
@@ -56,7 +56,7 @@ The sizing walk's scan publishes from its last tile how many matches the walk fo
 Every launch after it retires at its first instruction when the budget was outrun, so the boundaries and outputs are then undefined rather than truncated.
 The boundaries end in the total after the cover, which the store reads to clip matches at the caller's capacity and the copy reads to clip a rewrite at the target's, so no launch exists only to publish a count.
 Rounds of one engine in separate workspaces may run on separate streams at once.
-A device round over no haystacks writes a zero overflow word and, for find and replace, a zero boundary.
+A device round over no haystacks writes a zero overflow word and, for search and replace, a zero boundary.
 On Metal a round is one command buffer on the device's queue, nothing is staged in threadgroup memory, and BM25 runs on 64 threadgroups whose tallies hold 2048 needles before hashing, its terms computed in `f32`, as Apple GPUs have no `f64`.
 Case-insensitive Metal walks reuse the folding tables shared with CUDA and ROCm and report matches in the haystack's original byte offsets.
 

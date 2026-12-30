@@ -87,7 +87,7 @@ The `sz` module exposes a handful of public value types used throughout the API.
 - `CUDAPinnedAllocator`, `CUDAUnifiedAllocator` — the host pages a GPU reads over the bus, and the memory the host and a GPU both address, with `HIP` and `Metal` twins.
 - `CUDADeviceAllocator`, `DeviceBuffer` — device memory, with the same twins, and the block of it, or of the heap for a CPU stream, a verb takes as its workspace.
 - `EscapeKind`, `SplitKind` — the formats a column escapes for, and whether a split ends a part at every delimiter or every run of them.
-- `ArgsortOptions` — knobs for sorting.
+- `SortOrderOptions` — knobs for sorting.
 
 Every fallible call returns this crate's `Result<Value>`, whose `Error` pairs a `status` with a static `message`, empty when the library itself reported the failure.
 `Status` has one variant per failure code of C's `sz_status_t`, plus `Unrecognized` for a code this crate's header does not list, while success is the `Ok` side.
@@ -134,13 +134,11 @@ Free functions:
 pub fn find<H: AsRef<[u8]>, N: AsRef<[u8]>>(haystack: H, needle: N) -> Option<usize>;
 pub fn rfind<H: AsRef<[u8]>, N: AsRef<[u8]>>(haystack: H, needle: N) -> Option<usize>;
 
-pub fn find_byteset<H: AsRef<[u8]>>(haystack: H, needles: Byteset) -> Option<usize>;
-pub fn rfind_byteset<H: AsRef<[u8]>>(haystack: H, needles: Byteset) -> Option<usize>;
-
-pub fn find_byte_from<H, N>(haystack: H, needles: N) -> Option<usize>;      // first byte in the set
-pub fn rfind_byte_from<H, N>(haystack: H, needles: N) -> Option<usize>;     // last  byte in the set
-pub fn find_byte_not_from<H, N>(haystack: H, needles: N) -> Option<usize>;  // first byte not in the set
-pub fn rfind_byte_not_from<H, N>(haystack: H, needles: N) -> Option<usize>; // last  byte not in the set
+// `byteset` is any bytes or a prebuilt `Byteset`
+pub fn find_byteset<H, S>(haystack: H, byteset: S) -> Option<usize>;      // first byte in the set
+pub fn rfind_byteset<H, S>(haystack: H, byteset: S) -> Option<usize>;     // last  byte in the set
+pub fn find_not_byteset<H, S>(haystack: H, byteset: S) -> Option<usize>;  // first byte not in the set
+pub fn rfind_not_byteset<H, S>(haystack: H, byteset: S) -> Option<usize>; // last  byte not in the set
 ```
 
 Each returns its match as a byte offset from the start of the haystack, even when searching from the end:
@@ -152,10 +150,10 @@ assert_eq!(sz::find("Hello, world!", "world"), Some(7));
 assert_eq!(sz::rfind("Hello, world, world!", "world"), Some(14));
 
 // First/last byte from a set of delimiters, or the first/last byte NOT in a set.
-assert_eq!(sz::find_byte_from("Hello, world!", "aeiou"), Some(1));      // 'e'
-assert_eq!(sz::rfind_byte_from("Hello, world!", "aeiou"), Some(8));     // 'o'
-assert_eq!(sz::find_byte_not_from("Hello, world!", "aeiou"), Some(0));  // 'H'
-assert_eq!(sz::rfind_byte_not_from("Hello, world!", "aeiou"), Some(12));// '!'
+assert_eq!(sz::find_byteset("Hello, world!", "aeiou"), Some(1));       // 'e'
+assert_eq!(sz::rfind_byteset("Hello, world!", "aeiou"), Some(8));      // 'o'
+assert_eq!(sz::find_not_byteset("Hello, world!", "aeiou"), Some(0));   // 'H'
+assert_eq!(sz::rfind_not_byteset("Hello, world!", "aeiou"), Some(12)); // '!'
 ```
 
 The `StringZillableBinary<'a, N>` trait provides the same operations as methods on the haystack.
@@ -167,32 +165,32 @@ use stringzilla::StringZillableBinary;
 let haystack = "Hello, world!";
 assert_eq!(haystack.sz_find("world".as_bytes()), Some(7));
 assert_eq!(haystack.sz_rfind("world".as_bytes()), Some(7));
-assert_eq!(haystack.sz_find_byte_from("aeiou".as_bytes()), Some(1));
-assert_eq!(haystack.sz_rfind_byte_from("aeiou".as_bytes()), Some(8));
-assert_eq!(haystack.sz_find_byte_not_from("aeiou".as_bytes()), Some(0));
-assert_eq!(haystack.sz_rfind_byte_not_from("aeiou".as_bytes()), Some(12));
+assert_eq!(haystack.sz_find_byteset("aeiou".as_bytes()), Some(1));
+assert_eq!(haystack.sz_rfind_byteset("aeiou".as_bytes()), Some(8));
+assert_eq!(haystack.sz_find_not_byteset("aeiou".as_bytes()), Some(0));
+assert_eq!(haystack.sz_rfind_not_byteset("aeiou".as_bytes()), Some(12));
 ```
 
-Trait methods: `sz_find`, `sz_rfind`, `sz_find_byte_from`, `sz_rfind_byte_from`, `sz_find_byte_not_from`, `sz_rfind_byte_not_from`.
+Trait methods: `sz_find`, `sz_rfind`, `sz_find_byteset`, `sz_rfind_byteset`, `sz_find_not_byteset`, `sz_rfind_not_byteset`.
 
 ### Counting UTF-8 Characters
 
 These two functions reason about codepoint boundaries without fully decoding the string.
 
 ```rust
-pub fn count_utf8<T: AsRef<[u8]>>(text: T) -> usize;
-pub fn find_nth_utf8<T: AsRef<[u8]>>(text: T, n: usize) -> Option<usize>;
+pub fn utf8_count<T: AsRef<[u8]>>(text: T) -> usize;
+pub fn utf8_seek<T: AsRef<[u8]>>(text: T, n: usize) -> Option<usize>;
 ```
 
-`count_utf8` counts codepoint start bytes with SIMD; `find_nth_utf8` returns the byte offset of the Nth, zero-indexed, codepoint without decoding the whole string:
+`utf8_count` counts codepoint start bytes with SIMD; `utf8_seek` returns the byte offset of the Nth, zero-indexed, codepoint without decoding the whole string:
 
 ```rust
 use stringzilla as sz;
 
-assert_eq!(sz::count_utf8("你好世界"), 4);
-assert_eq!(sz::count_utf8("Hello🌍"), 6);
-assert_eq!(sz::find_nth_utf8("Hello🌍", 5), Some(5)); // 🌍 starts at byte 5
-assert_eq!(sz::find_nth_utf8("Hello", 5), None);
+assert_eq!(sz::utf8_count("你好世界"), 4);
+assert_eq!(sz::utf8_count("Hello🌍"), 6);
+assert_eq!(sz::utf8_seek("Hello🌍", 5), Some(5)); // 🌍 starts at byte 5
+assert_eq!(sz::utf8_seek("Hello", 5), None);
 ```
 
 ### Comparison and Equality
@@ -228,10 +226,10 @@ fn sz_matches(&'a self, needle: &'a N) -> FindMatches<'a>;
 fn sz_rmatches(&'a self, needle: &'a N) -> RFindMatches<'a>;
 fn sz_splits(&'a self, needle: &'a N) -> FindSplits<'a>;
 fn sz_rsplits(&'a self, needle: &'a N) -> RFindSplits<'a>;
-fn sz_find_first_of(&'a self, needles: &'a N) -> FindMatches<'a>;
-fn sz_find_last_of(&'a self, needles: &'a N) -> RFindMatches<'a>;
-fn sz_find_first_not_of(&'a self, needles: &'a N) -> FindMatches<'a>;
-fn sz_find_last_not_of(&'a self, needles: &'a N) -> RFindMatches<'a>;
+fn sz_matches_byteset(&'a self, byteset: &'a N) -> FindMatches<'a>;
+fn sz_rmatches_byteset(&'a self, byteset: &'a N) -> RFindMatches<'a>;
+fn sz_matches_not_byteset(&'a self, byteset: &'a N) -> FindMatches<'a>;
+fn sz_rmatches_not_byteset(&'a self, byteset: &'a N) -> RFindMatches<'a>;
 ```
 
 Matching yields the matched sub-slices; splitting yields the segments between matches:
@@ -253,16 +251,16 @@ assert_eq!(splits, vec![b"a", b"b", b"c", b"d"]);
 assert_eq!(rsplits, vec![b"d", b"c", b"b", b"a"]);
 ```
 
-`find_first_of` / `find_last_of` match any byte present in the set; the `not_of` variants match any byte absent from the set:
+`sz_matches_byteset` / `sz_rmatches_byteset` match any byte present in the set; the `not_byteset` variants match any byte absent from the set:
 
 ```rust
 use stringzilla::StringZillableBinary;
 
 let haystack = b"hello world";
-let any: Vec<&[u8]> = haystack.sz_find_first_of(b"or").collect();
+let any: Vec<&[u8]> = haystack.sz_matches_byteset(b"or").collect();
 assert_eq!(any, vec![b"o", b"o", b"r"]);
 
-let other: Vec<&[u8]> = b"aabbbcccd".sz_find_first_not_of(b"ab").collect();
+let other: Vec<&[u8]> = b"aabbbcccd".sz_matches_not_byteset(b"ab").collect();
 assert_eq!(other, vec![b"c", b"c", b"c", b"d"]);
 ```
 
@@ -278,7 +276,7 @@ let nonempty: Vec<&[u8]> = b"a,,b,".sz_splits(b",").skip_empty().collect();
 assert_eq!(nonempty, vec![b"a", b"b"]);
 ```
 
-For direct construction, a `Matcher<'a>` names what to look for, `Matcher::Substring(needle)` or `Matcher::Bytes(set)`, and the iterator type picks the direction: `FindMatches` and `FindSplits` search front to back, `RFindMatches` and `RFindSplits` back to front.
+For direct construction, a `Matcher<'a>` names what to look for, `Matcher::Substring(needle)` or `Matcher::Byteset(byteset)`, and the iterator type picks the direction: `FindMatches` and `FindSplits` search front to back, `RFindMatches` and `RFindSplits` back to front.
 An inverted `Byteset` matches the bytes outside the set.
 Policies are compile-time markers, opted into with builder methods: `.overlapping()` (default `NonOverlapping`, like `str::matches`) and `.skip_empty()` (default `KeepEmpty`, like `str::split`):
 
@@ -290,7 +288,7 @@ assert_eq!(non_overlapping, vec![&b"aa"[..], &b"aa"[..]]);
 let overlapping: Vec<&[u8]> = FindMatches::new(b"aaaa", Matcher::Substring(b"aa")).overlapping().collect();
 assert_eq!(overlapping, vec![&b"aa"[..], &b"aa"[..], &b"aa"[..]]);
 
-let separators = Matcher::Bytes(Byteset::from(b",;"));
+let separators = Matcher::Byteset(Byteset::from(b",;"));
 let split: Vec<&[u8]> = FindSplits::new(b",a;;b,", separators).skip_empty().collect();
 assert_eq!(split, vec![b"a", b"b"]);
 ```
@@ -304,14 +302,14 @@ The crate provides byte-level buffer transforms, lookup-table translation, in-pl
 
 ### Lookup Table Translation
 
-`lookup` maps every byte of a source through a 256-entry table into a target, while `lookup_inplace` rewrites a buffer in place.
+`strings_lookup` maps every byte of a source through a 256-entry table into a target, while `lookup_in_place` rewrites a buffer in place.
 
 ```rust
-pub fn lookup<T: AsMut<[u8]>, S: AsRef<[u8]>>(target: &mut T, source: &S, table: [u8; 256]) -> Result<()>;
-pub fn lookup_inplace<T: AsMut<[u8]>>(buffer: &mut T, table: [u8; 256]);
+pub fn strings_lookup<T: AsMut<[u8]>, S: AsRef<[u8]>>(target: &mut T, source: &S, table: [u8; 256]) -> Result<()>;
+pub fn lookup_in_place<T: AsMut<[u8]>>(buffer: &mut T, table: [u8; 256]);
 ```
 
-`lookup` maps every byte through a 256-entry table; for example to lowercase ASCII:
+`strings_lookup` maps every byte through a 256-entry table; for example to lowercase ASCII:
 
 ```rust
 use stringzilla as sz;
@@ -321,11 +319,11 @@ for (upper, lower) in ('A'..='Z').zip('a'..='z') {
     to_lower[upper as usize] = lower as u8;
 }
 let mut text = *b"HELLO WORLD!";
-sz::lookup_inplace(&mut text, to_lower);
+sz::lookup_in_place(&mut text, to_lower);
 assert_eq!(&text, b"hello world!");
 ```
 
-`lookup` returns `Status::UnexpectedDimensions`, writing nothing, when the target is shorter than the source.
+`strings_lookup` returns `Status::UnexpectedDimensions`, writing nothing, when the target is shorter than the source.
 
 ### In Place Replacement
 
@@ -365,7 +363,7 @@ pub fn utf8_normalize_on<V: Vendor>(source: &[u8], form: NormalForm, target: &mu
 ```
 
 `utf8_uncased_fold` applies Unicode case folding, for example `ß` → `ss`, returning the number of bytes written.
-`utf8_normalize` normalizes to one of the five `NormalForm` variants: `Nfd`, `Nfc`, `Nfkd`, `Nfkc`, and `NfkcCasefold`, the Unicode `toNFKC_Casefold` that caseless search keys match on.
+`utf8_normalize` normalizes to one of the five `NormalForm` variants: `NFD`, `NFC`, `NFKD`, `NFKC`, and `NFKCCasefold`, the Unicode `toNFKC_Casefold` that caseless search keys match on.
 The `_on` twins run on the device of `stream` and join it before returning, reading and writing slices that device reaches, like a `Vec` of a `CUDAPinnedAllocator`.
 `utf8_find_denormalized` is a fast check returning the byte offset of the first non-conforming byte, or `None` if already normalized:
 
@@ -377,11 +375,11 @@ let len = sz::utf8_uncased_fold("HELLO WORLD", &mut dest).unwrap();
 assert_eq!(&dest[..len], b"hello world");
 
 // NFC check: a decomposed "café" (e + combining acute) violates NFC.
-assert!(sz::utf8_find_denormalized("cafe\u{0301}", NormalForm::Nfc).is_some());
-assert!(sz::utf8_find_denormalized("caf\u{00E9}", NormalForm::Nfc).is_none());
+assert!(sz::utf8_find_denormalized("cafe\u{0301}", NormalForm::NFC).is_some());
+assert!(sz::utf8_find_denormalized("caf\u{00E9}", NormalForm::NFC).is_none());
 
 let mut out = vec![0u8; "cafe\u{0301}".len() * 3];
-let n = sz::utf8_normalize("cafe\u{0301}", NormalForm::Nfc, &mut out).unwrap();
+let n = sz::utf8_normalize("cafe\u{0301}", NormalForm::NFC, &mut out).unwrap();
 assert_eq!(&out[..n], "caf\u{00E9}".as_bytes());
 ```
 
@@ -397,7 +395,7 @@ Every conversion writes a new `Strings`, or a joined `Vec<u8, A>`, from the allo
 
 ```rust
 impl<A: Allocator> Strings<A> {
-    pub fn copy_in<V: Vendor>(strings: StringsView<'_>, allocator: A, stream: &Stream<V>) -> Result<Self>;
+    pub fn to_tape_in<V: Vendor>(strings: StringsView<'_>, allocator: A, stream: &Stream<V>) -> Result<Self>;
     pub fn split_in<V: Vendor>(text: &[u8], delimiters: Byteset, kind: SplitKind, allocator: A, stream: &Stream<V>) -> Result<Self>;
     pub fn split_lines_in<V: Vendor>(text: &[u8], allocator: A, stream: &Stream<V>) -> Result<Self>;
     pub fn view(&self) -> StringsView<'_>;
@@ -416,15 +414,15 @@ impl<'a> StringsView<'a> {
     pub fn join_columns_in<A: Allocator, V: Vendor>(columns: &[StringsView<'_>], frames: &[&[u8]], between: &[u8], allocator: A, stream: &Stream<V>) -> Result<Vec<u8, A>>;
     pub fn to_rows<V: Vendor>(&self, rows: &mut [u8], width: usize, stream: &Stream<V>) -> Result<usize>;
     pub fn find<V: Vendor>(&self, needle: &[u8], positions: &mut [usize], stream: &Stream<V>) -> Result<()>;
-    pub fn hashes<V: Vendor>(&self, seed: u64, hashes: &mut [u64], stream: &Stream<V>) -> Result<()>;
+    pub fn hash<V: Vendor>(&self, seed: u64, hashes: &mut [u64], stream: &Stream<V>) -> Result<()>;
     pub fn utf8_count<V: Vendor>(&self, runes: Option<&mut [usize]>, malformed_index: &mut usize, stream: &Stream<V>) -> Result<()>;
 }
 ```
 
 `from_u32_tape` and `from_u64_tape` refuse offsets that fall or run past the data with `Status::UnexpectedDimensions`, and accept a sliced Arrow array whose first offset is past zero.
 `EscapeKind` names the format: `Json`, `JsonAscii`, `Csv`, `Html`, `Url`, `Hex` or `Console`, the last one keeping logs safe from control bytes and bidirectional overrides.
-`unescape_in` stops at the first malformed string, like a CSV field with an unbalanced quote, and fails with `Status::InvalidUtf8`, writing its position into `malformed_index`.
-`find` writes each string's first match of one needle, `usize::MAX` where there is none, and `hashes` each string's `hash_with_seed`, both into a slice of exactly `len()` entries.
+`unescape_in` stops at the first malformed string, like a CSV field with an unbalanced quote, and fails with `Status::InvalidUTF8`, writing its position into `malformed_index`.
+`find` writes each string's first match of one needle, `usize::MAX` where there is none, and `hash` each string's `sz::hash`, both into a slice of exactly `len()` entries.
 `utf8_count` validates every string as UTF-8, reporting the first ill-formed one the same way, and writes each one's rune count into such a slice unless given `None`.
 `split_in` cuts a text at the bytes of a `Byteset`, every delimiter ending a part with `SplitKind::Each`, like `slice::split`, or every run of them with `SplitKind::Runs`, like `str::split_ascii_whitespace`.
 `split_lines_in` cuts UTF-8 at the line breaks of Python's `str.splitlines()`, CR LF counting as one, leaving no empty line after the last.
@@ -455,7 +453,7 @@ let mut runes = [0; 3];
 names.utf8_count(Some(&mut runes), &mut malformed_index, &cpu)?;
 assert_eq!(runes, [3, 22, 6]);
 
-let keys = names.normalize_in(NormalForm::NfkcCasefold, Global, &cpu)?;
+let keys = names.normalize_in(NormalForm::NFKCCasefold, Global, &cpu)?;
 assert_eq!(keys.view().get(2), Some(&b"strasse"[..]));
 
 let mut rows = [0u8; 3 * 8];
@@ -463,12 +461,12 @@ assert_eq!(names.to_rows(&mut rows, 8, &cpu)?, 22); // "Grace \"Amazing\" Hopper
 
 let broken = StringsView::from_slices(&["fine", "\"unbalanced"]);
 let refused = broken.unescape_in(EscapeKind::Csv, &mut malformed_index, Global, &cpu);
-assert_eq!(refused.err().map(|error| error.status), Some(Status::InvalidUtf8));
+assert_eq!(refused.err().map(|error| error.status), Some(Status::InvalidUTF8));
 assert_eq!(malformed_index, 1);
 
 // An Arrow array sliced from its second string, copied into a tape of its own.
 let arrow = StringsView::from_u32_tape(b"skipAdaGrace", &[4, 7, 12])?;
-let copy = Strings::copy_in(arrow, Global, &cpu)?;
+let copy = Strings::to_tape_in(arrow, Global, &cpu)?;
 assert!(copy.view().iter().eq([&b"Ada"[..], b"Grace"]));
 ```
 
@@ -502,24 +500,23 @@ These free functions cover a byte checksum, seeded and unseeded 64-bit hashes, a
 
 ```rust
 pub fn bytesum<T: AsRef<[u8]>>(text: T) -> u64;
-pub fn hash<T: AsRef<[u8]>>(text: T) -> u64;
-pub fn hash_with_seed<T: AsRef<[u8]>>(text: T, seed: u64) -> u64;
-pub fn hash_multiseed_into<T: AsRef<[u8]>>(text: T, seeds: &[u64], out: &mut [u64]) -> Result<()>;
+pub fn hash<T: AsRef<[u8]>>(text: T, seed: u64) -> u64;
+pub fn hash_multiseed<T: AsRef<[u8]>>(text: T, seeds: &[u64], out: &mut [u64]) -> Result<()>;
 ```
 
-`bytesum` is an order-insensitive byte sum; `hash` / `hash_with_seed` are order-sensitive AES-based 64-bit hashes.
-`hash_multiseed_into` hashes one input under many seeds in a single pass, handy for MinHash, Count-Min sketches, and Bloom/cuckoo filters; it returns `Status::UnexpectedDimensions` if `out.len() != seeds.len()`:
+`bytesum` is an order-insensitive byte sum; `hash` is an order-sensitive AES-based 64-bit hash.
+`hash_multiseed` hashes one input under many seeds in a single pass, handy for MinHash, Count-Min sketches, and Bloom/cuckoo filters; it returns `Status::UnexpectedDimensions` if `out.len() != seeds.len()`:
 
 ```rust
 use stringzilla as sz;
 
 assert_eq!(sz::bytesum("hi"), 209);
-assert_ne!(sz::hash("Hello"), sz::hash("World"));
-assert_eq!(sz::hash_with_seed("Hello", 42), sz::hash_with_seed("Hello", 42));
+assert_ne!(sz::hash("Hello", 0), sz::hash("World", 0));
+assert_eq!(sz::hash("Hello", 42), sz::hash("Hello", 42));
 
 let seeds = [1u64, 2, 3, 4];
 let mut out = [0u64; 4];
-sz::hash_multiseed_into("token", &seeds, &mut out).unwrap();
+sz::hash_multiseed("token", &seeds, &mut out).unwrap();
 ```
 
 These are also available as `StringZillableUnary` methods on any `AsRef<[u8]>`:
@@ -528,7 +525,7 @@ These are also available as `StringZillableUnary` methods on any `AsRef<[u8]>`:
 use stringzilla::StringZillableUnary;
 
 assert_eq!(b"Hello".sz_bytesum(), 500);
-assert_ne!(b"Hello".sz_hash(), b"World".sz_hash());
+assert_ne!(b"Hello".sz_hash(0), b"World".sz_hash(0));
 ```
 
 ### Incremental Hashing
@@ -604,7 +601,7 @@ Use `sha256_multistate_update_by(&mut states, &records, |record| record.payload.
 `sha256_multistate_update_on(&mut states, texts, &stream)` and `sha256_multistate_digest_on(&states, &mut digests, &stream)` run on the device of `stream` and join it, with the states, texts and digests in memory that device reaches.
 
 Lanes advance in lockstep within a group, so a group costs as much as its longest message.
-Every length is handled correctly, but throughput is best when messages of similar length share a group, which `argsort` arranges.
+Every length is handled correctly, but throughput is best when messages of similar length share a group, which `sort_order` arranges.
 
 ```rust
 use stringzilla as sz;
@@ -620,44 +617,44 @@ assert_eq!(digests[0], sz::SHA256::hash(b"alpha"));
 
 ## Sorting and Sets
 
-### Argsort
+### Sort Order
 
-`argsort` writes the sorted permutation of a slice into a caller-provided `order` slice, while `argsort_by` sorts by a byte-slice key extracted from each element.
+`sort_order` writes the sorted permutation of a slice into a caller-provided `order` slice, while `sort_order_by` sorts by a byte-slice key extracted from each element.
 
 ```rust
-pub fn argsort<T: AsRef<[u8]>>(data: &[T], order: &mut [usize], options: ArgsortOptions) -> Result<()>;
-pub fn argsort_by<T, K>(data: &[T], key: K, order: &mut [usize], options: ArgsortOptions) -> Result<()>
+pub fn sort_order<T: AsRef<[u8]>>(data: &[T], order: &mut [usize], options: SortOrderOptions) -> Result<()>;
+pub fn sort_order_by<T, K>(data: &[T], key: K, order: &mut [usize], options: SortOrderOptions) -> Result<()>
 where K: Fn(&T) -> &[u8];
 ```
 
 Both write the sorting permutation of `data` into a caller-supplied `order` buffer of length at least `data.len()`, or return `Status::UnexpectedDimensions`.
-`argsort_by` sorts by a byte-slice key of each element, ideal for sorting structs by a field.
+`sort_order_by` sorts by a byte-slice key of each element, ideal for sorting structs by a field.
 The binding indexes `data` itself, so the key only projects an element onto its bytes; it runs inside the C call, where a panic cannot unwind and aborts the process.
 
-`ArgsortOptions` is a builder; the default is a full, ascending, byte-lexicographic, __stable__ sort:
+`SortOrderOptions` is a builder; the default is a full, ascending, byte-lexicographic, __stable__ sort:
 
 - `reversed()` / field `reverse: bool` — descending order, still stable on ties.
 - `uncased()` / field `uncased: bool` — order under Unicode case folding instead of raw bytes.
 - `top(k)` / field `top: Option<usize>` — only fully order the leading `k` elements, a top-K or partial sort.
 
 ```rust
-use stringzilla::{self as sz, ArgsortOptions};
+use stringzilla::{self as sz, SortOrderOptions};
 
 let fruits = ["banana", "apple", "cherry"];
 let mut order = [0; 3];
-sz::argsort(&fruits, &mut order, Default::default()).unwrap();
+sz::sort_order(&fruits, &mut order, Default::default()).unwrap();
 assert_eq!(&order, &[1, 0, 2]); // apple, banana, cherry
 
 // Descending + uncased
 let labels = ["beta", "Alpha", "BETA"];
 let mut order = [0; 3];
-sz::argsort(&labels, &mut order, ArgsortOptions::default().reversed().uncased()).unwrap();
+sz::sort_order(&labels, &mut order, SortOrderOptions::default().reversed().uncased()).unwrap();
 
 // Sort structs by a key
 struct Person { name: &'static str }
 let people = [Person { name: "Charlie" }, Person { name: "Alice" }, Person { name: "Bob" }];
 let mut order = [0; 3];
-sz::argsort_by(&people, |person| person.name.as_bytes(), &mut order, Default::default()).unwrap();
+sz::sort_order_by(&people, |person| person.name.as_bytes(), &mut order, Default::default()).unwrap();
 assert_eq!(&order, &[1, 2, 0]); // Alice, Bob, Charlie
 ```
 
@@ -852,7 +849,7 @@ fn counts<'scope>(&'scope self,
     haystacks: StringsView<'scope>, counts: &'scope mut VectorSpan<'_, usize>,
     overflow: &'scope mut usize, workspace: impl StreamWrite<'scope, u8, V>,
     scope: &'scope Scope<'scope, '_, V>) -> Result<()>;
-fn find<'scope>(&'scope self,
+fn search<'scope>(&'scope self,
     haystacks: StringsView<'scope>, matches: &'scope mut [Match], matches_offsets: &'scope mut [usize],
     overflow: &'scope mut usize, workspace: impl StreamWrite<'scope, u8, V>,
     scope: &'scope Scope<'scope, '_, V>) -> Result<()>;
@@ -886,7 +883,7 @@ Folding is not a byte-length-preserving operation, so a 1-byte needle can match 
 A capacity shortfall is not an error.
 The last of the `offsets` is the true total after the cover, whatever the output held, and only the leading matches or bytes that fit are written.
 That is what lets one call with an empty output size the next one, with no walk in between.
-`counts`, `find` and `replace` also write `overflow`: the matches a device round found past `matches_budget`, before any cover, and zero when every match fit.
+`counts`, `search` and `replace` also write `overflow`: the matches a device round found past `matches_budget`, before any cover, and zero when every match fit.
 A nonzero `overflow` leaves the counts and offsets undefined, and a host round, which has no budget, always writes zero.
 
 ```rust
@@ -916,10 +913,10 @@ let mut counts = VectorSpan::from_slice(&mut storage).unwrap();
 cpu.scope(|scope| engine.counts(documents, &mut counts, &mut overflow, &mut workspace, scope)).unwrap();
 assert_eq!(storage, [3, 0]); // "catalog", the "cat" inside it, and the "cat" of "cats"
 
-// `find` fills one boundary per haystack plus a final total, whether or not the matches fit.
+// `search` fills one boundary per haystack plus a final total, whether or not the matches fit.
 let mut matches = [Match::default(); 3];
 let mut offsets = [0usize; 3];
-cpu.scope(|scope| engine.find(documents, &mut matches, &mut offsets, &mut overflow, &mut workspace, scope)).unwrap();
+cpu.scope(|scope| engine.search(documents, &mut matches, &mut offsets, &mut overflow, &mut workspace, scope)).unwrap();
 assert_eq!(offsets, [0, 3, 3]);
 assert_eq!(overflow, 0);
 ```
@@ -1008,14 +1005,14 @@ There is no backing vector and no per-element heap buffer.
 Contrast this with the standard library, where collecting into a `Vec<String>` allocates the vector and a fresh heap buffer for every element, and even a `Vec<&str>` allocates the backing vector up front.
 Because these iterators borrow from the input, you can stream over millions of words or grapheme clusters of a large document with effectively zero per-element allocation, and the borrow lifetimes keep the yielded slices zero-copy.
 
-`UTF8View` offers O(1) construction, `len()` counting the codepoints on demand, `offset_of(n)` for the byte offset of the Nth codepoint, and `iter()` for batched `char` iteration:
+`UTF8View` offers O(1) construction, `len()` counting the codepoints on demand, `seek(n)` for the byte offset of the Nth codepoint, and `iter()` for batched `char` iteration:
 
 ```rust
 use stringzilla::StringZillableUnary;
 
 let view = "Hello🌍".sz_utf8_runes();
 assert_eq!(view.len(), 6);
-assert_eq!(view.offset_of(5), Some(5));
+assert_eq!(view.seek(5), Some(5));
 let chars: Vec<char> = view.iter().collect();
 assert_eq!(chars, vec!['H', 'e', 'l', 'l', 'o', '🌍']);
 ```
@@ -1103,7 +1100,7 @@ Each group, `cpu`, `cuda`, `rocm` and `metal`, reports along two independent axe
 Reach for the enabled set unless you specifically mean one of the raw axes.
 The detected set describes the machine and says nothing about whether a kernel was compiled in, so a build whose ISA probes failed still reports your CPU's full feature set while containing no SIMD kernels at all.
 The crate keeps no process state: every call passes `Capabilities::CPUS`, which the library clamps to the enabled set, while an engine keeps the capability it was built with.
-`count_devices_cuda()` is zero for a vendor this build or machine has no device of, and `enabled_cuda(ordinal)` fails with `Status::MissingGpu` past the last device.
+`count_devices_cuda()` is zero for a vendor this build or machine has no device of, and `enabled_cuda(ordinal)` fails with `Status::MissingGPU` past the last device.
 
 Call `configure_thread_cpu` at the start of every thread that runs kernels, to prepare it for the capabilities it passes.
 In a thread-pool setting, each worker thread needs its own call.
@@ -1127,7 +1124,7 @@ A `DeviceBuffer` of another stream of the same vendor is refused with `Status::D
 
 A device engine reads its rounds where they lie, so its candidates and its outputs have to sit in memory the device reaches.
 `CUDAPinnedAllocator::new(&stream)` is such memory for the stream's device, behind the standard `Allocator` trait, so `Vec::new_in`, `Strings` and any other allocator-aware collection lays its contents out there.
-`Strings::copy_in` on a CPU stream gathers a batch into one tape of bytes and offsets in that memory, and every engine reads the tape in place, while slices, host tapes and blocks of another vendor are refused with `Status::DeviceMemoryMismatch`.
+`Strings::to_tape_in` on a CPU stream gathers a batch into one tape of bytes and offsets in that memory, and every engine reads the tape in place, while slices, host tapes and blocks of another vendor are refused with `Status::DeviceMemoryMismatch`.
 The conversions of a column on a GPU stream, like `escape_in` or `normalize_in`, run on that GPU and write into the allocator they are given, which has to be one the GPU reaches.
 
 ```rust
@@ -1139,7 +1136,7 @@ use stringzilla::{
 let cpu = Stream::default();
 let stream = CUDAStream::new(0)?;
 let pinned = CUDAPinnedAllocator::new(&stream)?;
-let candidates = Strings::copy_in(StringsView::from_slices(&["sitting", "kitten"]), pinned, &cpu)?;
+let candidates = Strings::to_tape_in(StringsView::from_slices(&["sitting", "kitten"]), pinned, &cpu)?;
 let mut storage = Vec::new_in(pinned);
 storage.resize(2, 0usize);
 

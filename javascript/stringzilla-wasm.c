@@ -41,10 +41,10 @@ sz_status_t sz_wasm_substrings_bm25_scores(sz_substrings_engine_t const *engine,
 /** Bytes of a @c Hasher state. */
 sz_size_t sz_wasm_hash_state_bytes(void) { return sizeof(sz_hash_state_t); }
 
-/** Bytes of a @c Sha256 state. */
+/** Bytes of a @c SHA256 state. */
 sz_size_t sz_wasm_sha256_state_bytes(void) { return sizeof(sz_sha256_state_t); }
 
-/** Bytes of a @c Utf8UncasedNeedle, without the needle it points at. */
+/** Bytes of a @c UTF8UncasedNeedle, without the needle it points at. */
 sz_size_t sz_wasm_utf8_uncased_needle_bytes(void) { return sizeof(sz_utf8_uncased_needle_t); }
 
 /** The first malformed byte of @p text, or NULL when all of it is valid UTF-8. */

@@ -69,7 +69,7 @@ void test_cross_loongarch64() {
     constexpr substrings_tier_t substrings_loongsonasx {
         .init = sz_substrings_engine_init_loongsonasx,
         .counts = sz_substrings_counts_loongsonasx,
-        .find = sz_substrings_find_loongsonasx,
+        .search = sz_substrings_search_loongsonasx,
         .replace = sz_substrings_replace_loongsonasx,
         .bm25_scores = sz_substrings_bm25_scores_loongsonasx,
         .workspace = sz_substrings_workspace_loongsonasx,
@@ -84,7 +84,7 @@ void test_cross_loongarch64() {
         .init = sz_subdocuments_engine_init_loongsonasx,
         .workspace = sz_subdocuments_workspace_loongsonasx,
         .counts = sz_subdocuments_counts_loongsonasx,
-        .find = sz_subdocuments_find_loongsonasx,
+        .search = sz_subdocuments_search_loongsonasx,
         .contains = sz_subdocuments_contains_loongsonasx,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_loongsonasx)", loongsonasx,

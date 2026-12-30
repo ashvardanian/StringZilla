@@ -31,34 +31,34 @@ int sz_py_export_normal_form(PyObject *form_object, char const *context, sz_norm
     return -1;
 }
 
-char const doc_utf8_normalize[] =                                                                        //
-    "Normalize a UTF-8 string to a Unicode normalization form.\n"                                        //
-    "\n"                                                                                                 //
-    "Transforms the input into NFD, NFC, NFKD, or NFKC, mirroring `unicodedata.normalize` but\n"         //
-    "returning raw UTF-8 bytes, or into NFKC_Casefold, the Unicode toNFKC_Casefold: NFKC with full\n"    //
-    "case folding and no default-ignorable codepoints.\n"                                                //
-    "\n"                                                                                                 //
-    "Args:\n"                                                                                            //
-    "    text (String or str or bytes): The input UTF-8 string.\n"                                       //
-    "    form (str): One of 'NFC', 'NFD', 'NFKC', 'NFKD', 'NFKC_Casefold'.\n"                            //
-    "    validate (bool): If True, validate UTF-8 before processing. Default: False.\n"                  //
-    "    capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"   //
-    "        by default capabilities_enabled_cpu; a GPU's reads `text` as a\n"                           //
-    "        memoryview of `sz.copy`.\n"                                                                 //
-    "    out (buffer, optional): Writable bytes, 3 times as long as `text` for NFD and NFC and 11\n"     //
-    "        times for the others, from `sz.copy` on a GPU; the call writes into it and returns the\n"   //
-    "        written length.\n"                                                                          //
-    "    stream (Stream, optional): A stream of that vendor, naming the device, or None.\n"              //
-    "\n"                                                                                                 //
-    "Returns:\n"                                                                                         //
-    "    bytes | int: The normalized UTF-8 string, or its length when written into `out`.\n"             //
-    "\n"                                                                                                 //
-    "Example:\n"                                                                                         //
-    "    >>> sz.utf8_normalize('caf\\u00e9', 'NFD')  # decompose\n"                                      //
-    "    b'cafe\\xcc\\x81'\n"                                                                            //
-    "    >>> sz.utf8_normalize('\\ufb01', 'NFKD')  # fi ligature\n"                                      //
-    "    b'fi'\n"                                                                                        //
-    "    >>> sz.utf8_normalize('Stra\\u00dfe\\u00ad', 'NFKC_Casefold')  # folded, soft hyphen dropped\n" //
+char const doc_utf8_normalize[] =                                                                          //
+    "Normalize a UTF-8 string to a Unicode normalization form.\n"                                          //
+    "\n"                                                                                                   //
+    "Transforms the input into NFD, NFC, NFKD, or NFKC, mirroring `unicodedata.normalize` but\n"           //
+    "returning raw UTF-8 bytes, or into NFKC_Casefold, the Unicode toNFKC_Casefold: NFKC with full\n"      //
+    "case folding and no default-ignorable codepoints.\n"                                                  //
+    "\n"                                                                                                   //
+    "Args:\n"                                                                                              //
+    "    text (String or str or bytes): The input UTF-8 string.\n"                                         //
+    "    form (str): One of 'NFC', 'NFD', 'NFKC', 'NFKD', 'NFKC_Casefold'.\n"                              //
+    "    validate (bool): If True, validate UTF-8 before processing. Default: False.\n"                    //
+    "    capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"     //
+    "        by default capabilities_enabled_cpu; a GPU's reads `text` as a\n"                             //
+    "        memoryview of `sz.memory_copy`.\n"                                                            //
+    "    out (buffer, optional): Writable bytes, 3 times as long as `text` for NFD and NFC and 11 times\n" //
+    "        for the others, from `sz.memory_copy` on a GPU; the call writes into it and returns the\n"    //
+    "        written length.\n"                                                                            //
+    "    stream (Stream, optional): A stream of that vendor, naming the device, or None.\n"                //
+    "\n"                                                                                                   //
+    "Returns:\n"                                                                                           //
+    "    bytes | int: The normalized UTF-8 string, or its length when written into `out`.\n"               //
+    "\n"                                                                                                   //
+    "Example:\n"                                                                                           //
+    "    >>> sz.utf8_normalize('caf\\u00e9', 'NFD')  # decompose\n"                                        //
+    "    b'cafe\\xcc\\x81'\n"                                                                              //
+    "    >>> sz.utf8_normalize('\\ufb01', 'NFKD')  # fi ligature\n"                                        //
+    "    b'fi'\n"                                                                                          //
+    "    >>> sz.utf8_normalize('Stra\\u00dfe\\u00ad', 'NFKC_Casefold')  # folded, soft hyphen dropped\n"   //
     "    b'strasse'";
 
 PyObject *String_like_utf8_normalize(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,

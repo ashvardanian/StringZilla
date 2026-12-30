@@ -9,7 +9,7 @@ from std.ffi import c_int
 
 from stringzilla.devices import Stream
 from stringzilla.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Output,
@@ -23,7 +23,7 @@ from stringzilla.types import (
 )
 
 comptime UTF8UncasedFoldKernel = def(
-    Input, Size, Output, Pointer[Size, MutAnyOrigin], Capabilities, StreamHandle
+    Input, Size, Output, Pointer[Size, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The source, its length, the target, and the bytes written."""
 

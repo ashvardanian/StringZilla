@@ -11,7 +11,7 @@ from std.sys.info import size_of
 from stringzilla.devices import Stream
 from stringzilla.library import Library
 from stringzilla.types import (
-    Capabilities,
+    Capability,
     CaseSensitivity,
     Error,
     Input,
@@ -34,7 +34,7 @@ from stringzilla.types import (
 # region Signatures
 
 comptime RegexInitKernel = def(
-    Output, Input, CaseSensitivity, Size, Pointer[Size, MutAnyOrigin], Int, Capabilities, StreamHandle
+    Output, Input, CaseSensitivity, Size, Pointer[Size, MutAnyOrigin], Int, Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The engine, the patterns, their case, the budget, the first malformed one, the allocator, and the capabilities."""
 
@@ -53,7 +53,7 @@ comptime RegexCountsKernel = def(
 ) thin abi("C") -> c_int
 """The engine, the strings, the counts with their stride, the overflow, and the scratch."""
 
-comptime RegexFindKernel = def(
+comptime RegexSearchKernel = def(
     Input, Input, Optional[Output], Size, Output, Pointer[Size, MutAnyOrigin], Optional[Output], Size, StreamHandle
 ) thin abi("C") -> c_int
 """The engine, the strings, room for matches and its size, their offsets, the overflow, and the scratch."""
@@ -106,7 +106,7 @@ struct _RegexEngine(Movable):
 # endregion Signatures
 
 
-struct RegexEngine[vendor: Capabilities](Movable):
+struct RegexEngine[vendor: Capability](Movable):
     """Regular expressions compiled once, matched against any number of haystacks: `sz_regex_engine_t`.
 
     No verb writes it, so any number of threads and streams share it, each call in a workspace of its own.
@@ -269,7 +269,7 @@ struct RegexEngine[vendor: Capabilities](Movable):
             "sz_regex_counts",
         )
 
-    def find(
+    def search(
         self,
         haystacks: StringsView[_],
         matches: Span[mut=True, Match, _],
@@ -278,7 +278,7 @@ struct RegexEngine[vendor: Capabilities](Movable):
         workspace: Span[mut=True, UInt8, _],
         stream: Stream[Self.vendor],
     ) raises Error:
-        """Lists the matches of every haystack, as many as fit. Calls `sz_regex_find`.
+        """Lists the matches of every haystack, as many as fit. Calls `sz_regex_search`.
 
         Args:
             haystacks: The haystacks to search.
@@ -291,11 +291,11 @@ struct RegexEngine[vendor: Capabilities](Movable):
         Raises:
             `UNEXPECTED_DIMENSIONS` for outputs or a workspace shorter than the call takes.
         """
-        _require(len(matches_offsets) > len(haystacks), "sz_regex_find")
+        _require(len(matches_offsets) > len(haystacks), "sz_regex_search")
         _check(
             stream.library()
             .symbols()
-            .regex_find(
+            .regex_search(
                 _input_slot(self._engine),
                 _input_slot(haystacks),
                 _optional_output(matches),
@@ -306,7 +306,7 @@ struct RegexEngine[vendor: Capabilities](Movable):
                 len(workspace),
                 stream.handle(),
             ),
-            "sz_regex_find",
+            "sz_regex_search",
         )
 
     def replace(

@@ -183,7 +183,7 @@ using metal_unified_allocator_t = metal_unified_allocator<byte_t>;
 /** Queues a copy of @p bytes from @p source to @p target on @p stream, each in host or device
  *  memory, with the waits documented by @ref sz_memory_copy_best. */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-status_t copy(void *target, void const *source, std::size_t bytes, stream<vendor_> const &stream = {}) noexcept {
+status_t memory_copy(void *target, void const *source, std::size_t bytes, stream<vendor_> const &stream = {}) noexcept {
     return static_cast<status_t>(sz_memory_copy_best(target, source, bytes, stream.capabilities(), stream.get()));
 }
 

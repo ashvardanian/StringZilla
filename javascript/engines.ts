@@ -39,17 +39,17 @@ export type EngineVerb =
     | "ngramsSketches"
     | "substringsContains"
     | "substringsCounts"
-    | "substringsFind"
+    | "substringsSearch"
     | "substringsReplace"
     | "substringsBm25Scores"
     | "regexContains"
     | "regexCounts"
-    | "regexFind"
+    | "regexSearch"
     | "regexReplace"
     | "regexExtract"
     | "subdocumentsContains"
     | "subdocumentsCounts"
-    | "subdocumentsFind";
+    | "subdocumentsSearch";
 
 /** How a C call ended: its status and the two words it may write beside its outputs. */
 export interface Verdict {
@@ -572,7 +572,7 @@ export interface SubstringsSettings {
     hotStates?: number;
 }
 
-export interface Bm25Options extends CallOptions<Float32Array> {
+export interface BM25Options extends CallOptions<Float32Array> {
     /** One length per haystack to normalize by, instead of its bytes. */
     documentLengths?: Float32Array;
 
@@ -633,8 +633,8 @@ export abstract class SubstringsVerbs extends Engine {
 
     /** Locates every match. An `out.matches` too short keeps the leading rows, and the last offset
      *  is still the total. */
-    find(haystacks: StringsTape, options: CallOptions<Matches> = {}): Matches {
-        return this.locate("substringsFind", haystacks, options);
+    search(haystacks: StringsTape, options: CallOptions<Matches> = {}): Matches {
+        return this.locate("substringsSearch", haystacks, options);
     }
 
     /**
@@ -665,7 +665,7 @@ export abstract class SubstringsVerbs extends Engine {
     bm25Scores(
         haystacks: StringsTape,
         needleWeights: Float32Array,
-        options: Bm25Options = {},
+        options: BM25Options = {},
     ): Float32Array {
         const {
             documentLengths,
@@ -747,8 +747,8 @@ export abstract class RegexVerbs extends Engine {
 
     /** Locates every match. An `out.matches` too short keeps the leading rows, and the last offset
      *  is still the total. */
-    find(haystacks: StringsTape, options: CallOptions<Matches> = {}): Matches {
-        return this.locate("regexFind", haystacks, options);
+    search(haystacks: StringsTape, options: CallOptions<Matches> = {}): Matches {
+        return this.locate("regexSearch", haystacks, options);
     }
 
     /**
@@ -841,7 +841,7 @@ export abstract class SubdocumentsVerbs extends Engine {
 
     /** Locates every selected node by the bytes it spans. An `out.matches` too short keeps the
      *  leading rows, and the last offset is still the total. */
-    find(documents: StringsTape, options: CallOptions<Matches> = {}): Matches {
-        return this.locate("subdocumentsFind", documents, options);
+    search(documents: StringsTape, options: CallOptions<Matches> = {}): Matches {
+        return this.locate("subdocumentsSearch", documents, options);
     }
 }

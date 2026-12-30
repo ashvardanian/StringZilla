@@ -28,7 +28,7 @@ namespace stringzilla {
  *
  *  @tparam vendor_ Whose streams it takes, @c sz_cap_cuda_k for one.
  *  @sa sz_subdocuments_engine_init, sz_subdocuments_workspace, sz_subdocuments_contains,
- *      sz_subdocuments_counts, sz_subdocuments_find
+ *      sz_subdocuments_counts, sz_subdocuments_search
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
 class subdocuments_engine {
@@ -155,13 +155,13 @@ class subdocuments_engine {
      *  - @c unexpected_dimensions_k @p matches_offsets holds no more boundaries than documents, or
      *    @p workspace is short.
      */
-    status_t find(strings_view_t documents, std::span<sz_match_t> matches, std::span<std::size_t> matches_offsets,
-                  std::size_t &malformed_index, std::size_t &overflow, std::span<byte_t> workspace,
-                  stream<vendor_> const &stream = {}) const noexcept {
+    status_t search(strings_view_t documents, std::span<sz_match_t> matches, std::span<std::size_t> matches_offsets,
+                    std::size_t &malformed_index, std::size_t &overflow, std::span<byte_t> workspace,
+                    stream<vendor_> const &stream = {}) const noexcept {
         if (matches_offsets.size() <= documents.size()) return status_t::unexpected_dimensions_k;
-        return static_cast<status_t>(sz_subdocuments_find(&raw_, &documents.raw, matches.data(), matches.size(),
-                                                          matches_offsets.data(), &malformed_index, &overflow,
-                                                          workspace.data(), workspace.size_bytes(), stream.get()));
+        return static_cast<status_t>(sz_subdocuments_search(&raw_, &documents.raw, matches.data(), matches.size(),
+                                                            matches_offsets.data(), &malformed_index, &overflow,
+                                                            workspace.data(), workspace.size_bytes(), stream.get()));
     }
 };
 

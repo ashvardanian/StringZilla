@@ -1,6 +1,6 @@
 # Regex: Multi-Pattern Regular Expressions Over Two Automata
 
-This directory holds the kernels behind `sz_regex_engine_init`, `sz_regex_counts`, `sz_regex_find`, `sz_regex_replace` and `sz_regex_extract`.
+This directory holds the kernels behind `sz_regex_engine_init`, `sz_regex_counts`, `sz_regex_search`, `sz_regex_replace` and `sz_regex_extract`.
 One engine owns a compiled vocabulary of RE2-syntax patterns, and every haystack then streams through it whatever the pattern count.
 Matches are leftmost-first across the union of patterns, ties going to the lower pattern index, which is what Rust's `regex`, RE2, Python's `re` and Arrow report.
 
@@ -115,7 +115,7 @@ That lets lines of a few kilobytes, which used to be one window each, walk in ei
 ## Rewriting and Groups
 
 `sz_regex_replace` substitutes every match with its pattern's replacement, and `sz_regex_extract` locates the groups of each haystack's first match of one pattern, as Pandas `str.extract` reads them.
-Extraction writes `find`'s rows: one for the whole match, `needle_index` zero, then one per group that took part, `needle_index` naming it, so a group left out differs from an empty one, and a haystack without a match gets no rows.
+Extraction writes `search`'s rows: one for the whole match, `needle_index` zero, then one per group that took part, `needle_index` naming it, so a group left out differs from an empty one, and a haystack without a match gets no rows.
 Plain and named groups capture, numbered from one per pattern by their opening parenthesis.
 A replacement names them as `$N`, `${N}` or `${name}`, `$0` being the whole match and `$$` one dollar; a group that took no part or does not exist is empty, and a dollar starting no reference stands for itself, so `$1a` is group one and an `a`.
 

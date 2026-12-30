@@ -11,7 +11,7 @@ from std.sys.info import size_of
 from stringzilla.devices import Stream
 from stringzilla.library import Library
 from stringzilla.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Output,
@@ -32,9 +32,7 @@ from stringzilla.types import (
 
 # region Signatures
 
-comptime NgramsInitKernel = def(Output, Input, Input, Size, Size, Int, Capabilities, StreamHandle) thin abi(
-    "C"
-) -> c_int
+comptime NgramsInitKernel = def(Output, Input, Input, Size, Size, Int, Capability, StreamHandle) thin abi("C") -> c_int
 """The engine, the queries, the widths with their count, the budget, the allocator, and the capabilities."""
 
 comptime NgramsOverlapsWorkspaceKernel = def(
@@ -79,7 +77,7 @@ struct _NgramsEngine(Movable):
 # endregion Signatures
 
 
-struct NgramsEngine[vendor: Capabilities](Movable):
+struct NgramsEngine[vendor: Capability](Movable):
     """Queries filed by their N-grams, overlapped with any number of candidates: `sz_ngrams_engine_t`.
 
     No verb writes it, so any number of threads and streams share it, each call in a workspace of its own.

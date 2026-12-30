@@ -36,9 +36,18 @@ from stringzilla.devices import (
     Stream,
     Strings,
     Vector,
-    copy,
+    memory_copy,
 )
-from stringzilla.find import find, find_first_of, find_last_of, rfind, split
+from stringzilla.find import (
+    find,
+    find_byte,
+    find_byteset,
+    find_strings,
+    rfind,
+    rfind_byte,
+    rfind_byteset,
+    split_byteset,
+)
 from stringzilla.hash import (
     Hasher,
     SHA256,
@@ -47,7 +56,7 @@ from stringzilla.hash import (
     fill_random,
     hash,
     hash_multiseed,
-    hashes,
+    hash_strings,
     sha256_multistate_digest,
     sha256_multistate_update,
 )
@@ -56,24 +65,24 @@ from stringzilla.levenshtein import LevenshteinEngine, LevenshteinSymbol
 from stringzilla.library import Library
 from stringzilla.ngrams import NgramsEngine
 from stringzilla.regex import RegexEngine
-from stringzilla.sort import SortDirection, argsort, argsort_utf8_uncased
+from stringzilla.sort import SortDirection, sort_order, sort_uncased_order
 from stringzilla.strings import (
     EscapeKind,
     SplitKind,
-    escape,
-    escape_workspace,
-    gather,
-    gather_workspace,
-    join,
-    lookup,
-    lookup_workspace,
-    normalize,
-    normalize_workspace,
-    split_into,
-    split_lines,
-    to_rows,
-    unescape,
-    unescape_workspace,
+    strings_escape,
+    strings_escape_workspace,
+    strings_join,
+    strings_lookup,
+    strings_lookup_workspace,
+    strings_normalize,
+    strings_normalize_workspace,
+    strings_split,
+    strings_split_lines,
+    strings_to_rows,
+    strings_to_tape,
+    strings_to_tape_workspace,
+    strings_unescape,
+    strings_unescape_workspace,
 )
 from stringzilla.subdocuments import SubdocumentsEngine, SubdocumentsFormat, SubdocumentsOptions
 from stringzilla.substrings import (
@@ -84,7 +93,7 @@ from stringzilla.substrings import (
 )
 from stringzilla.types import (
     Byteset,
-    Capabilities,
+    Capability,
     CaseSensitivity,
     Error,
     Match,
@@ -101,11 +110,11 @@ from stringzilla.types import (
 from stringzilla.utf8_graphemes import utf8_graphemes
 from stringzilla.utf8_linebreaks import utf8_linebreaks
 from stringzilla.utf8_normalize import NormalForm, utf8_find_denormalized, utf8_normalize
-from stringzilla.utf8_runes import utf8_count, utf8_decode, utf8_seek
+from stringzilla.utf8_runes import utf8_count, utf8_count_strings, utf8_decode, utf8_seek
 from stringzilla.utf8_sentences import utf8_sentences
 from stringzilla.utf8_tokens import utf8_delimiters, utf8_newlines, utf8_whitespaces
 from stringzilla.utf8_uncased import (
-    SizedMatch,
+    UTF8UncasedMatch,
     UTF8UncasedNeedle,
     utf8_find_cased,
     utf8_uncased_order,

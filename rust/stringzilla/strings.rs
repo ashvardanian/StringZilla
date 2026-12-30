@@ -38,12 +38,12 @@ use super::*;
 /// }
 /// let source = "HELLO WORLD!";
 /// let mut target = vec![0u8; source.len()];
-/// sz::lookup(&mut target, &source, to_lower).unwrap();
+/// sz::strings_lookup(&mut target, &source, to_lower).unwrap();
 /// let result = String::from_utf8(target).expect("Invalid UTF-8 sequence");
 /// assert_eq!(result, "hello world!");
 /// ```
 ///
-pub fn lookup<Target, Source>(target: &mut Target, source: &Source, table: [u8; 256]) -> Result<()>
+pub fn strings_lookup<Target, Source>(target: &mut Target, source: &Source, table: [u8; 256]) -> Result<()>
 where
     Target: AsMut<[u8]> + ?Sized,
     Source: AsRef<[u8]> + ?Sized,
@@ -77,11 +77,11 @@ where
 ///     to_lower[upper as usize] = lower as u8;
 /// }
 /// let mut text = *b"HELLO WORLD!";
-/// sz::lookup_inplace(&mut text, to_lower);
+/// sz::lookup_in_place(&mut text, to_lower);
 /// assert_eq!(text, *b"hello world!");
 /// ```
 ///
-pub fn lookup_inplace<Buffer>(buffer: &mut Buffer, table: [u8; 256])
+pub fn lookup_in_place<Buffer>(buffer: &mut Buffer, table: [u8; 256])
 where
     Buffer: AsMut<[u8]> + ?Sized,
 {
@@ -371,7 +371,7 @@ const BLOCK_ALIGNMENT: usize = 16;
 /// use stringzilla::{EscapeKind, Stream, Strings, StringsView};
 ///
 /// let cpu = Stream::default();
-/// let names = Strings::copy_in(StringsView::from_slices(&["Ada", "Grace \"Amazing\" Hopper"]), Global, &cpu)?;
+/// let names = Strings::to_tape_in(StringsView::from_slices(&["Ada", "Grace \"Amazing\" Hopper"]), Global, &cpu)?;
 /// let fields = names.view().escape_in(EscapeKind::Csv, Global, &cpu)?;
 /// assert_eq!(fields.view().get(1), Some(&br#""Grace ""Amazing"" Hopper""#[..]));
 /// # Ok::<(), stringzilla::Error>(())
@@ -384,7 +384,7 @@ pub struct Strings<A: Allocator = Global> {
 impl<A: Allocator> Strings<A> {
     /// Copies `strings` into a column from `allocator`, gathered on the device of `stream`, which
     /// on a GPU reads only tapes in memory it reaches.
-    pub fn copy_in<V: Vendor>(strings: StringsView<'_>, allocator: A, stream: &Stream<V>) -> Result<Self> {
+    pub fn to_tape_in<V: Vendor>(strings: StringsView<'_>, allocator: A, stream: &Stream<V>) -> Result<Self> {
         let (count, capabilities) = (strings.view.count, stream.capabilities().bits());
         Self::filled(
             allocator,
@@ -582,7 +582,7 @@ impl<A: Allocator> Strings<A> {
         }
         drop(workspace);
         match written {
-            Ok(()) | Err(Error { status: Status::InvalidUtf8, .. }) => Ok((strings, malformed)),
+            Ok(()) | Err(Error { status: Status::InvalidUTF8, .. }) => Ok((strings, malformed)),
             Err(error) => Err(error),
         }
     }
@@ -806,7 +806,7 @@ impl<'a> StringsView<'a> {
     }
 
     /// Reverses [`StringsView::escape_in`] for `kind`, stopping at the first string holding a
-    /// malformed sequence with [`Status::InvalidUtf8`].
+    /// malformed sequence with [`Status::InvalidUTF8`].
     ///
     /// `malformed_index` receives that string's position, or `len()` when none is malformed.
     pub fn unescape_in<A: Allocator, V: Vendor>(
@@ -848,13 +848,13 @@ impl<'a> StringsView<'a> {
         )?;
         *malformed_index = malformed;
         if malformed < count {
-            return Err(fail(Status::InvalidUtf8, "a string holds a malformed sequence"));
+            return Err(fail(Status::InvalidUTF8, "a string holds a malformed sequence"));
         }
         Ok(strings)
     }
 
-    /// Maps every byte of every string through `table` into a new column, as [`lookup`] does for
-    /// one buffer.
+    /// Maps every byte of every string through `table` into a new column, as [`strings_lookup`]
+    /// does for one buffer.
     pub fn lookup_in<A: Allocator, V: Vendor>(
         &self,
         table: &[u8; 256],
@@ -1077,7 +1077,7 @@ impl<'a> StringsView<'a> {
         stream.scope(|_| status.check())
     }
 
-    /// Hashes every string under `seed` into `hashes`, each exactly as [`hash_with_seed`] would.
+    /// Hashes every string under `seed` into `hashes`, each exactly as [`crate::hash`] would.
     ///
     /// `hashes` holds exactly `len()` entries, or [`Status::UnexpectedDimensions`] is returned.
     ///
@@ -1089,11 +1089,11 @@ impl<'a> StringsView<'a> {
     /// let cpu = Stream::default();
     /// let keys = StringsView::from_u32_tape(b"adagrace", &[0, 3, 8])?;
     /// let mut hashes = [0u64; 2];
-    /// keys.hashes(42, &mut hashes, &cpu)?;
-    /// assert_eq!(hashes, [sz::hash_with_seed("ada", 42), sz::hash_with_seed("grace", 42)]);
+    /// keys.hash(42, &mut hashes, &cpu)?;
+    /// assert_eq!(hashes, [sz::hash("ada", 42), sz::hash("grace", 42)]);
     /// # Ok::<(), stringzilla::Error>(())
     /// ```
-    pub fn hashes<V: Vendor>(&self, seed: u64, hashes: &mut [u64], stream: &Stream<V>) -> Result<()> {
+    pub fn hash<V: Vendor>(&self, seed: u64, hashes: &mut [u64], stream: &Stream<V>) -> Result<()> {
         if hashes.len() != self.view.count {
             return Err(fail(Status::UnexpectedDimensions, "the hashes must hold one entry per string"));
         }
@@ -1111,7 +1111,7 @@ impl<'a> StringsView<'a> {
         stream.scope(|_| status.check())
     }
 
-    /// Checks that every string is well-formed UTF-8, or fails with [`Status::InvalidUtf8`], and
+    /// Checks that every string is well-formed UTF-8, or fails with [`Status::InvalidUTF8`], and
     /// writes each one's rune count into `runes`, unless it is `None`, leaving the counts from the
     /// first malformed string on unspecified.
     ///
@@ -1293,10 +1293,10 @@ mod tests {
         let mut less_long: Vec<u8> = vec![0; 10];
         let lut: [u8; 256] = core::array::from_fn(|i| i as u8);
 
-        assert_eq!(status_of(sz::lookup(&mut less_long, &long, lut)), Some(sz::Status::UnexpectedDimensions));
+        assert_eq!(status_of(sz::strings_lookup(&mut less_long, &long, lut)), Some(sz::Status::UnexpectedDimensions));
         assert_eq!(less_long, vec![0; 10]);
 
-        assert_eq!(sz::lookup(&mut less_long, &long[..10], lut), Ok(()));
+        assert_eq!(sz::strings_lookup(&mut less_long, &long[..10], lut), Ok(()));
         assert_eq!(less_long, vec![7; 10]);
     }
 
@@ -1324,7 +1324,7 @@ mod tests {
     fn copies_of_sliced_tapes_rebase_their_offsets() {
         let cpu = cpu();
         let sliced = StringsView::from_u32_tape(b"skipsittingkitten", &[4, 11, 17]).unwrap();
-        let copy = Strings::copy_in(sliced, Global, &cpu).unwrap();
+        let copy = Strings::to_tape_in(sliced, Global, &cpu).unwrap();
         assert!(copy.view().iter().eq(sliced.iter()));
         assert_eq!(copy.view().offset(0), 0);
     }
@@ -1338,11 +1338,11 @@ mod tests {
     fn columns_escape_and_unescape() {
         let cpu = cpu();
         let names = ["Ada", "Grace \"Amazing\" Hopper", "Linus\nTorvalds", "", "caf\u{e9} \u{1f600}"];
-        let column = Strings::copy_in(StringsView::from_slices(&names), Global, &cpu).unwrap();
+        let column = Strings::to_tape_in(StringsView::from_slices(&names), Global, &cpu).unwrap();
         let view = column.view();
         assert!(view.iter().eq(names.iter().map(|name| name.as_bytes())));
         assert_eq!(view.get(names.len()), None);
-        let nothing = Strings::copy_in(StringsView::from_slices(&[] as &[&str]), Global, &cpu).unwrap();
+        let nothing = Strings::to_tape_in(StringsView::from_slices(&[] as &[&str]), Global, &cpu).unwrap();
         let nothing_escaped = nothing.view().escape_in(EscapeKind::Json, Global, &cpu).unwrap();
         assert!(nothing.view().is_empty() && nothing_escaped.view().is_empty());
 
@@ -1367,7 +1367,7 @@ mod tests {
         let fields = StringsView::from_slices(&["plain", "\"closed\"", "\"open", "\"also open"]);
         let mut malformed = usize::MAX;
         let refused = fields.unescape_in(EscapeKind::Csv, &mut malformed, Global, &cpu());
-        assert_eq!((status_of(refused), malformed), (Some(Status::InvalidUtf8), 2));
+        assert_eq!((status_of(refused), malformed), (Some(Status::InvalidUTF8), 2));
     }
 
     /// Lookup, normalization and rows read a column like the strings it was copied from.
@@ -1380,7 +1380,7 @@ mod tests {
         let shouted = words.lookup_in(&upper, Global, &cpu).unwrap();
         assert!(shouted.view().iter().eq(["STRA\u{df}E".as_bytes(), "\u{fb01}LE".as_bytes(), b"AB"]));
 
-        let folded = words.normalize_in(sz::NormalForm::NfkcCasefold, Global, &cpu).unwrap();
+        let folded = words.normalize_in(sz::NormalForm::NFKCCasefold, Global, &cpu).unwrap();
         assert!(folded.view().iter().eq([&b"strasse"[..], b"file", b"ab"]));
 
         let mut rows = [0xFF; 12];
@@ -1502,7 +1502,7 @@ mod tests {
         }
         let wide: Vec<u64> = narrow.iter().map(|&offset| offset.into()).collect();
         let slices = StringsView::from_slices(&HAYSTACKS);
-        let owned = Strings::copy_in(slices, Global, &cpu()).unwrap();
+        let owned = Strings::to_tape_in(slices, Global, &cpu()).unwrap();
         check(slices);
         check(StringsView::from_u32_tape(&data, &narrow).unwrap());
         check(StringsView::from_u64_tape(&data, &wide).unwrap());
@@ -1532,8 +1532,8 @@ mod tests {
         every_layout(|keys| {
             for seed in [0, 42, u64::MAX] {
                 let mut hashes = vec![0; keys.len()];
-                keys.hashes(seed, &mut hashes, &cpu).unwrap();
-                let expected = keys.iter().map(|key| sz::hash_with_seed(key, seed));
+                keys.hash(seed, &mut hashes, &cpu).unwrap();
+                let expected = keys.iter().map(|key| sz::hash(key, seed));
                 assert!(hashes.iter().copied().eq(expected), "{seed}");
             }
         });
@@ -1562,10 +1562,10 @@ mod tests {
             let mut malformed = usize::MAX;
             (status_of(rows.utf8_count(runes, &mut malformed, &cpu)), malformed)
         };
-        assert_eq!(refused(rows, None), (Some(Status::InvalidUtf8), 2));
-        assert_eq!(refused(rows, Some(&mut [0; 4])), (Some(Status::InvalidUtf8), 2));
+        assert_eq!(refused(rows, None), (Some(Status::InvalidUTF8), 2));
+        assert_eq!(refused(rows, Some(&mut [0; 4])), (Some(Status::InvalidUTF8), 2));
         let crossing = StringsView::from_u32_tape("caf\u{e9}".as_bytes(), &[0, 4, 5]).unwrap();
-        assert_eq!(refused(crossing, None), (Some(Status::InvalidUtf8), 0));
+        assert_eq!(refused(crossing, None), (Some(Status::InvalidUTF8), 0));
     }
 
     #[test]
@@ -1575,7 +1575,7 @@ mod tests {
         for length in [HAYSTACKS.len() - 1, HAYSTACKS.len() + 1] {
             let refused = Some(Status::UnexpectedDimensions);
             assert_eq!(status_of(column.find(b"needle", &mut vec![0; length], &cpu)), refused);
-            assert_eq!(status_of(column.hashes(0, &mut vec![0; length], &cpu)), refused);
+            assert_eq!(status_of(column.hash(0, &mut vec![0; length], &cpu)), refused);
             assert_eq!(status_of(column.utf8_count(Some(&mut vec![0; length]), &mut 0, &cpu)), refused);
         }
     }
@@ -1653,10 +1653,10 @@ mod tests {
     fn copies_fail_cleanly_at_every_refused_allocation() {
         let cpu = cpu();
         let slices = StringsView::from_slices(&NAMES);
-        let tape = Strings::copy_in(slices, Global, &cpu).unwrap();
+        let tape = Strings::to_tape_in(slices, Global, &cpu).unwrap();
         for source in [slices, tape.view()] {
             sweep_allocation_failures(|budget| {
-                let copy = Strings::copy_in(source, budget, &cpu)?;
+                let copy = Strings::to_tape_in(source, budget, &cpu)?;
                 assert!(copy.view().iter().eq(slices.iter()));
                 Ok(())
             });
@@ -1699,7 +1699,7 @@ mod tests {
     #[test]
     fn columns_of_empty_strings_hold_only_their_offsets() {
         let budget = Budget::new(usize::MAX);
-        let blanks = Strings::copy_in(StringsView::from_slices(&["", "", ""]), &budget, &cpu()).unwrap();
+        let blanks = Strings::to_tape_in(StringsView::from_slices(&["", "", ""]), &budget, &cpu()).unwrap();
         assert_eq!(budget.live.get(), 1);
         assert!(blanks.view().iter().eq([&b""[..]; 3]));
         drop(blanks);
@@ -1732,7 +1732,7 @@ mod tests {
     #[test]
     fn any_allocator_holds_a_column() {
         let cpu = cpu();
-        let column = Strings::copy_in(StringsView::from_slices(&NAMES), Passthrough, &cpu).unwrap();
+        let column = Strings::to_tape_in(StringsView::from_slices(&NAMES), Passthrough, &cpu).unwrap();
         let escaped = column.view().escape_in(EscapeKind::Url, Passthrough, &cpu).unwrap();
         let restored = escaped.view().unescape_in(EscapeKind::Url, &mut 0, Passthrough, &cpu).unwrap();
         assert!(restored.view().iter().eq(NAMES.iter().map(|name| name.as_bytes())));
@@ -1752,10 +1752,10 @@ mod tests {
             let words = ["Grace \"Amazing\" Hopper", "", "Stra\u{df}e", "a,b\r\n", "kitten"];
             let slices = StringsView::from_slices(&words);
             // Only the host reads slices, gathering them into blocks the GPU reaches.
-            let device = Strings::copy_in(slices, pinned, &cpu).unwrap();
-            let host = Strings::copy_in(slices, Global, &cpu).unwrap();
+            let device = Strings::to_tape_in(slices, pinned, &cpu).unwrap();
+            let host = Strings::to_tape_in(slices, Global, &cpu).unwrap();
             let (device_view, host_view) = (device.view(), host.view());
-            assert!(Strings::copy_in(device_view, pinned, gpu).unwrap().view().iter().eq(slices.iter()));
+            assert!(Strings::to_tape_in(device_view, pinned, gpu).unwrap().view().iter().eq(slices.iter()));
             assert_eq!(status_of(slices.escape_in(EscapeKind::Json, pinned, gpu)), Some(Status::DeviceMemoryMismatch));
             assert_eq!(
                 status_of(device_view.escape_in(EscapeKind::Json, Global, gpu)),
@@ -1773,7 +1773,7 @@ mod tests {
             let device_upper = device_view.lookup_in(&upper, pinned, gpu).unwrap();
             let host_upper = host_view.lookup_in(&upper, Global, &cpu).unwrap();
             assert!(device_upper.view().iter().eq(host_upper.view().iter()));
-            let form = sz::NormalForm::NfkcCasefold;
+            let form = sz::NormalForm::NFKCCasefold;
             let device_folded = device_view.normalize_in(form, pinned, gpu).unwrap();
             let host_folded = host_view.normalize_in(form, Global, &cpu).unwrap();
             assert!(device_folded.view().iter().eq(host_folded.view().iter()));
@@ -1796,7 +1796,7 @@ mod tests {
             assert_eq!(storage[4], 0);
 
             let patterns = ["(\\w)(\\w+)"];
-            let replacements = Strings::copy_in(StringsView::from_slices(&["$2$1"]), pinned, &cpu).unwrap();
+            let replacements = Strings::to_tape_in(StringsView::from_slices(&["$2$1"]), pinned, &cpu).unwrap();
             let host_regex = sz::RegexEngine::new(&patterns, sz::CaseSensitivity::Cased, 0, &mut 0, &cpu).unwrap();
             let device_regex = sz::RegexEngine::new(&patterns, sz::CaseSensitivity::Cased, 0, &mut 0, gpu).unwrap();
             let (mut host_target, mut host_offsets, mut host_marks) = (vec![0u8; 64], [0usize; 6], [0xFFu8]);

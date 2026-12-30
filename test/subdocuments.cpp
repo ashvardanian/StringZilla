@@ -40,7 +40,7 @@ static sz_status_t subdocuments_engine_init_dispatched_(sz_subdocuments_engine_t
 /** The dispatched builder and the verbs that walk whatever capability it compiled for. */
 static subdocuments_tier_t const subdocuments_dispatched {subdocuments_engine_init_dispatched_,
                                                           sz_subdocuments_workspace, sz_subdocuments_counts,
-                                                          sz_subdocuments_find, sz_subdocuments_contains};
+                                                          sz_subdocuments_search, sz_subdocuments_contains};
 
 #pragma endregion Helpers
 
@@ -137,7 +137,7 @@ void test_subdocuments_unit() {
         expect_equal(subdocuments_compile_(subdocuments_dispatched, &engine, {"?@.a > 2", "$.c"},
                                            sz_subdocuments_json_k, &malformed_index, nullptr),
                      sz_success_k);
-        subdocuments_found_t const found = subdocuments_find_(
+        subdocuments_found_t const found = subdocuments_search_(
             subdocuments_dispatched, &engine, {R"({"a":1,"b":2})", R"({"a":5})", R"({"c":3})", "[1,2]"});
         if (!expect_equal(found.status, sz_success_k) ||
             !expect_equal(found.offsets, std::vector<sz_size_t>({0, 0, 1, 2, 2})))

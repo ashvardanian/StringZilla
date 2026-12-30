@@ -616,12 +616,12 @@ def test_utf8_uncased_fold_agrees_across_backends(backend_results, text):
     results = backend_results(lambda capabilities: sz.utf8_uncased_fold(text, capabilities=capabilities, out=None))
     for vendor, gpu in enabled_gpus.items():
         stream = getattr(sz.Stream, vendor)(0)
-        source = memoryview(sz.copy(text.encode(), gpu, stream=stream))
-        out = sz.copy(len(text.encode()) * 3, gpu, memory=sz.MemoryKind.PINNED, stream=stream)
+        source = memoryview(sz.memory_copy(text.encode(), gpu, stream=stream))
+        out = sz.memory_copy(len(text.encode()) * 3, gpu, memory=sz.MemoryKind.PINNED, stream=stream)
         length = sz.utf8_uncased_fold(source, capabilities=gpu, out=out, stream=stream)
         with pytest.raises(ValueError, match="needs out="):
             sz.utf8_uncased_fold(source, capabilities=gpu, stream=stream)
-        sz.synchronize(gpu, stream)
+        sz.stream_synchronize(gpu, stream)
         folded = memoryview(out)
         results[gpu] = bytes(folded[:length])
     assert_backends_agree(results, format_inputs=lambda: repr(text))

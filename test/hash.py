@@ -165,14 +165,14 @@ def test_sha256(length: int, rng: Random):
 
 @pytest.mark.parametrize("lanes_count", [0, 1, 7, 8, 9, 15, 16, 17, 33])
 def test_sha256_lanes(lanes_count: int, rng: Random):
-    """`sz.SHA256s` matches per-message `hashlib.sha256` across lane counts, ragged lengths and streaming."""
+    """`sz.SHA256Multistate` matches per-message `hashlib.sha256` across lane counts, ragged lengths and streaming."""
 
     # Lengths span empty lanes, sub-block lanes, block-boundary straddles and multi-block lanes
     lengths = [(index * 137) % 4096 for index in range(lanes_count)]
     messages = [get_random_string(rng, length=length).encode() for length in lengths]
     expected = [hashlib.sha256(message).digest() for message in messages]
 
-    lanes = sz.SHA256s(lanes_count)
+    lanes = sz.SHA256Multistate(lanes_count)
     assert len(lanes) == lanes_count
 
     # Feed every lane in three uneven slices, so buffered partial blocks carry across calls
@@ -208,21 +208,23 @@ def test_sha256_lanes(lanes_count: int, rng: Random):
 
 @pytest.mark.parametrize("lanes_count", [0, 1, 8, 17])
 def test_sha256_lanes_strings(lanes_count: int, rng: Random):
-    """`sz.SHA256s.update` reads a `Strings` in place, whether it owns its tape or borrows a slice of one, and a
-    GPU's lanes read one from `Strings.copy`."""
+    """`sz.SHA256Multistate.update` reads a `Strings` in place, whether it owns its tape or borrows a slice of one,
+    and a GPU's lanes read one from `Strings.to_tape`."""
 
     messages = [get_random_string(rng, length=(index * 137) % 4096) for index in range(lanes_count)]
 
     padded = sz.Strings([""] + messages)
     for texts in (sz.Strings(messages), padded[1:]):
         expected = [hashlib.sha256(str(text).encode()).digest() for text in texts]
-        assert sz.SHA256s(lanes_count).update(texts).digest() == expected
+        assert sz.SHA256Multistate(lanes_count).update(texts).digest() == expected
     for vendor, gpu in enabled_gpus.items():
         stream = getattr(sz.Stream, vendor)(0)
-        tape = sz.Strings(messages).copy(gpu, stream=stream)
-        lanes = sz.SHA256s(lanes_count, capabilities=gpu, stream=stream).update(tape, capabilities=gpu, stream=stream)
+        tape = sz.Strings(messages).to_tape(gpu, stream=stream)
+        lanes = sz.SHA256Multistate(lanes_count, capabilities=gpu, stream=stream).update(
+            tape, capabilities=gpu, stream=stream
+        )
         assert lanes.hexdigest(capabilities=gpu, stream=stream) == [digest.hex() for digest in expected]
-        sz.synchronize(gpu, stream)
+        sz.stream_synchronize(gpu, stream)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -233,7 +235,7 @@ def test_sha256_digests_into_matrix(lanes_count: int):
     messages = [f"message-{index}".encode() * (index + 1) for index in range(lanes_count)]
     expected = [hashlib.sha256(message).digest() for message in messages]
 
-    lanes = sz.SHA256s(lanes_count)
+    lanes = sz.SHA256Multistate(lanes_count)
     digests = np.empty((lanes_count, sz.SHA256.digest_length), np.uint8)
     assert lanes.update(messages).digest(out=digests) is digests
     assert [bytes(row) for row in digests] == expected
@@ -242,7 +244,7 @@ def test_sha256_digests_into_matrix(lanes_count: int):
 def test_sha256_lanes_recycling():
     """A finished lane can be replaced mid-stream without disturbing the lanes around it."""
 
-    lanes = sz.SHA256s(4)
+    lanes = sz.SHA256Multistate(4)
     lanes.update([b"aa", b"bb", b"cc", b"dd"])
     lanes[1] = sz.SHA256()
     lanes.update([b"11", b"22", b"33", b"44"])
@@ -254,21 +256,21 @@ def test_sha256_lanes_recycling():
 
 
 def test_sha256_lanes_errors():
-    """`sz.SHA256s` rejects mismatched lane counts and unusable output buffers."""
+    """`sz.SHA256Multistate` rejects mismatched lane counts and unusable output buffers."""
 
     with pytest.raises(ValueError, match="one chunk per lane"):
-        sz.SHA256s(2).update([b"only-one-chunk"])
+        sz.SHA256Multistate(2).update([b"only-one-chunk"])
     with pytest.raises(ValueError, match="one chunk per lane"):
-        sz.SHA256s(2).update(sz.Strings(["only-one-chunk"]))
+        sz.SHA256Multistate(2).update(sz.Strings(["only-one-chunk"]))
     with pytest.raises(ValueError, match="need 64 for 2 digests"):
-        sz.SHA256s(2).digest(out=bytearray(63))
+        sz.SHA256Multistate(2).digest(out=bytearray(63))
     with pytest.raises(TypeError):
-        sz.SHA256s(2).digest(out=array("Q", [0] * 8))
-    hashers = sz.SHA256s(2)
+        sz.SHA256Multistate(2).digest(out=array("Q", [0] * 8))
+    hashers = sz.SHA256Multistate(2)
     with pytest.raises(TypeError):
         hashers[0] = b"not-a-hasher"
     with pytest.raises(RuntimeError, match="already initialized"):
-        sz.SHA256s(2).__init__(2)
+        sz.SHA256Multistate(2).__init__(2)
 
 
 # endregion Unit

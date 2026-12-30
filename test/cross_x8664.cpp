@@ -169,7 +169,7 @@ void test_cross_x8664() {
     constexpr substrings_tier_t substrings_haswell {
         .init = sz_substrings_engine_init_haswell,
         .counts = sz_substrings_counts_haswell,
-        .find = sz_substrings_find_haswell,
+        .search = sz_substrings_search_haswell,
         .replace = sz_substrings_replace_haswell,
         .bm25_scores = sz_substrings_bm25_scores_haswell,
         .workspace = sz_substrings_workspace_haswell,
@@ -184,7 +184,7 @@ void test_cross_x8664() {
         .init = sz_regex_engine_init_haswell,
         .workspace = sz_regex_workspace_haswell,
         .counts = sz_regex_counts_haswell,
-        .find = sz_regex_find_haswell,
+        .search = sz_regex_search_haswell,
         .contains = sz_regex_contains_haswell,
     };
     run_test_case("check_regex_unit_(regex_haswell)", haswell, [&] { check_regex_unit_(regex_haswell); });
@@ -195,7 +195,7 @@ void test_cross_x8664() {
         .init = sz_subdocuments_engine_init_haswell,
         .workspace = sz_subdocuments_workspace_haswell,
         .counts = sz_subdocuments_counts_haswell,
-        .find = sz_subdocuments_find_haswell,
+        .search = sz_subdocuments_search_haswell,
         .contains = sz_subdocuments_contains_haswell,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_haswell)", haswell,
@@ -482,7 +482,7 @@ void test_cross_x8664() {
     constexpr substrings_tier_t substrings_icelake {
         .init = sz_substrings_engine_init_icelake,
         .counts = sz_substrings_counts_icelake,
-        .find = sz_substrings_find_icelake,
+        .search = sz_substrings_search_icelake,
         .replace = sz_substrings_replace_icelake,
         .bm25_scores = sz_substrings_bm25_scores_icelake,
         .workspace = sz_substrings_workspace_icelake,
@@ -497,7 +497,7 @@ void test_cross_x8664() {
         .init = sz_regex_engine_init_icelake,
         .workspace = sz_regex_workspace_icelake,
         .counts = sz_regex_counts_icelake,
-        .find = sz_regex_find_icelake,
+        .search = sz_regex_search_icelake,
         .contains = sz_regex_contains_icelake,
     };
     run_test_case("check_regex_unit_(regex_icelake)", icelake, [&] { check_regex_unit_(regex_icelake); });
@@ -508,7 +508,7 @@ void test_cross_x8664() {
         .init = sz_subdocuments_engine_init_icelake,
         .workspace = sz_subdocuments_workspace_icelake,
         .counts = sz_subdocuments_counts_icelake,
-        .find = sz_subdocuments_find_icelake,
+        .search = sz_subdocuments_search_icelake,
         .contains = sz_subdocuments_contains_icelake,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_icelake)", icelake,

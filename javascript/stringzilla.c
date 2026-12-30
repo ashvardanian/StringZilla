@@ -66,7 +66,7 @@ static bool seed_from_js(napi_env env, napi_value value, sz_u64_t *seed) {
     return false;
 }
 
-/** Reads a @c Utf8NormalForm constant, or throws. */
+/** Reads a @c NormalForm constant, or throws. */
 static bool form_from_js(napi_env env, napi_value value, sz_normal_form_t *form) {
     double number;
     if (napi_get_value_double(env, value, &number) == napi_ok && number >= 0 && number <= 3 &&
@@ -74,17 +74,17 @@ static bool form_from_js(napi_env env, napi_value value, sz_normal_form_t *form)
         *form = (sz_normal_form_t)(int)number;
         return true;
     }
-    napi_throw_range_error(env, NULL, "Expected a Utf8NormalForm: NFD, NFC, NFKD or NFKC");
+    napi_throw_range_error(env, NULL, "Expected a NormalForm: NFD, NFC, NFKD or NFKC");
     return false;
 }
 
-static napi_value makeFindResultObject(napi_env env, int64_t index, int64_t length) {
-    napi_value js_obj, js_index, js_length;
+static napi_value makeUTF8UncasedMatchObject(napi_env env, int64_t offset, int64_t length) {
+    napi_value js_obj, js_offset, js_length;
     napi_create_object(env, &js_obj);
-    napi_create_int64(env, index, &js_index);
+    napi_create_int64(env, offset, &js_offset);
     napi_create_int64(env, length, &js_length);
 
-    napi_set_named_property(env, js_obj, "index", js_index);
+    napi_set_named_property(env, js_obj, "offset", js_offset);
     napi_set_named_property(env, js_obj, "length", js_length);
 
     return js_obj;
@@ -212,11 +212,11 @@ napi_value utf8UncasedSearchAPI(napi_env env, napi_callback_info info) {
                                                        &match_length, sz_cap_cpus_k, NULL)))
         return NULL;
 
-    if (!match) return makeFindResultObject(env, -1, 0);
-    return makeFindResultObject(env, (int64_t)(match - haystack.start), (int64_t)match_length);
+    if (!match) return makeUTF8UncasedMatchObject(env, -1, 0);
+    return makeUTF8UncasedMatchObject(env, (int64_t)(match - haystack.start), (int64_t)match_length);
 }
 
-/** Prepares a @c Utf8UncasedNeedle over its own copy of the needle bytes, stored right after the
+/** Prepares a @c UTF8UncasedNeedle over its own copy of the needle bytes, stored right after the
  *  prepared struct, so later writes to the source bytes cannot reach it. */
 napi_value utf8UncasedNeedleConstructor(napi_env env, napi_callback_info info) {
     size_t argc = 2;
@@ -251,7 +251,7 @@ napi_value utf8UncasedNeedleConstructor(napi_env env, napi_callback_info info) {
     return js_this;
 }
 
-napi_value utf8UncasedNeedleFindIn(napi_env env, napi_callback_info info) {
+napi_value utf8UncasedNeedleSearchIn(napi_env env, napi_callback_info info) {
     size_t argc = 2;
     napi_value args[2];
     napi_value js_this;
@@ -275,8 +275,8 @@ napi_value utf8UncasedNeedleFindIn(napi_env env, napi_callback_info info) {
     if (!check_status(env, sz_utf8_uncased_search_best(haystack.start, haystack.length, needle, &match, &match_length,
                                                        sz_cap_cpus_k, NULL)))
         return NULL;
-    if (!match) return makeFindResultObject(env, -1, 0);
-    return makeFindResultObject(env, (int64_t)(match - haystack.start), (int64_t)match_length);
+    if (!match) return makeUTF8UncasedMatchObject(env, -1, 0);
+    return makeUTF8UncasedMatchObject(env, (int64_t)(match - haystack.start), (int64_t)match_length);
 }
 
 napi_value utf8NormalizeAPI(napi_env env, napi_callback_info info) {
@@ -695,7 +695,7 @@ napi_value sha256HasherReset(napi_env env, napi_callback_info info) {
     return js_this;
 }
 
-napi_value findLastAPI(napi_env env, napi_callback_info info) {
+napi_value rfindAPI(napi_env env, napi_callback_info info) {
     sz_string_view_t haystack, needle;
     if (!read_two_buffers(env, info, &haystack, &needle)) return NULL;
     // An empty needle matches at the end, even of an empty haystack without a pointer
@@ -735,7 +735,7 @@ static napi_value find_byte(napi_env env, napi_callback_info info, find_byte_ker
 }
 
 /** Finds any byte of the second argument in the first with @p find. */
-static napi_value find_byte_from(napi_env env, napi_callback_info info, find_byteset_kernel_t find) {
+static napi_value find_byteset(napi_env env, napi_callback_info info, find_byteset_kernel_t find) {
     sz_string_view_t haystack, allowed;
     if (!read_two_buffers(env, info, &haystack, &allowed)) return NULL;
     sz_byteset_t byteset;
@@ -748,14 +748,14 @@ static napi_value find_byte_from(napi_env env, napi_callback_info info, find_byt
 
 napi_value findByteAPI(napi_env env, napi_callback_info info) { return find_byte(env, info, sz_find_byte_best); }
 
-napi_value findLastByteAPI(napi_env env, napi_callback_info info) { return find_byte(env, info, sz_rfind_byte_best); }
+napi_value rfindByteAPI(napi_env env, napi_callback_info info) { return find_byte(env, info, sz_rfind_byte_best); }
 
-napi_value findByteFromAPI(napi_env env, napi_callback_info info) {
-    return find_byte_from(env, info, sz_find_byteset_best);
+napi_value findBytesetAPI(napi_env env, napi_callback_info info) {
+    return find_byteset(env, info, sz_find_byteset_best);
 }
 
-napi_value findLastByteFromAPI(napi_env env, napi_callback_info info) {
-    return find_byte_from(env, info, sz_rfind_byteset_best);
+napi_value rfindBytesetAPI(napi_env env, napi_callback_info info) {
+    return find_byteset(env, info, sz_rfind_byteset_best);
 }
 
 napi_value equalAPI(napi_env env, napi_callback_info info) {
@@ -770,7 +770,7 @@ napi_value equalAPI(napi_env env, napi_callback_info info) {
     return js_result;
 }
 
-napi_value compareAPI(napi_env env, napi_callback_info info) {
+napi_value orderAPI(napi_env env, napi_callback_info info) {
     sz_string_view_t first, second;
     if (!read_two_buffers(env, info, &first, &second)) return NULL;
     sz_ordering_t order;
@@ -782,7 +782,7 @@ napi_value compareAPI(napi_env env, napi_callback_info info) {
     return js_result;
 }
 
-napi_value byteSumAPI(napi_env env, napi_callback_info info) {
+napi_value bytesumAPI(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value args[1];
     napi_get_cb_info(env, info, &argc, args, NULL, NULL);
@@ -886,7 +886,7 @@ static napi_value query_capabilities(napi_env env, napi_callback_info info, cpu_
 }
 
 /** Counts the devices of a kind: one CPU, or the GPUs its runtime sees, zero without one. */
-napi_value deviceCountAPI(napi_env env, napi_callback_info info) {
+napi_value countDevicesAPI(napi_env env, napi_callback_info info) {
     uint32_t kind;
     if (!read_device_arguments(env, info, 1, &kind, NULL)) return NULL;
     sz_size_t count = 1;
@@ -1267,15 +1267,15 @@ napi_value substringsCountsAPI(napi_env env, napi_callback_info info) {
     return verb_end(&verb, status);
 }
 
-napi_value substringsFindAPI(napi_env env, napi_callback_info info) {
+napi_value substringsSearchAPI(napi_env env, napi_callback_info info) {
     verb_t verb;
     if (!verb_from_js(env, info, &verb)) return NULL;
     sz_status_t status = verb_begin(&verb);
     if (status == sz_success_k)
-        status = sz_parallel_substrings_find(&verb.engine->as.substrings, &verb.texts,
-                                             array_from_js(env, verb.args[0], NULL), size_from_js(env, verb.args[1]),
-                                             array_from_js(env, verb.args[2], NULL), &verb.overflow, verb.workspace,
-                                             verb.workspace_bytes, verb.stream);
+        status = sz_parallel_substrings_search(&verb.engine->as.substrings, &verb.texts,
+                                               array_from_js(env, verb.args[0], NULL), size_from_js(env, verb.args[1]),
+                                               array_from_js(env, verb.args[2], NULL), &verb.overflow, verb.workspace,
+                                               verb.workspace_bytes, verb.stream);
     return verb_end(&verb, status);
 }
 
@@ -1329,14 +1329,14 @@ napi_value regexCountsAPI(napi_env env, napi_callback_info info) {
     return verb_end(&verb, status);
 }
 
-napi_value regexFindAPI(napi_env env, napi_callback_info info) {
+napi_value regexSearchAPI(napi_env env, napi_callback_info info) {
     verb_t verb;
     if (!verb_from_js(env, info, &verb)) return NULL;
     sz_status_t status = verb_begin(&verb);
     if (status == sz_success_k)
-        status = sz_parallel_regex_find(&verb.engine->as.regex, &verb.texts, array_from_js(env, verb.args[0], NULL),
-                                        size_from_js(env, verb.args[1]), array_from_js(env, verb.args[2], NULL),
-                                        &verb.overflow, verb.workspace, verb.workspace_bytes, verb.stream);
+        status = sz_parallel_regex_search(&verb.engine->as.regex, &verb.texts, array_from_js(env, verb.args[0], NULL),
+                                          size_from_js(env, verb.args[1]), array_from_js(env, verb.args[2], NULL),
+                                          &verb.overflow, verb.workspace, verb.workspace_bytes, verb.stream);
     return verb_end(&verb, status);
 }
 
@@ -1388,15 +1388,15 @@ napi_value subdocumentsCountsAPI(napi_env env, napi_callback_info info) {
     return verb_end(&verb, status);
 }
 
-napi_value subdocumentsFindAPI(napi_env env, napi_callback_info info) {
+napi_value subdocumentsSearchAPI(napi_env env, napi_callback_info info) {
     verb_t verb;
     if (!verb_from_js(env, info, &verb)) return NULL;
     sz_status_t status = verb_begin(&verb);
     if (status == sz_success_k)
-        status = sz_parallel_subdocuments_find(&verb.engine->as.subdocuments, &verb.texts,
-                                               array_from_js(env, verb.args[0], NULL), size_from_js(env, verb.args[1]),
-                                               array_from_js(env, verb.args[2], NULL), &verb.malformed, &verb.overflow,
-                                               verb.workspace, verb.workspace_bytes, verb.stream);
+        status = sz_parallel_subdocuments_search(
+            &verb.engine->as.subdocuments, &verb.texts, array_from_js(env, verb.args[0], NULL),
+            size_from_js(env, verb.args[1]), array_from_js(env, verb.args[2], NULL), &verb.malformed, &verb.overflow,
+            verb.workspace, verb.workspace_bytes, verb.stream);
     return verb_end(&verb, status);
 }
 
@@ -1427,7 +1427,7 @@ napi_value Init(napi_env env, napi_value exports) {
     napi_define_class(env, "Hasher", NAPI_AUTO_LENGTH, hasherConstructor, NULL,
                       sizeof(hasherProps) / sizeof(hasherProps[0]), hasherProps, &hasherClass);
 
-    // Create Sha256 class constructor
+    // Create SHA256 class constructor
     napi_value sha256HasherClass;
     napi_property_descriptor sha256HasherProps[] = {
         {"update", 0, sha256HasherUpdate, 0, 0, 0, napi_default, 0},
@@ -1435,15 +1435,15 @@ napi_value Init(napi_env env, napi_value exports) {
         {"hexdigest", 0, sha256HasherHexdigest, 0, 0, 0, napi_default, 0},
         {"reset", 0, sha256HasherReset, 0, 0, 0, napi_default, 0},
     };
-    napi_define_class(env, "Sha256", NAPI_AUTO_LENGTH, sha256HasherConstructor, NULL,
+    napi_define_class(env, "SHA256", NAPI_AUTO_LENGTH, sha256HasherConstructor, NULL,
                       sizeof(sha256HasherProps) / sizeof(sha256HasherProps[0]), sha256HasherProps, &sha256HasherClass);
 
-    // Create Utf8UncasedNeedle class constructor
+    // Create UTF8UncasedNeedle class constructor
     napi_value utf8NeedleClass;
     napi_property_descriptor utf8NeedleProps[] = {
-        {"findIn", 0, utf8UncasedNeedleFindIn, 0, 0, 0, napi_default, 0},
+        {"searchIn", 0, utf8UncasedNeedleSearchIn, 0, 0, 0, napi_default, 0},
     };
-    napi_define_class(env, "Utf8UncasedNeedle", NAPI_AUTO_LENGTH, utf8UncasedNeedleConstructor, NULL,
+    napi_define_class(env, "UTF8UncasedNeedle", NAPI_AUTO_LENGTH, utf8UncasedNeedleConstructor, NULL,
                       sizeof(utf8NeedleProps) / sizeof(utf8NeedleProps[0]), utf8NeedleProps, &utf8NeedleClass);
 
     // Create the four TR29/UAX14 segmenter classes sharing one implementation, parameterized by kernel
@@ -1456,31 +1456,30 @@ napi_value Init(napi_env env, napi_value exports) {
         {0, symbolIterator, returnThis, 0, 0, 0, napi_default, 0},
     };
     napi_value utf8WordbreaksClass, utf8GraphemesClass, utf8SentencesClass, utf8LinebreaksClass;
-    napi_define_class(env, "Utf8Wordbreaks", NAPI_AUTO_LENGTH, utf8SegmentsConstructor,
+    napi_define_class(env, "UTF8Wordbreaks", NAPI_AUTO_LENGTH, utf8SegmentsConstructor,
                       (void *)&sz_utf8_wordbreaks_best, sizeof(segmenterProps) / sizeof(segmenterProps[0]),
                       segmenterProps, &utf8WordbreaksClass);
-    napi_define_class(env, "Utf8Graphemes", NAPI_AUTO_LENGTH, utf8SegmentsConstructor, (void *)&sz_utf8_graphemes_best,
+    napi_define_class(env, "UTF8Graphemes", NAPI_AUTO_LENGTH, utf8SegmentsConstructor, (void *)&sz_utf8_graphemes_best,
                       sizeof(segmenterProps) / sizeof(segmenterProps[0]), segmenterProps, &utf8GraphemesClass);
-    napi_define_class(env, "Utf8Sentences", NAPI_AUTO_LENGTH, utf8SegmentsConstructor, (void *)&sz_utf8_sentences_best,
+    napi_define_class(env, "UTF8Sentences", NAPI_AUTO_LENGTH, utf8SegmentsConstructor, (void *)&sz_utf8_sentences_best,
                       sizeof(segmenterProps) / sizeof(segmenterProps[0]), segmenterProps, &utf8SentencesClass);
-    napi_define_class(env, "Utf8Linebreaks", NAPI_AUTO_LENGTH, utf8SegmentsConstructor,
+    napi_define_class(env, "UTF8Linebreaks", NAPI_AUTO_LENGTH, utf8SegmentsConstructor,
                       (void *)&sz_utf8_linebreaks_best, sizeof(segmenterProps) / sizeof(segmenterProps[0]),
                       segmenterProps, &utf8LinebreaksClass);
 
     // Define function exports
     napi_property_descriptor findDesc = {"find", 0, findAPI, 0, 0, 0, napi_default, 0};
-    napi_property_descriptor findLastDesc = {"findLast", 0, findLastAPI, 0, 0, 0, napi_default, 0};
+    napi_property_descriptor rfindDesc = {"rfind", 0, rfindAPI, 0, 0, 0, napi_default, 0};
     napi_property_descriptor findByteDesc = {"findByte", 0, findByteAPI, 0, 0, 0, napi_default, 0};
-    napi_property_descriptor findLastByteDesc = {"findLastByte", 0, findLastByteAPI, 0, 0, 0, napi_default, 0};
-    napi_property_descriptor findByteFromDesc = {"findByteFrom", 0, findByteFromAPI, 0, 0, 0, napi_default, 0};
-    napi_property_descriptor findLastByteFromDesc = {"findLastByteFrom", 0, findLastByteFromAPI, 0, 0, 0,
-                                                     napi_default,       0};
+    napi_property_descriptor rfindByteDesc = {"rfindByte", 0, rfindByteAPI, 0, 0, 0, napi_default, 0};
+    napi_property_descriptor findBytesetDesc = {"findByteset", 0, findBytesetAPI, 0, 0, 0, napi_default, 0};
+    napi_property_descriptor rfindBytesetDesc = {"rfindByteset", 0, rfindBytesetAPI, 0, 0, 0, napi_default, 0};
     napi_property_descriptor countDesc = {"count", 0, countAPI, 0, 0, 0, napi_default, 0};
     napi_property_descriptor hashDesc = {"hash", 0, hashAPI, 0, 0, 0, napi_default, 0};
     napi_property_descriptor sha256Desc = {"sha256", 0, sha256API, 0, 0, 0, napi_default, 0};
     napi_property_descriptor equalDesc = {"equal", 0, equalAPI, 0, 0, 0, napi_default, 0};
-    napi_property_descriptor compareDesc = {"compare", 0, compareAPI, 0, 0, 0, napi_default, 0};
-    napi_property_descriptor byteSumDesc = {"byteSum", 0, byteSumAPI, 0, 0, 0, napi_default, 0};
+    napi_property_descriptor orderDesc = {"order", 0, orderAPI, 0, 0, 0, napi_default, 0};
+    napi_property_descriptor bytesumDesc = {"bytesum", 0, bytesumAPI, 0, 0, 0, napi_default, 0};
     napi_property_descriptor utf8UncasedFoldDesc = {"utf8UncasedFold", 0, utf8UncasedFoldAPI, 0, 0, 0, napi_default, 0};
     napi_property_descriptor utf8UncasedSearchDesc = {"utf8UncasedSearch", 0, utf8UncasedSearchAPI, 0, 0, 0,
                                                       napi_default,        0};
@@ -1489,15 +1488,15 @@ napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor utf8SeekDesc = {"utf8Seek", 0, utf8SeekAPI, 0, 0, 0, napi_default, 0};
     napi_property_descriptor utf8FindDenormalizedDesc = {"utf8FindDenormalized", 0, utf8FindDenormalizedAPI, 0, 0, 0,
                                                          napi_default,           0};
-    napi_property_descriptor utf8WordsDesc = {"Utf8Wordbreaks", 0, 0, 0, 0, utf8WordbreaksClass, napi_default, 0};
-    napi_property_descriptor utf8GraphemesDesc = {"Utf8Graphemes", 0, 0, 0, 0, utf8GraphemesClass, napi_default, 0};
-    napi_property_descriptor utf8SentencesDesc = {"Utf8Sentences", 0, 0, 0, 0, utf8SentencesClass, napi_default, 0};
-    napi_property_descriptor utf8LinebreaksDesc = {"Utf8Linebreaks", 0, 0, 0, 0, utf8LinebreaksClass, napi_default, 0};
+    napi_property_descriptor utf8WordsDesc = {"UTF8Wordbreaks", 0, 0, 0, 0, utf8WordbreaksClass, napi_default, 0};
+    napi_property_descriptor utf8GraphemesDesc = {"UTF8Graphemes", 0, 0, 0, 0, utf8GraphemesClass, napi_default, 0};
+    napi_property_descriptor utf8SentencesDesc = {"UTF8Sentences", 0, 0, 0, 0, utf8SentencesClass, napi_default, 0};
+    napi_property_descriptor utf8LinebreaksDesc = {"UTF8Linebreaks", 0, 0, 0, 0, utf8LinebreaksClass, napi_default, 0};
     napi_property_descriptor hasherDesc = {"Hasher", 0, 0, 0, 0, hasherClass, napi_default, 0};
-    napi_property_descriptor sha256HasherDesc = {"Sha256", 0, 0, 0, 0, sha256HasherClass, napi_default, 0};
-    napi_property_descriptor utf8NeedleDesc = {"Utf8UncasedNeedle", 0, 0, 0, 0, utf8NeedleClass, napi_default, 0};
+    napi_property_descriptor sha256HasherDesc = {"SHA256", 0, 0, 0, 0, sha256HasherClass, napi_default, 0};
+    napi_property_descriptor utf8NeedleDesc = {"UTF8UncasedNeedle", 0, 0, 0, 0, utf8NeedleClass, napi_default, 0};
 
-    napi_property_descriptor deviceCountDesc = {"deviceCount", 0, deviceCountAPI, 0, 0, 0, napi_default, 0};
+    napi_property_descriptor countDevicesDesc = {"countDevices", 0, countDevicesAPI, 0, 0, 0, napi_default, 0};
     napi_property_descriptor capabilitiesDetectedDesc = {"capabilitiesDetected", 0, capabilitiesDetectedAPI, 0, 0, 0,
                                                          napi_default,           0};
     napi_property_descriptor capabilitiesCompiledDesc = {"capabilitiesCompiled", 0, capabilitiesCompiledAPI, 0, 0, 0,
@@ -1510,17 +1509,17 @@ napi_value Init(napi_env env, napi_value exports) {
 
     napi_property_descriptor properties[] = {
         findDesc,
-        findLastDesc,
+        rfindDesc,
         findByteDesc,
-        findLastByteDesc,
-        findByteFromDesc,
-        findLastByteFromDesc,
+        rfindByteDesc,
+        findBytesetDesc,
+        rfindBytesetDesc,
         countDesc,
         hashDesc,
         sha256Desc,
         equalDesc,
-        compareDesc,
-        byteSumDesc,
+        orderDesc,
+        bytesumDesc,
         utf8UncasedFoldDesc,
         utf8UncasedSearchDesc,
         utf8NormalizeDesc,
@@ -1534,7 +1533,7 @@ napi_value Init(napi_env env, napi_value exports) {
         hasherDesc,
         sha256HasherDesc,
         utf8NeedleDesc,
-        deviceCountDesc,
+        countDevicesDesc,
         capabilitiesDetectedDesc,
         capabilitiesCompiledDesc,
         capabilitiesEnabledDesc,
@@ -1545,17 +1544,17 @@ napi_value Init(napi_env env, napi_value exports) {
         {"ngramsSketches", 0, ngramsSketchesAPI, 0, 0, 0, napi_default, 0},
         {"substringsContains", 0, substringsContainsAPI, 0, 0, 0, napi_default, 0},
         {"substringsCounts", 0, substringsCountsAPI, 0, 0, 0, napi_default, 0},
-        {"substringsFind", 0, substringsFindAPI, 0, 0, 0, napi_default, 0},
+        {"substringsSearch", 0, substringsSearchAPI, 0, 0, 0, napi_default, 0},
         {"substringsReplace", 0, substringsReplaceAPI, 0, 0, 0, napi_default, 0},
         {"substringsBm25Scores", 0, substringsBm25ScoresAPI, 0, 0, 0, napi_default, 0},
         {"regexContains", 0, regexContainsAPI, 0, 0, 0, napi_default, 0},
         {"regexCounts", 0, regexCountsAPI, 0, 0, 0, napi_default, 0},
-        {"regexFind", 0, regexFindAPI, 0, 0, 0, napi_default, 0},
+        {"regexSearch", 0, regexSearchAPI, 0, 0, 0, napi_default, 0},
         {"regexReplace", 0, regexReplaceAPI, 0, 0, 0, napi_default, 0},
         {"regexExtract", 0, regexExtractAPI, 0, 0, 0, napi_default, 0},
         {"subdocumentsContains", 0, subdocumentsContainsAPI, 0, 0, 0, napi_default, 0},
         {"subdocumentsCounts", 0, subdocumentsCountsAPI, 0, 0, 0, napi_default, 0},
-        {"subdocumentsFind", 0, subdocumentsFindAPI, 0, 0, 0, napi_default, 0},
+        {"subdocumentsSearch", 0, subdocumentsSearchAPI, 0, 0, 0, napi_default, 0},
         {"concurrency", 0, concurrencyAPI, 0, 0, 0, napi_default, 0},
         {"checkStatus", 0, checkStatusAPI, 0, 0, 0, napi_default, 0},
     };

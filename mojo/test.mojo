@@ -20,7 +20,7 @@ from stringzilla import (
     AES256Nonce,
     AES256Secret,
     Byteset,
-    Capabilities,
+    Capability,
     CaseSensitivity,
     CPUStream,
     CUDAStream,
@@ -39,7 +39,6 @@ from stringzilla import (
     SUBSTRINGS_HOT_STATES_AUTO,
     SHA256,
     SHA256Digest,
-    SizedMatch,
     SortDirection,
     SplitKind,
     Status,
@@ -54,41 +53,46 @@ from stringzilla import (
     SubstringsBM25,
     SubstringsEngine,
     SubstringsOverlapPolicy,
+    UTF8UncasedMatch,
     UTF8UncasedNeedle,
     Vector,
     Workspace,
-    argsort,
-    argsort_utf8_uncased,
     bytesum,
     equal,
-    escape,
-    escape_workspace,
     fill_random,
     find,
-    find_first_of,
-    find_last_of,
-    gather,
-    gather_workspace,
+    find_byte,
+    find_byteset,
+    find_strings,
     hash,
     hash_multiseed,
-    hashes,
+    hash_strings,
     intersect,
-    join,
-    lookup,
-    lookup_workspace,
-    normalize,
-    normalize_workspace,
     order,
     rfind,
+    rfind_byte,
+    rfind_byteset,
     sha256_multistate_digest,
     sha256_multistate_update,
-    split,
-    split_into,
-    split_lines,
-    to_rows,
-    unescape,
-    unescape_workspace,
+    sort_order,
+    sort_uncased_order,
+    split_byteset,
+    strings_escape,
+    strings_escape_workspace,
+    strings_join,
+    strings_lookup,
+    strings_lookup_workspace,
+    strings_normalize,
+    strings_normalize_workspace,
+    strings_split,
+    strings_split_lines,
+    strings_to_rows,
+    strings_to_tape,
+    strings_to_tape_workspace,
+    strings_unescape,
+    strings_unescape_workspace,
     utf8_count,
+    utf8_count_strings,
     utf8_decode,
     utf8_delimiters,
     utf8_find_cased,
@@ -207,9 +211,9 @@ def test_enabled_cpu_capabilities_name_the_baseline() raises:
         return
     var cpu = CPUStream(Library())
 
-    assert_true(cpu.capabilities().contains(Capabilities.SERIAL))
-    assert_equal(cpu.library().capabilities_name(Capabilities.SERIAL), "serial")
-    assert_true(cpu.library().device_count[Capabilities.CUDA]() >= 0)
+    assert_true(cpu.capabilities().contains(Capability.SERIAL))
+    assert_equal(cpu.library().capabilities_name(Capability.SERIAL), "serial")
+    assert_true(cpu.library().count_devices[Capability.CUDA]() >= 0)
     cpu.synchronize()
 
 
@@ -240,11 +244,11 @@ def test_finds_agree_with_a_plain_loop() raises:
                 if not first:
                     first = offset
                 last = offset
-        assert_true(find(haystack, needle[0], cpu) == first)
-        assert_true(rfind(haystack, needle[0], cpu) == last)
-        assert_true(find_first_of(haystack, Byteset(needle[:1]), cpu) == first)
-        assert_true(find_last_of(haystack, Byteset(needle[:1]), cpu) == last)
-        assert_false(Bool(find_first_of(haystack, Byteset("abc").inverted(), cpu)))
+        assert_true(find_byte(haystack, needle[0], cpu) == first)
+        assert_true(rfind_byte(haystack, needle[0], cpu) == last)
+        assert_true(find_byteset(haystack, Byteset(needle[:1]), cpu) == first)
+        assert_true(rfind_byteset(haystack, Byteset(needle[:1]), cpu) == last)
+        assert_false(Bool(find_byteset(haystack, Byteset("abc").inverted(), cpu)))
 
 
 def test_empty_needle_matches_both_ends() raises:
@@ -270,14 +274,14 @@ def test_searches_start_and_end_where_asked() raises:
 
     var letter = UInt8(ord("a"))
     assert_equal(find("abcabc", "abc", cpu, skip=1).value(), 3)
-    assert_equal(find("abcabc", letter, cpu, skip=1).value(), 3)
-    assert_equal(find_first_of("abcabc", Byteset("a"), cpu, skip=1).value(), 3)
+    assert_equal(find_byte("abcabc", letter, cpu, skip=1).value(), 3)
+    assert_equal(find_byteset("abcabc", Byteset("a"), cpu, skip=1).value(), 3)
     assert_false(Bool(find("abc", "", cpu, skip=4)))
-    assert_false(Bool(find("abc", letter, cpu, skip=4)))
-    assert_false(Bool(find_first_of("abc", Byteset("a"), cpu, skip=4)))
-    assert_equal(find_last_of("abcabc", Byteset("a"), cpu, until=3).value(), 3)
-    assert_equal(find_last_of("abcabc", Byteset("a"), cpu, until=2).value(), 0)
-    assert_false(Bool(find_last_of("abcabc", Byteset("a"), cpu, until=-2)))
+    assert_false(Bool(find_byte("abc", letter, cpu, skip=4)))
+    assert_false(Bool(find_byteset("abc", Byteset("a"), cpu, skip=4)))
+    assert_equal(rfind_byteset("abcabc", Byteset("a"), cpu, until=3).value(), 3)
+    assert_equal(rfind_byteset("abcabc", Byteset("a"), cpu, until=2).value(), 0)
+    assert_false(Bool(rfind_byteset("abcabc", Byteset("a"), cpu, until=-2)))
 
 
 def test_splits_keep_empty_parts() raises:
@@ -291,7 +295,7 @@ def test_splits_keep_empty_parts() raises:
         var text = _letters("splits", UInt64(index), index * 5, "ab,;")
         var start = 0
         var parts = 0
-        for part in split(text, Byteset(",;"), cpu):
+        for part in split_byteset(text, Byteset(",;"), cpu):
             var end = start
             while end < len(text) and text[end] != UInt8(ord(",")) and text[end] != UInt8(ord(";")):
                 end += 1
@@ -302,7 +306,7 @@ def test_splits_keep_empty_parts() raises:
         assert_true(parts > 0)
     var expected: List[String] = ["", "a", "", ""]
     var count = 0
-    for position, line in enumerate(split("\na\n\n", Byteset("\n"), cpu)):
+    for position, line in enumerate(split_byteset("\na\n\n", Byteset("\n"), cpu)):
         assert_equal(_text(line), expected[position])
         count += 1
     assert_equal(count, 4)
@@ -349,13 +353,13 @@ def test_streamed_hash_matches_one_shot() raises:
 
     var words: List[String] = ["", "a", "a string too long to live inside its own header"]
     var column = List[UInt64](length=3, fill=0)
-    hashes(StringsView.of(words), column, 7, cpu)
+    hash_strings(StringsView.of(words), column, 7, cpu)
     for index in range(len(words)):
         assert_equal(column[index], hash(words[index], 7, cpu))
     var refused: Status
     refused = Status.SUCCESS
     try:
-        hashes(StringsView.of(words), Span(column)[:2], 7, cpu)
+        hash_strings(StringsView.of(words), Span(column)[:2], 7, cpu)
     except error:
         refused = error.status
     assert_true(refused == Status.UNEXPECTED_DIMENSIONS, "a short output must be refused")
@@ -407,7 +411,7 @@ def test_sha256_matches_the_standard() raises:
     assert_true(refused == Status.UNEXPECTED_DIMENSIONS, "a digest per state must be demanded")
 
 
-def test_argsort_orders_strings_lexicographically() raises:
+def test_sort_order_orders_strings_lexicographically() raises:
     """Permutations sort stably, backwards, by a prefix, and ignoring case."""
     if not _library_is_present():
         _skipped(library_missing_k)
@@ -417,19 +421,19 @@ def test_argsort_orders_strings_lexicographically() raises:
     var words: List[String] = ["banana", "Apple", "cherry", "apple", "banana"]
     var strings = StringsView.of(words)
     var places = List[Int](length=5, fill=0)
-    argsort(strings, places, 0, SortDirection.ASCENDING, cpu)
+    sort_order(strings, places, 0, SortDirection.ASCENDING, cpu)
     assert_equal(places, [1, 3, 0, 4, 2])
-    argsort(strings, places, 0, SortDirection.DESCENDING, cpu)
+    sort_order(strings, places, 0, SortDirection.DESCENDING, cpu)
     assert_equal(places, [2, 0, 4, 3, 1])
-    argsort(strings, places, 2, SortDirection.ASCENDING, cpu)
+    sort_order(strings, places, 2, SortDirection.ASCENDING, cpu)
     assert_equal(places[0], 1)
     assert_equal(places[1], 3)
-    argsort_utf8_uncased(strings, places, 0, SortDirection.ASCENDING, cpu)
+    sort_uncased_order(strings, places, 0, SortDirection.ASCENDING, cpu)
     assert_equal(places, [1, 3, 0, 4, 2])
     var refused: Status
     refused = Status.SUCCESS
     try:
-        argsort(strings, Span(places)[:4], 0, SortDirection.ASCENDING, cpu)
+        sort_order(strings, Span(places)[:4], 0, SortDirection.ASCENDING, cpu)
     except error:
         refused = error.status
     assert_true(refused == Status.UNEXPECTED_DIMENSIONS, "a short permutation must be refused")
@@ -499,13 +503,13 @@ def test_column_rune_counts_name_the_first_malformed_string() raises:
     var strings = StringsView.of(data, offsets)
     var runes = List[Int](length=3, fill=0)
     var malformed_index = -1
-    utf8_count(StringsView.of(data, Span(offsets)[:3]), runes, malformed_index, cpu)
+    utf8_count_strings(StringsView.of(data, Span(offsets)[:3]), runes, malformed_index, cpu)
     assert_equal(malformed_index, 2)
     assert_equal(runes[0] + runes[1], 2)
     var refused: Status
     refused = Status.SUCCESS
     try:
-        utf8_count(strings, runes, malformed_index, cpu)
+        utf8_count_strings(strings, runes, malformed_index, cpu)
     except error:
         refused = error.status
     assert_true(refused == Status.INVALID_UTF8, "a lone 0xFF must be refused")
@@ -630,7 +634,7 @@ def test_utf8_uncased_search_matches_across_expansions() raises:
 
     var haystack = String("die STRASSE")
     var needle = String("stra\u00dfe")
-    assert_true(utf8_uncased_search(haystack, UTF8UncasedNeedle(needle, cpu), cpu).value() == SizedMatch(4, 7))
+    assert_true(utf8_uncased_search(haystack, UTF8UncasedNeedle(needle, cpu), cpu).value() == UTF8UncasedMatch(4, 7))
     assert_false(Bool(utf8_uncased_search(haystack, UTF8UncasedNeedle("weg", cpu), cpu)))
     assert_true(utf8_uncased_order(needle, "STRASSE", cpu) == Ordering.EQUAL)
     assert_true(utf8_uncased_order("a", "B", cpu) == Ordering.LESS)
@@ -660,17 +664,17 @@ def test_columns_escape_and_unescape() raises:
     var words: List[String] = ['say "hi"', "", "line\nbreak"]
     var strings = StringsView.of(words)
     var capacity = 0
-    var shape = escape_workspace(3, 18, EscapeKind.JSON, capacity, cpu)
+    var shape = strings_escape_workspace(3, 18, EscapeKind.JSON, capacity, cpu)
     var scratch = _workspace(shape)
     var escaped = Strings[DType.uint32, HeapAllocator](HeapAllocator(), 3, capacity)
-    escape(strings, EscapeKind.JSON, escaped.span(), scratch.span(), cpu)
+    strings_escape(strings, EscapeKind.JSON, escaped.span(), scratch.span(), cpu)
     assert_equal(_text(escaped.view()[0]), 'say \\"hi\\"')
     assert_equal(len(escaped.view()[1]), 0)
 
-    _ = unescape_workspace(3, capacity, capacity, cpu)
+    _ = strings_unescape_workspace(3, capacity, capacity, cpu)
     var restored = Strings[DType.uint64, HeapAllocator](HeapAllocator(), 3, capacity)
     var malformed_index = -1
-    unescape(escaped.view(), EscapeKind.JSON, restored.span(), malformed_index, scratch.span(), cpu)
+    strings_unescape(escaped.view(), EscapeKind.JSON, restored.span(), malformed_index, scratch.span(), cpu)
     assert_equal(malformed_index, 3)
     for index in range(3):
         assert_equal(_text(restored.view()[index]), words[index])
@@ -679,7 +683,7 @@ def test_columns_escape_and_unescape() raises:
     var refused: Status
     refused = Status.SUCCESS
     try:
-        unescape(StringsView.of(broken), EscapeKind.JSON, restored.span(), malformed_index, scratch.span(), cpu)
+        strings_unescape(StringsView.of(broken), EscapeKind.JSON, restored.span(), malformed_index, scratch.span(), cpu)
     except error:
         refused = error.status
     assert_true(refused == Status.INVALID_UTF8, "an unknown escape must be refused")
@@ -697,16 +701,16 @@ def test_a_short_tape_names_the_bytes_it_needs() raises:
     var data = List[UInt8](length=4, fill=0)
     var offsets = List[UInt32](length=3, fill=0)
     var none = List[UInt8]()
-    gather(StringsView.of(words), StringsSpan.of(data, offsets), none, cpu)
+    strings_to_tape(StringsView.of(words), StringsSpan.of(data, offsets), none, cpu)
     assert_equal(offsets[2], 8)
     assert_equal(_text(data[:3]), "one")
     data.resize(8, 0)
-    gather(StringsView.of(words), StringsSpan.of(data, offsets), none, cpu)
+    strings_to_tape(StringsView.of(words), StringsSpan.of(data, offsets), none, cpu)
     assert_equal(_text(StringsView.of(data, offsets)[1]), "three")
     var refused: Status
     refused = Status.SUCCESS
     try:
-        gather(StringsView.of(words), StringsSpan.of(data, Span(offsets)[:2]), none, cpu)
+        strings_to_tape(StringsView.of(words), StringsSpan.of(data, Span(offsets)[:2]), none, cpu)
     except error:
         refused = error.status
     assert_true(refused == Status.UNEXPECTED_DIMENSIONS, "a tape of fewer strings must be refused")
@@ -731,27 +735,27 @@ def test_columns_map_normalize_and_pad() raises:
     for byte in range(256):
         table[byte] = UInt8(byte ^ 32) if 97 <= byte < 123 else UInt8(byte)
     var capacity = 0
-    var scratch = _workspace(lookup_workspace(2, 9, capacity, cpu))
+    var scratch = _workspace(strings_lookup_workspace(2, 9, capacity, cpu))
     var mapped = Strings[DType.uint32, HeapAllocator](HeapAllocator(), 2, capacity)
-    lookup(strings, table, mapped.span(), scratch.span(), cpu)
+    strings_lookup(strings, table, mapped.span(), scratch.span(), cpu)
     assert_equal(_text(mapped.view()[0]), "ABC")
 
-    scratch = _workspace(normalize_workspace(2, 9, NormalForm.NFC, capacity, cpu))
+    scratch = _workspace(strings_normalize_workspace(2, 9, NormalForm.NFC, capacity, cpu))
     var normal = Strings[DType.uint32, HeapAllocator](HeapAllocator(), 2, capacity)
-    normalize(strings, NormalForm.NFC, normal.span(), scratch.span(), cpu)
+    strings_normalize(strings, NormalForm.NFC, normal.span(), scratch.span(), cpu)
     assert_equal(_text(normal.view()[1]), "caf\u00e9")
-    assert_equal(gather_workspace(2, 9, capacity, cpu).device.smallest_bytes, 0)
+    assert_equal(strings_to_tape_workspace(2, 9, capacity, cpu).device.smallest_bytes, 0)
     assert_equal(capacity, 9)
 
     var rows = List[UInt8](length=8, fill=9)
     var longest = 0
-    to_rows(strings, rows, 4, longest, cpu)
+    strings_to_rows(strings, rows, 4, longest, cpu)
     assert_equal(longest, 6)
     assert_equal(rows, [97, 98, 99, 0, 99, 97, 102, 101])
     var refused: Status
     refused = Status.SUCCESS
     try:
-        to_rows(strings, Span(rows)[:7], 4, longest, cpu)
+        strings_to_rows(strings, Span(rows)[:7], 4, longest, cpu)
     except error:
         refused = error.status
     assert_true(refused == Status.UNEXPECTED_DIMENSIONS, "fewer rows than strings must be refused")
@@ -768,12 +772,12 @@ def test_split_tapes_follow_python() raises:
     var offsets = List[UInt32](length=17, fill=0)
     var spaces = String(" a  b ")
     var count = 0
-    split_into(spaces, Byteset(" "), SplitKind.EACH, StringsSpan.of(data, offsets), count, cpu)
+    strings_split(spaces, Byteset(" "), SplitKind.EACH, StringsSpan.of(data, offsets), count, cpu)
     assert_equal(count, 5)
-    split_into(spaces, Byteset(" "), SplitKind.RUNS, StringsSpan.of(data, offsets), count, cpu)
+    strings_split(spaces, Byteset(" "), SplitKind.RUNS, StringsSpan.of(data, offsets), count, cpu)
     assert_equal(count, 2)
     assert_equal(_text(StringsView.of(data, Span(offsets)[:3])[1]), "b")
-    split_lines("x\r\ny\u2028z\n", StringsSpan.of(data, offsets), count, cpu)
+    strings_split_lines("x\r\ny\u2028z\n", StringsSpan.of(data, offsets), count, cpu)
     assert_equal(count, 3)
     assert_equal(_text(StringsView.of(data, Span(offsets)[:4])[2]), "z")
 
@@ -794,16 +798,16 @@ def test_column_joins_frame_every_row() raises:
         StringsView.of(years).unsafe_origin_cast[both](),
     ]
     var none = List[UInt8]()
-    var output = List[UInt8](length=join(columns, frames, "\n", none, cpu), fill=0)
-    assert_equal(join(columns, frames, "\n", output, cpu), len(output))
+    var output = List[UInt8](length=strings_join(columns, frames, "\n", none, cpu), fill=0)
+    assert_equal(strings_join(columns, frames, "\n", output, cpu), len(output))
     assert_equal(_text(output), "Ada,1815\nGrace,1906")
-    output.resize(join(StringsView.of(names), "; ", none, cpu), 0)
-    assert_equal(join(StringsView.of(names), "; ", output, cpu), 10)
+    output.resize(strings_join(StringsView.of(names), "; ", none, cpu), 0)
+    assert_equal(strings_join(StringsView.of(names), "; ", output, cpu), 10)
     assert_equal(_text(output), "Ada; Grace")
     var refused: Status
     refused = Status.SUCCESS
     try:
-        _ = join(columns, Span(frames)[:2], "", none, cpu)
+        _ = strings_join(columns, Span(frames)[:2], "", none, cpu)
     except error:
         refused = error.status
     assert_true(refused == Status.UNEXPECTED_DIMENSIONS, "a frame must follow every column")
@@ -818,13 +822,13 @@ def test_column_finds_agree_with_finds_in_each_string() raises:
 
     var words: List[String] = ["pineapple", "", "apple", "pear"]
     var positions = List[Int](length=4, fill=0)
-    find(StringsView.of(words), "apple", positions, cpu)
+    find_strings(StringsView.of(words), "apple", positions, cpu)
     for index in range(len(words)):
         assert_equal(positions[index], find(words[index], "apple", cpu).or_else(-1))
     var refused: Status
     refused = Status.SUCCESS
     try:
-        find(StringsView.of(words), "apple", Span(positions)[:3], cpu)
+        find_strings(StringsView.of(words), "apple", Span(positions)[:3], cpu)
     except error:
         refused = error.status
     assert_true(refused == Status.UNEXPECTED_DIMENSIONS, "a short output must be refused")
@@ -887,17 +891,17 @@ def test_aes256_gcm_reaches_the_known_answers() raises:
     var encryptor = AES256GCMEncryptor(key, nonce, cpu)
     encryptor.associate(Span(associated)[:7], cpu)
     encryptor.associate(Span(associated)[7:], cpu)
-    encryptor.encrypt_into(Span(plain)[:21], Span(output)[:21], cpu)
+    encryptor.update_into(Span(plain)[:21], Span(output)[:21], cpu)
     for index in range(21, len(plain)):
         output[index] = plain[index]
-    encryptor.encrypt_in_place(Span(output)[21:], cpu)
+    encryptor.update_in_place(Span(output)[21:], cpu)
     assert_true(output == expected)
     assert_true(Span(encryptor.digest(cpu)) == Span(expected_tag))
 
     var decryptor = AES256GCMDecryptor(key, nonce, cpu)
     decryptor.associate(associated, cpu)
-    decryptor.decrypt_unverified_in_place(Span(output)[:21], cpu)
-    decryptor.decrypt_unverified_into(Span(expected)[21:], Span(output)[21:], cpu)
+    decryptor.update_unverified_in_place(Span(output)[:21], cpu)
+    decryptor.update_unverified_into(Span(expected)[21:], Span(output)[21:], cpu)
     decryptor.verify(tag, cpu)
     assert_true(output == plain)
 
@@ -1008,7 +1012,7 @@ def test_radius_zeroes_pairs_past_it() raises:
     assert_true(refused == Status.UNEXPECTED_DIMENSIONS, "a short output must be refused")
 
 
-def test_substrings_count_find_replace_and_score() raises:
+def test_substrings_count_search_replace_and_score() raises:
     """Matches land where a plain scan finds them, and covers are rewritten."""
     if not _library_is_present():
         _skipped(library_missing_k)
@@ -1041,10 +1045,10 @@ def test_substrings_count_find_replace_and_score() raises:
 
     var none = List[Match]()
     var offsets = List[Int](length=3, fill=-1)
-    engine.find(strings, none, offsets, overflow, scratch.span(), cpu)
+    engine.search(strings, none, offsets, overflow, scratch.span(), cpu)
     assert_equal(offsets, [0, 3, 3])
     var matches = List[Match](length=3, fill=Match(0, 0, 0, 0))
-    engine.find(strings, matches, offsets, overflow, scratch.span(), cpu)
+    engine.search(strings, matches, offsets, overflow, scratch.span(), cpu)
     for found in matches:
         assert_equal(found.byte_length, needles[found.needle_index].byte_length())
         assert_true(
@@ -1087,7 +1091,7 @@ def test_substrings_count_find_replace_and_score() raises:
     assert_equal(_text(target[: offsets[1]]), "a book of dogs")
 
 
-def test_regex_count_find_replace_and_extract() raises:
+def test_regex_count_search_replace_and_extract() raises:
     """Patterns match leftmost-first, name their groups, and a malformed one is named."""
     if not _library_is_present():
         _skipped(library_missing_k)
@@ -1110,7 +1114,7 @@ def test_regex_count_find_replace_and_extract() raises:
     assert_equal(counts, [2, 0])
     var matches = List[Match](length=2, fill=Match(0, 0, 0, 0))
     var offsets = List[Int](length=3, fill=-1)
-    engine.find(strings, matches, offsets, overflow, scratch.span(), cpu)
+    engine.search(strings, matches, offsets, overflow, scratch.span(), cpu)
     assert_equal(offsets, [0, 2, 2])
     assert_true(matches[0] == Match(0, 0, 0, 8) and matches[1] == Match(0, 1, 9, 2))
     var groups = List[Match](length=3, fill=Match(0, 0, 0, 0))
@@ -1160,7 +1164,7 @@ def test_subdocuments_select_paths_of_json_and_xml() raises:
     assert_equal(counts, [3, 0])
     var matches = List[Match](length=3, fill=Match(0, 0, 0, 0))
     var offsets = List[Int](length=3, fill=-1)
-    engine.find(strings, matches, offsets, malformed_index, overflow, scratch.span(), cpu)
+    engine.search(strings, matches, offsets, malformed_index, overflow, scratch.span(), cpu)
     assert_equal(offsets, [0, 3, 3])
     var name = matches[0]
     assert_equal(_text(strings[0][name.byte_offset : name.byte_offset + name.byte_length]), '"Ada"')
@@ -1203,7 +1207,7 @@ def _device_strings[
         bytes += string.byte_length()
     var tape = Strings[DType.uint32](allocator, len(strings), bytes)
     var none = List[UInt8]()
-    gather(StringsView.of(strings), tape.span(), none, cpu)
+    strings_to_tape(StringsView.of(strings), tape.span(), none, cpu)
     return tape^
 
 
@@ -1244,7 +1248,7 @@ def _engine_answers[
     )
     var scratch = Vector[DType.uint8](allocator, substrings.workspace(count, bytes, stream).device.fastest_bytes)
     substrings.counts(haystacks.view(), counts.span(), 8, overflow.span()[0], scratch.span(), stream)
-    substrings.find(haystacks.view(), room, offsets.span(), overflow.span()[0], scratch.span(), stream)
+    substrings.search(haystacks.view(), room, offsets.span(), overflow.span()[0], scratch.span(), stream)
     stream.synchronize()
     answers.append(overflow.span()[0])
     answers.extend(counts.span())
@@ -1260,7 +1264,7 @@ def _engine_answers[
     var regex = RegexEngine(StringsView.of(patterns), CaseSensitivity.CASED, 0, malformed_index.span()[0], stream)
     scratch = Vector[DType.uint8](allocator, regex.workspace(count, bytes, stream).device.fastest_bytes)
     regex.counts(haystacks.view(), counts.span(), 8, overflow.span()[0], scratch.span(), stream)
-    regex.find(haystacks.view(), room, offsets.span(), overflow.span()[0], scratch.span(), stream)
+    regex.search(haystacks.view(), room, offsets.span(), overflow.span()[0], scratch.span(), stream)
     stream.synchronize()
     answers.append(overflow.span()[0])
     answers.extend(counts.span())
@@ -1272,7 +1276,7 @@ def _engine_answers[
         StringsView.of(paths), SubdocumentsFormat.JSON, SubdocumentsOptions.NONE, malformed_index.span()[0], stream
     )
     scratch = Vector[DType.uint8](allocator, subdocuments.workspace(count, bytes, stream).device.fastest_bytes)
-    subdocuments.find(
+    subdocuments.search(
         pages.view(),
         room,
         offsets.span(),
@@ -1313,7 +1317,7 @@ def test_cuda_engines_answer_like_the_cpu() raises:
         _skipped(library_missing_k)
         return
     var library = Library()
-    if not library.device_count[Capabilities.CUDA]():
+    if not library.count_devices[Capability.CUDA]():
         _skipped("no CUDA device answers")
         return
     var cpu = CPUStream(library)
@@ -1336,7 +1340,7 @@ def main() raises:
     suite.test[test_streamed_hash_matches_one_shot]()
     suite.test[test_fill_random_repeats_for_one_nonce]()
     suite.test[test_sha256_matches_the_standard]()
-    suite.test[test_argsort_orders_strings_lexicographically]()
+    suite.test[test_sort_order_orders_strings_lexicographically]()
     suite.test[test_intersect_finds_the_shared_strings]()
     suite.test[test_utf8_runes_match_std_codepoints]()
     suite.test[test_column_rune_counts_name_the_first_malformed_string]()
@@ -1354,8 +1358,8 @@ def main() raises:
     suite.test[test_aes256_gcm_reaches_the_known_answers]()
     suite.test[test_bound_clips_distances_past_it]()
     suite.test[test_radius_zeroes_pairs_past_it]()
-    suite.test[test_substrings_count_find_replace_and_score]()
-    suite.test[test_regex_count_find_replace_and_extract]()
+    suite.test[test_substrings_count_search_replace_and_score]()
+    suite.test[test_regex_count_search_replace_and_extract]()
     suite.test[test_subdocuments_select_paths_of_json_and_xml]()
     suite.test[test_cuda_engines_answer_like_the_cpu]()
     suite^.run()

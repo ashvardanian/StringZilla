@@ -58,8 +58,11 @@ func TestCapabilitiesEnabled(t *testing.T) {
 	t.Logf("StringZilla enabled capabilities: %v", enabled)
 	detected, _ := cpu.CapabilitiesDetected()
 	compiled, _ := cpu.CapabilitiesCompiled()
-	if enabled != detected&compiled || !enabled.Has(sz.CapSerial) {
+	if enabled != detected&compiled || !enabled.Contains(sz.CapSerial) {
 		t.Fatalf("CapabilitiesEnabled() = %v, expected serial plus detected and compiled capabilities", enabled)
+	}
+	if sz.CapSerial.Contains(sz.CapSerial | sz.CapHaswell) {
+		t.Error("Contains matched a mask with a bit the receiver lacks")
 	}
 }
 
@@ -79,8 +82,8 @@ func TestDevices(t *testing.T) {
 	if err != nil {
 		t.Errorf("the CPU refused to configure a thread for its own %v: %v", enabled, err)
 	}
-	if _, err := (sz.Device{Kind: sz.DeviceCUDA}).ConfigureThread(sz.CapAny); !errors.Is(err, sz.ErrMissingKernel) {
-		t.Errorf("a CUDA device configured a CPU thread: %v, expected ErrMissingKernel", err)
+	if _, err := (sz.Device{Kind: sz.DeviceCUDA}).ConfigureThread(sz.CapAny); !errors.Is(err, sz.StatusMissingKernel) {
+		t.Errorf("a CUDA device configured a CPU thread: %v, expected StatusMissingKernel", err)
 	}
 	for _, kind := range []sz.DeviceKind{sz.DeviceCPU, sz.DeviceCUDA, sz.DeviceROCm, sz.DeviceMetal} {
 		count, err := sz.CountDevices(kind)

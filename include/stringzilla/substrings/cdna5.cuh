@@ -312,11 +312,11 @@ STRINGZILLA_API sz_status_t sz_substrings_counts_cdna5(sz_substrings_engine_t co
                                              workspace_bytes, &sz_substrings_entry_points_cdna5_, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_find_cdna5(sz_substrings_engine_t const *engine,
-                                                     sz_strings_view_t const *haystacks, sz_match_t *matches,
-                                                     sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                     sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
-                                                     sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_substrings_search_cdna5(sz_substrings_engine_t const *engine,
+                                                       sz_strings_view_t const *haystacks, sz_match_t *matches,
+                                                       sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                       sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                                       sz_stream_t stream) {
     if (engine->capability != sz_cap_cdna5_k) return sz_device_code_mismatch_k;
     return sz_substrings_find_scoped_rocm_(engine, haystacks, matches, matches_capacity, matches_offsets, overflow,
                                            workspace, workspace_bytes, &sz_substrings_entry_points_cdna5_, stream);

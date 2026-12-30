@@ -78,10 +78,10 @@ from stringzilla.regex import (
     RegexContainsKernel,
     RegexCountsKernel,
     RegexExtractKernel,
-    RegexFindKernel,
     RegexFreeKernel,
     RegexInitKernel,
     RegexReplaceKernel,
+    RegexSearchKernel,
     RegexWorkspaceKernel,
 )
 from stringzilla.sort import (
@@ -104,22 +104,22 @@ from stringzilla.strings import (
 from stringzilla.subdocuments import (
     SubdocumentsContainsKernel,
     SubdocumentsCountsKernel,
-    SubdocumentsFindKernel,
     SubdocumentsFreeKernel,
     SubdocumentsInitKernel,
+    SubdocumentsSearchKernel,
     SubdocumentsWorkspaceKernel,
 )
 from stringzilla.substrings import (
     SubstringsBM25ScoresKernel,
     SubstringsContainsKernel,
     SubstringsCountsKernel,
-    SubstringsFindKernel,
     SubstringsFreeKernel,
     SubstringsInitKernel,
     SubstringsReplaceKernel,
+    SubstringsSearchKernel,
     SubstringsWorkspaceKernel,
 )
-from stringzilla.types import CString, Capabilities, Error, Size, Status, _check, _slot
+from stringzilla.types import CString, Capability, Error, Size, Status, _check, _slot
 from stringzilla.utf8_graphemes import (
     UTF8GraphemesKernel,
 )
@@ -170,7 +170,7 @@ comptime VersionPart = def() thin abi("C") -> c_int
 comptime StatusName = def(c_int) thin abi("C") -> CString
 """`sz_status_name`."""
 
-comptime CapabilitiesName = def(Capabilities, Pointer[UInt8, MutAnyOrigin], Size) thin abi("C") -> Size
+comptime CapabilitiesName = def(Capability, Pointer[UInt8, MutAnyOrigin], Size) thin abi("C") -> Size
 """`sz_capabilities_name`: the mask, and a buffer with its size."""
 
 # endregion Signatures
@@ -429,8 +429,8 @@ struct Symbols(Movable):
     """`sz_substrings_contains`."""
     var substrings_counts: SubstringsCountsKernel
     """`sz_substrings_counts`."""
-    var substrings_find: SubstringsFindKernel
-    """`sz_substrings_find`."""
+    var substrings_search: SubstringsSearchKernel
+    """`sz_substrings_search`."""
     var substrings_replace: SubstringsReplaceKernel
     """`sz_substrings_replace`."""
     var substrings_bm25_scores: SubstringsBM25ScoresKernel
@@ -445,8 +445,8 @@ struct Symbols(Movable):
     """`sz_regex_contains`."""
     var regex_counts: RegexCountsKernel
     """`sz_regex_counts`."""
-    var regex_find: RegexFindKernel
-    """`sz_regex_find`."""
+    var regex_search: RegexSearchKernel
+    """`sz_regex_search`."""
     var regex_replace: RegexReplaceKernel
     """`sz_regex_replace`."""
     var regex_extract: RegexExtractKernel
@@ -461,8 +461,8 @@ struct Symbols(Movable):
     """`sz_subdocuments_contains`."""
     var subdocuments_counts: SubdocumentsCountsKernel
     """`sz_subdocuments_counts`."""
-    var subdocuments_find: SubdocumentsFindKernel
-    """`sz_subdocuments_find`."""
+    var subdocuments_search: SubdocumentsSearchKernel
+    """`sz_subdocuments_search`."""
 
     def __init__(out self, ref handle: OwnedDLHandle) raises Error:
         """Resolves every entry point.
@@ -615,7 +615,7 @@ struct Symbols(Movable):
         self.substrings_workspace = _resolve[SubstringsWorkspaceKernel](handle, "sz_substrings_workspace")
         self.substrings_contains = _resolve[SubstringsContainsKernel](handle, "sz_substrings_contains")
         self.substrings_counts = _resolve[SubstringsCountsKernel](handle, "sz_substrings_counts")
-        self.substrings_find = _resolve[SubstringsFindKernel](handle, "sz_substrings_find")
+        self.substrings_search = _resolve[SubstringsSearchKernel](handle, "sz_substrings_search")
         self.substrings_replace = _resolve[SubstringsReplaceKernel](handle, "sz_substrings_replace")
         self.substrings_bm25_scores = _resolve[SubstringsBM25ScoresKernel](handle, "sz_substrings_bm25_scores")
         self.regex_engine_init = _resolve[RegexInitKernel](handle, "sz_regex_engine_init")
@@ -623,7 +623,7 @@ struct Symbols(Movable):
         self.regex_workspace = _resolve[RegexWorkspaceKernel](handle, "sz_regex_workspace")
         self.regex_contains = _resolve[RegexContainsKernel](handle, "sz_regex_contains")
         self.regex_counts = _resolve[RegexCountsKernel](handle, "sz_regex_counts")
-        self.regex_find = _resolve[RegexFindKernel](handle, "sz_regex_find")
+        self.regex_search = _resolve[RegexSearchKernel](handle, "sz_regex_search")
         self.regex_replace = _resolve[RegexReplaceKernel](handle, "sz_regex_replace")
         self.regex_extract = _resolve[RegexExtractKernel](handle, "sz_regex_extract")
         self.subdocuments_engine_init = _resolve[SubdocumentsInitKernel](handle, "sz_subdocuments_engine_init")
@@ -631,7 +631,7 @@ struct Symbols(Movable):
         self.subdocuments_workspace = _resolve[SubdocumentsWorkspaceKernel](handle, "sz_subdocuments_workspace")
         self.subdocuments_contains = _resolve[SubdocumentsContainsKernel](handle, "sz_subdocuments_contains")
         self.subdocuments_counts = _resolve[SubdocumentsCountsKernel](handle, "sz_subdocuments_counts")
-        self.subdocuments_find = _resolve[SubdocumentsFindKernel](handle, "sz_subdocuments_find")
+        self.subdocuments_search = _resolve[SubdocumentsSearchKernel](handle, "sz_subdocuments_search")
 
 
 struct _Loaded(Movable):
@@ -694,7 +694,7 @@ struct Library(ImplicitlyCopyable):
         """
         return String(unsafe_from_utf8_ptr=self.symbols().status_name(status.code).unsafe_bitcast[UInt8]())
 
-    def capabilities_name(self, capabilities: Capabilities) -> String:
+    def capabilities_name(self, capabilities: Capability) -> String:
         """C's spelling of every capability in a mask. Calls `sz_capabilities_name`.
 
         Args:
@@ -710,11 +710,11 @@ struct Library(ImplicitlyCopyable):
         buffer.shrink(length)
         return String(unsafe_from_utf8=buffer)
 
-    def device_count[vendor: Capabilities](self) raises Error -> Int:
+    def count_devices[vendor: Capability](self) raises Error -> Int:
         """How many GPUs of a vendor answer, zero without its runtime. Calls `sz_count_devices_*`.
 
         Parameters:
-            vendor: `Capabilities.CUDA`, `ROCM` or `METAL`.
+            vendor: `Capability.CUDA`, `ROCM` or `METAL`.
 
         Returns:
             The count.
@@ -722,22 +722,22 @@ struct Library(ImplicitlyCopyable):
         ref symbols = self.symbols()
         var count = Int(0)
         var code: c_int
-        comptime if vendor == Capabilities.CUDA:
+        comptime if vendor == Capability.CUDA:
             code = symbols.count_devices_cuda(_slot(count))
-        elif vendor == Capabilities.ROCM:
+        elif vendor == Capability.ROCM:
             code = symbols.count_devices_rocm(_slot(count))
         else:
-            comptime assert vendor == Capabilities.METAL, "only GPUs are counted"
+            comptime assert vendor == Capability.METAL, "only GPUs are counted"
             code = symbols.count_devices_metal(_slot(count))
         if Status(code) != Status.MISSING_GPU:
             _check(code, "sz_count_devices_*")
         return count
 
-    def capabilities_detected[vendor: Capabilities](self, ordinal: Int = 0) raises Error -> Capabilities:
+    def capabilities_detected[vendor: Capability](self, ordinal: Int = 0) raises Error -> Capability:
         """The capabilities of a device, whether or not this build has kernels for them. Calls `sz_capabilities_detected_*`.
 
         Parameters:
-            vendor: `Capabilities.CPUS`, `CUDA`, `ROCM` or `METAL`.
+            vendor: `Capability.CPUS`, `CUDA`, `ROCM` or `METAL`.
 
         Args:
             ordinal: The device, as its vendor numbers them; zero on the CPU.
@@ -746,23 +746,23 @@ struct Library(ImplicitlyCopyable):
             The mask.
         """
         ref symbols = self.symbols()
-        var capabilities = Capabilities(0)
-        comptime if vendor == Capabilities.CPUS:
+        var capabilities = Capability(0)
+        comptime if vendor == Capability.CPUS:
             _check(symbols.capabilities_detected_cpu(_slot(capabilities)), "sz_capabilities_detected_cpu")
-        elif vendor == Capabilities.CUDA:
+        elif vendor == Capability.CUDA:
             _check(symbols.capabilities_detected_cuda(ordinal, _slot(capabilities)), "sz_capabilities_detected_cuda")
-        elif vendor == Capabilities.ROCM:
+        elif vendor == Capability.ROCM:
             _check(symbols.capabilities_detected_rocm(ordinal, _slot(capabilities)), "sz_capabilities_detected_rocm")
         else:
-            comptime assert vendor == Capabilities.METAL, "the vendor is one of the four"
+            comptime assert vendor == Capability.METAL, "the vendor is one of the four"
             _check(symbols.capabilities_detected_metal(ordinal, _slot(capabilities)), "sz_capabilities_detected_metal")
         return capabilities
 
-    def capabilities_compiled[vendor: Capabilities](self, ordinal: Int = 0) raises Error -> Capabilities:
+    def capabilities_compiled[vendor: Capability](self, ordinal: Int = 0) raises Error -> Capability:
         """The capabilities this build has kernels for. Calls `sz_capabilities_compiled_*`.
 
         Parameters:
-            vendor: `Capabilities.CPUS`, `CUDA`, `ROCM` or `METAL`.
+            vendor: `Capability.CPUS`, `CUDA`, `ROCM` or `METAL`.
 
         Args:
             ordinal: The device, as its vendor numbers them; zero on the CPU.
@@ -771,23 +771,23 @@ struct Library(ImplicitlyCopyable):
             The mask.
         """
         ref symbols = self.symbols()
-        var capabilities = Capabilities(0)
-        comptime if vendor == Capabilities.CPUS:
+        var capabilities = Capability(0)
+        comptime if vendor == Capability.CPUS:
             _check(symbols.capabilities_compiled_cpu(_slot(capabilities)), "sz_capabilities_compiled_cpu")
-        elif vendor == Capabilities.CUDA:
+        elif vendor == Capability.CUDA:
             _check(symbols.capabilities_compiled_cuda(ordinal, _slot(capabilities)), "sz_capabilities_compiled_cuda")
-        elif vendor == Capabilities.ROCM:
+        elif vendor == Capability.ROCM:
             _check(symbols.capabilities_compiled_rocm(ordinal, _slot(capabilities)), "sz_capabilities_compiled_rocm")
         else:
-            comptime assert vendor == Capabilities.METAL, "the vendor is one of the four"
+            comptime assert vendor == Capability.METAL, "the vendor is one of the four"
             _check(symbols.capabilities_compiled_metal(ordinal, _slot(capabilities)), "sz_capabilities_compiled_metal")
         return capabilities
 
-    def capabilities_enabled[vendor: Capabilities](self, ordinal: Int = 0) raises Error -> Capabilities:
+    def capabilities_enabled[vendor: Capability](self, ordinal: Int = 0) raises Error -> Capability:
         """The capabilities both the device and this build have. Calls `sz_capabilities_enabled_*`.
 
         Parameters:
-            vendor: `Capabilities.CPUS`, `CUDA`, `ROCM` or `METAL`.
+            vendor: `Capability.CPUS`, `CUDA`, `ROCM` or `METAL`.
 
         Args:
             ordinal: The device, as its vendor numbers them; zero on the CPU.
@@ -796,14 +796,14 @@ struct Library(ImplicitlyCopyable):
             The mask.
         """
         ref symbols = self.symbols()
-        var capabilities = Capabilities(0)
-        comptime if vendor == Capabilities.CPUS:
+        var capabilities = Capability(0)
+        comptime if vendor == Capability.CPUS:
             _check(symbols.capabilities_enabled_cpu(_slot(capabilities)), "sz_capabilities_enabled_cpu")
-        elif vendor == Capabilities.CUDA:
+        elif vendor == Capability.CUDA:
             _check(symbols.capabilities_enabled_cuda(ordinal, _slot(capabilities)), "sz_capabilities_enabled_cuda")
-        elif vendor == Capabilities.ROCM:
+        elif vendor == Capability.ROCM:
             _check(symbols.capabilities_enabled_rocm(ordinal, _slot(capabilities)), "sz_capabilities_enabled_rocm")
         else:
-            comptime assert vendor == Capabilities.METAL, "the vendor is one of the four"
+            comptime assert vendor == Capability.METAL, "the vendor is one of the four"
             _check(symbols.capabilities_enabled_metal(ordinal, _slot(capabilities)), "sz_capabilities_enabled_metal")
         return capabilities

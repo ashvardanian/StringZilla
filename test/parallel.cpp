@@ -18,7 +18,7 @@
 #include <vector> // `std::vector`
 
 #include "harness.hpp" // `expect_equal`
-#include "parallel.h"  // `sz_parallel_for_tiles`, `sz_parallel_regex_find`
+#include "parallel.h"  // `sz_parallel_for_tiles`, `sz_parallel_regex_search`
 
 namespace ashvardanian::stringzilla::test {
 
@@ -133,8 +133,8 @@ void test_parallel_packed_rows() {
             std::align(sz_default_alignment_k, needed.device.fastest_bytes, workspace, space);
             std::vector<sz_match_t> matches(capacity);
             std::vector<sz_size_t> offsets(texts.size() + 1);
-            expect_equal(sz_parallel_regex_find(&engine, &haystacks, matches.data(), capacity, offsets.data(),
-                                                &overflow, workspace, needed.device.fastest_bytes, stream),
+            expect_equal(sz_parallel_regex_search(&engine, &haystacks, matches.data(), capacity, offsets.data(),
+                                                  &overflow, workspace, needed.device.fastest_bytes, stream),
                          sz_success_k, "{} threads", threads);
             matches.resize(sz::min_of(capacity, offsets.back()));
             if (wanted_offsets.empty()) wanted = matches, wanted_offsets = offsets;

@@ -6,11 +6,11 @@
  *
  *  Exposes the core single-string operations over UTF-8 byte spans:
  *
- *  - Search: `IndexOf`, `LastIndexOf`, and byte-set search
- *  - Comparison: `Equal` and `Compare`
- *  - Hashing: `Hash`, `ByteSum`, incremental `Hasher`, and `Sha256`
+ *  - Search: `Find`, `RFind`, and byte-set search
+ *  - Comparison: `Equal` and `Order`
+ *  - Hashing: `Hash`, `Bytesum`, incremental `Hasher`, and `SHA256`
  *  - UTF-8: codepoint count/seek/decode, segmentation, case folding, and normalization
- *  - Collections: `ArgSort` and `Intersect`
+ *  - Collections: `SortOrder` and `Intersect`
  *
  *  All offsets are UTF-8 byte offsets. The zero-copy surface is `ReadOnlySpan<byte>`;
  *  see the README for details.
@@ -33,72 +33,72 @@ public static unsafe class Sz {
     /// <summary>First byte offset of <paramref name="needle"/> in <paramref name="haystack"/>, or -1.</summary>
     /// <remarks>Like <see cref="System.MemoryExtensions.IndexOf{T}(System.ReadOnlySpan{T},System.ReadOnlySpan{T})"/>,
     /// SIMD-accelerated for large inputs. Keywords: find, search, substring, indexof.</remarks>
-    public static long IndexOf(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> needle) {
+    public static long Find(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> needle) {
         if (needle.Length == 0) return 0;
         if (needle.Length > haystack.Length) return -1;
         fixed (byte* h = haystack)
         fixed (byte* n = needle) {
             nint r;
             Check("sz_find_best", Native.sz_find_best(
-                (nint)h, (nuint)haystack.Length, (nint)n, (nuint)needle.Length, &r, Cpus, nint.Zero));
+                (nint)h, (nuint)haystack.Length, (nint)n, (nuint)needle.Length, &r, CPUs, nint.Zero));
             return r == 0 ? -1 : (long)((byte*)r - h);
         }
     }
 
-    /// <summary>Like <see cref="IndexOf(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/> from the end:
+    /// <summary>Like <see cref="Find(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/> from the end:
     /// the last byte offset of <paramref name="needle"/>, or -1.</summary>
-    public static long LastIndexOf(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> needle) {
+    public static long RFind(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> needle) {
         if (needle.Length == 0) return haystack.Length;
         if (needle.Length > haystack.Length) return -1;
         fixed (byte* h = haystack)
         fixed (byte* n = needle) {
             nint r;
             Check("sz_rfind_best", Native.sz_rfind_best(
-                (nint)h, (nuint)haystack.Length, (nint)n, (nuint)needle.Length, &r, Cpus, nint.Zero));
+                (nint)h, (nuint)haystack.Length, (nint)n, (nuint)needle.Length, &r, CPUs, nint.Zero));
             return r == 0 ? -1 : (long)((byte*)r - h);
         }
     }
 
-    /// <summary>Like <see cref="IndexOf(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>, for a single
+    /// <summary>Like <see cref="Find(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>, for a single
     /// byte: the first offset of <paramref name="needle"/>, or -1.</summary>
-    public static long IndexOf(ReadOnlySpan<byte> haystack, byte needle) {
+    public static long FindByte(ReadOnlySpan<byte> haystack, byte needle) {
         fixed (byte* h = haystack) {
             nint r;
             Check("sz_find_byte_best", Native.sz_find_byte_best(
-                (nint)h, (nuint)haystack.Length, (nint)(&needle), &r, Cpus, nint.Zero));
+                (nint)h, (nuint)haystack.Length, (nint)(&needle), &r, CPUs, nint.Zero));
             return r == 0 ? -1 : (long)((byte*)r - h);
         }
     }
 
-    /// <summary>Like <see cref="LastIndexOf(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>, for a
+    /// <summary>Like <see cref="RFind(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>, for a
     /// single byte: the last offset of <paramref name="needle"/>, or -1.</summary>
-    public static long LastIndexOf(ReadOnlySpan<byte> haystack, byte needle) {
+    public static long RFindByte(ReadOnlySpan<byte> haystack, byte needle) {
         fixed (byte* h = haystack) {
             nint r;
             Check("sz_rfind_byte_best", Native.sz_rfind_byte_best(
-                (nint)h, (nuint)haystack.Length, (nint)(&needle), &r, Cpus, nint.Zero));
+                (nint)h, (nuint)haystack.Length, (nint)(&needle), &r, CPUs, nint.Zero));
             return r == 0 ? -1 : (long)((byte*)r - h);
         }
     }
 
-    /// <summary>First offset of any byte present in <paramref name="set"/>, or -1.</summary>
-    public static long IndexOfAny(ReadOnlySpan<byte> haystack, ref Byteset set) {
+    /// <summary>First offset of any byte present in <paramref name="byteset"/>, or -1.</summary>
+    public static long FindByteset(ReadOnlySpan<byte> haystack, ref Byteset byteset) {
         fixed (byte* h = haystack)
-        fixed (Byteset* s = &set) {
+        fixed (Byteset* s = &byteset) {
             nint r;
             Check("sz_find_byteset_best", Native.sz_find_byteset_best(
-                (nint)h, (nuint)haystack.Length, (nint)s, &r, Cpus, nint.Zero));
+                (nint)h, (nuint)haystack.Length, (nint)s, &r, CPUs, nint.Zero));
             return r == 0 ? -1 : (long)((byte*)r - h);
         }
     }
 
-    /// <summary>Last offset of any byte present in <paramref name="set"/>, or -1.</summary>
-    public static long LastIndexOfAny(ReadOnlySpan<byte> haystack, ref Byteset set) {
+    /// <summary>Last offset of any byte present in <paramref name="byteset"/>, or -1.</summary>
+    public static long RFindByteset(ReadOnlySpan<byte> haystack, ref Byteset byteset) {
         fixed (byte* h = haystack)
-        fixed (Byteset* s = &set) {
+        fixed (Byteset* s = &byteset) {
             nint r;
             Check("sz_rfind_byteset_best", Native.sz_rfind_byteset_best(
-                (nint)h, (nuint)haystack.Length, (nint)s, &r, Cpus, nint.Zero));
+                (nint)h, (nuint)haystack.Length, (nint)s, &r, CPUs, nint.Zero));
             return r == 0 ? -1 : (long)((byte*)r - h);
         }
     }
@@ -115,18 +115,18 @@ public static unsafe class Sz {
         int equal;
         fixed (byte* pa = a)
         fixed (byte* pb = b)
-            Check("sz_equal_best", Native.sz_equal_best((nint)pa, (nint)pb, (nuint)a.Length, &equal, Cpus, nint.Zero));
+            Check("sz_equal_best", Native.sz_equal_best((nint)pa, (nint)pb, (nuint)a.Length, &equal, CPUs, nint.Zero));
         return equal != 0;
     }
 
     /// <summary>Lexicographic byte comparison: -1, 0, or 1.</summary>
     /// <remarks>Like <see cref="System.MemoryExtensions.SequenceCompareTo{T}(System.ReadOnlySpan{T},System.ReadOnlySpan{T})"/>.</remarks>
-    public static int Compare(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b) {
+    public static int Order(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b) {
         int ordering;
         fixed (byte* pa = a)
         fixed (byte* pb = b)
             Check("sz_order_best", Native.sz_order_best(
-                (nint)pa, (nuint)a.Length, (nint)pb, (nuint)b.Length, &ordering, Cpus, nint.Zero));
+                (nint)pa, (nuint)a.Length, (nint)pb, (nuint)b.Length, &ordering, CPUs, nint.Zero));
         return ordering;
     }
 
@@ -136,20 +136,20 @@ public static unsafe class Sz {
 
     /// <summary>Fast 64-bit AES-based hash (SMHasher-quality), with optional <paramref name="seed"/>.</summary>
     /// <remarks>Unlike <see cref="string.GetHashCode()"/>, this is stable across runs/processes and
-    /// identical across all StringZilla bindings. For cryptographic hashing use <see cref="Sha256"/>.</remarks>
+    /// identical across all StringZilla bindings. For cryptographic hashing use <see cref="SHA256"/>.</remarks>
     public static ulong Hash(ReadOnlySpan<byte> data, ulong seed = 0) {
         ulong hash;
         fixed (byte* p = data)
-            Check("sz_hash_best", Native.sz_hash_best((nint)p, (nuint)data.Length, seed, &hash, Cpus, nint.Zero));
+            Check("sz_hash_best", Native.sz_hash_best((nint)p, (nuint)data.Length, seed, &hash, CPUs, nint.Zero));
         return hash;
     }
 
     /// <summary>Sum of all byte values in <paramref name="data"/> as an unsigned 64-bit
     /// integer.</summary>
-    public static ulong ByteSum(ReadOnlySpan<byte> data) {
+    public static ulong Bytesum(ReadOnlySpan<byte> data) {
         ulong checksum;
         fixed (byte* p = data)
-            Check("sz_bytesum_best", Native.sz_bytesum_best((nint)p, (nuint)data.Length, &checksum, Cpus, nint.Zero));
+            Check("sz_bytesum_best", Native.sz_bytesum_best((nint)p, (nuint)data.Length, &checksum, CPUs, nint.Zero));
         return checksum;
     }
 
@@ -160,22 +160,22 @@ public static unsafe class Sz {
     /// <summary>Counts Unicode scalar values (codepoints) in UTF-8 <paramref name="text"/>.</summary>
     /// <remarks>Like counting <see cref="System.Text.Rune"/>s, but SIMD-accelerated over UTF-8 bytes
     /// with no UTF-16 transcode. Keywords: codepoint, rune count, length.</remarks>
-    /// <example><c>CountRunes("你好世界"u8)</c> is 4; <c>CountRunes("Hello🌍"u8)</c> is 6 — the astral
+    /// <example><c>UTF8Count("你好世界"u8)</c> is 4; <c>UTF8Count("Hello🌍"u8)</c> is 6 — the astral
     /// emoji is a single scalar.</example>
-    public static long CountRunes(ReadOnlySpan<byte> text) {
+    public static long UTF8Count(ReadOnlySpan<byte> text) {
         nuint count;
         fixed (byte* p = text)
-            Check("sz_utf8_count_best", Native.sz_utf8_count_best((nint)p, (nuint)text.Length, &count, Cpus, nint.Zero));
+            Check("sz_utf8_count_best", Native.sz_utf8_count_best((nint)p, (nuint)text.Length, &count, CPUs, nint.Zero));
         return (long)count;
     }
 
     /// <summary>Byte offset of the <paramref name="index"/>-th codepoint (0-based), or -1 if fewer exist.</summary>
     /// <remarks>Analogous to <see cref="string.EnumerateRunes"/> positioning, on UTF-8 bytes.</remarks>
-    public static long SeekRune(ReadOnlySpan<byte> text, long index) {
+    public static long UTF8Seek(ReadOnlySpan<byte> text, long index) {
         fixed (byte* p = text) {
             nint r;
             Check("sz_utf8_seek_best", Native.sz_utf8_seek_best(
-                (nint)p, (nuint)text.Length, (nuint)index, &r, Cpus, nint.Zero));
+                (nint)p, (nuint)text.Length, (nuint)index, &r, CPUs, nint.Zero));
             return r == 0 ? -1 : (long)((byte*)r - p);
         }
     }
@@ -185,26 +185,26 @@ public static unsafe class Sz {
     /// only when <paramref name="destination"/> fills.</summary>
     /// <remarks>Like <see cref="System.Text.Rune.DecodeFromUtf8"/> in bulk, SIMD-accelerated. Emitted
     /// values are valid Unicode scalars (incl. U+FFFD): wrap with <c>new Rune(cp)</c>.</remarks>
-    public static int Decode(ReadOnlySpan<byte> text, Span<int> destination) => Decode(text, destination, out _);
+    public static int UTF8Decode(ReadOnlySpan<byte> text, Span<int> destination) => UTF8Decode(text, destination, out _);
 
-    /// <summary>As <see cref="Decode(System.ReadOnlySpan{byte},System.Span{int})"/>, also reporting how
+    /// <summary>As <see cref="UTF8Decode(System.ReadOnlySpan{byte},System.Span{int})"/>, also reporting how
     /// many input bytes were consumed so callers can resume. Backs the streaming rune enumerator.</summary>
-    public static int Decode(ReadOnlySpan<byte> text, Span<int> destination, out long bytesConsumed) {
+    public static int UTF8Decode(ReadOnlySpan<byte> text, Span<int> destination, out long bytesConsumed) {
         fixed (byte* p = text)
         fixed (int* d = destination) {
             nuint unpacked, consumed;
             Check("sz_utf8_decode_best", Native.sz_utf8_decode_best(
                 (nint)p, (nuint)text.Length, (nint)d, (nuint)destination.Length, (nint)(&unpacked), &consumed,
-                Cpus, nint.Zero));
+                CPUs, nint.Zero));
             bytesConsumed = (long)consumed;
             return (int)unpacked;
         }
     }
 
     /// <summary>Allocates and returns all codepoints of <paramref name="text"/> as Int32 scalars.</summary>
-    public static int[] DecodeAll(ReadOnlySpan<byte> text) {
+    public static int[] UTF8DecodeAll(ReadOnlySpan<byte> text) {
         var runes = new int[text.Length]; // a rune per byte at most
-        Array.Resize(ref runes, Decode(text, runes));
+        Array.Resize(ref runes, UTF8Decode(text, runes));
         return runes;
     }
 
@@ -213,7 +213,7 @@ public static unsafe class Sz {
     #region UTF-8 Segmentation
 
     /// <summary>A tiling segmentation: every byte lands in exactly one segment.</summary>
-    public enum SegmentKind { Graphemes, Words, Sentences, LineBreaks }
+    public enum SegmentKind { Graphemes, Wordbreaks, Sentences, Linebreaks }
 
     /// <summary>The separator tokens that <see cref="TokenSplitEnumerable"/> splits on.</summary>
     internal enum TokenKind { Newlines, Whitespaces, Delimiters }
@@ -228,22 +228,22 @@ public static unsafe class Sz {
     /// Keywords: grapheme, word break, sentence, line break, TextElement, BreakIterator.</remarks>
     /// <example>Segmentation tiles the text — every byte lands in exactly one segment. By
     /// <see cref="SegmentKind.Graphemes"/>, the flag 🇺🇸 is one cluster spanning two codepoints and "e"+U+0301
-    /// (a decomposed é) is one cluster spanning two; by <see cref="SegmentKind.Words"/>, "Hello, 世界" splits
+    /// (a decomposed é) is one cluster spanning two; by <see cref="SegmentKind.Wordbreaks"/>, "Hello, 世界" splits
     /// the Latin run from the CJK run.</example>
     public static int Segment(ReadOnlySpan<byte> text, SegmentKind kind, Span<long> lengths) {
         fixed (byte* t = text)
         fixed (long* l = lengths) {
             nint p = (nint)t, ls = (nint)l;
             nuint n = (nuint)text.Length, cap = (nuint)lengths.Length, count;
-            ulong caps = Cpus;
+            ulong caps = CPUs;
             (string function, int status) = kind switch {
                 SegmentKind.Graphemes => ("sz_utf8_graphemes_best",
                     Native.sz_utf8_graphemes_best(p, n, ls, cap, &count, caps, nint.Zero)),
-                SegmentKind.Words => ("sz_utf8_wordbreaks_best",
+                SegmentKind.Wordbreaks => ("sz_utf8_wordbreaks_best",
                     Native.sz_utf8_wordbreaks_best(p, n, ls, cap, &count, caps, nint.Zero)),
                 SegmentKind.Sentences => ("sz_utf8_sentences_best",
                     Native.sz_utf8_sentences_best(p, n, ls, cap, &count, caps, nint.Zero)),
-                SegmentKind.LineBreaks => ("sz_utf8_linebreaks_best",
+                SegmentKind.Linebreaks => ("sz_utf8_linebreaks_best",
                     Native.sz_utf8_linebreaks_best(p, n, ls, cap, &count, caps, nint.Zero)),
                 _ => throw new ArgumentOutOfRangeException(nameof(kind)),
             };
@@ -261,7 +261,7 @@ public static unsafe class Sz {
         fixed (long* l = lengths) {
             nint p = (nint)t, os = (nint)o, ls = (nint)l;
             nuint n = (nuint)text.Length, cap = (nuint)offsets.Length, count, consumed;
-            ulong caps = Cpus;
+            ulong caps = CPUs;
             (string function, int status) = kind switch {
                 TokenKind.Newlines => ("sz_utf8_newlines_best",
                     Native.sz_utf8_newlines_best(p, n, os, ls, cap, &count, &consumed, caps, nint.Zero)),
@@ -282,7 +282,7 @@ public static unsafe class Sz {
 
     /// <summary>Folds into the caller's <paramref name="destination"/> (must hold ≥ text.Length*3
     /// bytes) and returns the bytes written. Allocation-free.</summary>
-    public static int UncasedFold(ReadOnlySpan<byte> text, Span<byte> destination) {
+    public static int UTF8UncasedFold(ReadOnlySpan<byte> text, Span<byte> destination) {
         if (text.Length == 0) return 0;
         if (destination.Length < (long)text.Length * 3)
             throw new ArgumentException("destination must hold at least text.Length*3 bytes", nameof(destination));
@@ -290,14 +290,14 @@ public static unsafe class Sz {
         fixed (byte* s = text)
         fixed (byte* d = destination)
             Check("sz_utf8_uncased_fold_best", Native.sz_utf8_uncased_fold_best(
-                (nint)s, (nuint)text.Length, (nint)d, &written, Cpus, nint.Zero));
+                (nint)s, (nuint)text.Length, (nint)d, &written, CPUs, nint.Zero));
         return (int)written;
     }
 
     /// <summary>Full Unicode case folding (UAX #21, one-to-many, e.g. ß → "ss"). Returns folded UTF-8.</summary>
     /// <remarks>Fills a gap: .NET has no public case-folding API (only culture-sensitive
     /// ToLower/ToUpper). Use for caseless matching/indexing. Keywords: case fold, caseless, casefold.</remarks>
-    public static byte[] UncasedFold(ReadOnlySpan<byte> text) {
+    public static byte[] UTF8UncasedFold(ReadOnlySpan<byte> text) {
         if (text.Length == 0) return Array.Empty<byte>();
         byte[] rent = ArrayPool<byte>.Shared.Rent(checked(text.Length * 3)); // worst-case 3x expansion
         try {
@@ -305,7 +305,7 @@ public static unsafe class Sz {
             fixed (byte* d = rent) {
                 nuint n;
                 Check("sz_utf8_uncased_fold_best", Native.sz_utf8_uncased_fold_best(
-                    (nint)s, (nuint)text.Length, (nint)d, &n, Cpus, nint.Zero));
+                    (nint)s, (nuint)text.Length, (nint)d, &n, CPUs, nint.Zero));
                 return rent.AsSpan(0, (int)n).ToArray();
             }
         }
@@ -313,42 +313,42 @@ public static unsafe class Sz {
     }
 
     /// <summary>Case-insensitive (full-fold) search: byte offset of the first match, or -1; sets
-    /// <paramref name="matchedLength"/> (may differ from needle length due to folding).</summary>
+    /// <paramref name="matchLength"/> (may differ from needle length due to folding).</summary>
     /// <remarks>Fills a gap: no .NET caseless UTF-8 substring search. For repeated searches with the
-    /// same needle, prefer <see cref="UncasedNeedle"/>.</remarks>
-    public static long UncasedIndexOf(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> needle, out long matchedLength) {
+    /// same needle, prefer <see cref="UTF8UncasedNeedle"/>.</remarks>
+    public static long UTF8UncasedSearch(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> needle, out long matchLength) {
         fixed (byte* n = needle) {
-            SzUtf8UncasedNeedle prepared;
+            SzUTF8UncasedNeedle prepared;
             Check("sz_utf8_uncased_needle_init_best", Native.sz_utf8_uncased_needle_init_best(
-                (nint)n, (nuint)needle.Length, &prepared, Cpus, nint.Zero));
-            return UncasedSearch(haystack, &prepared, out matchedLength);
+                (nint)n, (nuint)needle.Length, &prepared, CPUs, nint.Zero));
+            return UTF8UncasedSearch(haystack, &prepared, out matchLength);
         }
     }
 
     /// <summary>First byte offset of the <paramref name="needle"/> prepared from pinned bytes in
     /// <paramref name="haystack"/>, or -1, with the matched length.</summary>
-    internal static long UncasedSearch(
-        ReadOnlySpan<byte> haystack, SzUtf8UncasedNeedle* needle, out long matchedLength) {
+    internal static long UTF8UncasedSearch(
+        ReadOnlySpan<byte> haystack, SzUTF8UncasedNeedle* needle, out long matchLength) {
         byte empty = 0; // an empty span pins to null, which would read back as "no match"
         fixed (byte* pinned = haystack) {
             byte* h = haystack.IsEmpty ? &empty : pinned;
             nuint length;
             nint match;
             Check("sz_utf8_uncased_search_best", Native.sz_utf8_uncased_search_best(
-                (nint)h, (nuint)haystack.Length, needle, &match, &length, Cpus, nint.Zero));
-            matchedLength = (long)length;
+                (nint)h, (nuint)haystack.Length, needle, &match, &length, CPUs, nint.Zero));
+            matchLength = (long)length;
             return match == 0 ? -1 : (long)((byte*)match - h);
         }
     }
 
     /// <summary>Case-insensitive (full-fold) lexicographic comparison: -1, 0, or 1.</summary>
     /// <remarks>Fills a gap: no .NET Unicode case-folded ordinal comparison.</remarks>
-    public static int UncasedCompare(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b) {
+    public static int UTF8UncasedOrder(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b) {
         int ordering;
         fixed (byte* pa = a)
         fixed (byte* pb = b)
             Check("sz_utf8_uncased_order_best", Native.sz_utf8_uncased_order_best(
-                (nint)pa, (nuint)a.Length, (nint)pb, (nuint)b.Length, &ordering, Cpus, nint.Zero));
+                (nint)pa, (nuint)a.Length, (nint)pb, (nuint)b.Length, &ordering, CPUs, nint.Zero));
         return ordering;
     }
 
@@ -365,7 +365,7 @@ public static unsafe class Sz {
         fixed (ulong* s = seeds)
         fixed (ulong* o = hashes)
             Check("sz_hash_multiseed_best", Native.sz_hash_multiseed_best(
-                (nint)p, (nuint)data.Length, (nint)s, (nuint)seeds.Length, (nint)o, Cpus, nint.Zero));
+                (nint)p, (nuint)data.Length, (nint)s, (nuint)seeds.Length, (nint)o, CPUs, nint.Zero));
     }
 
     /// <summary>Allocating convenience: returns a fresh array of one hash per seed.</summary>
@@ -383,12 +383,12 @@ public static unsafe class Sz {
     /// <paramref name="nonce"/> (AES-CTR-style; reproducible for the same nonce).</summary>
     public static void FillRandom(Span<byte> buffer, ulong nonce) {
         fixed (byte* p = buffer)
-            Check("sz_fill_random_best", Native.sz_fill_random_best((nint)p, (nuint)buffer.Length, nonce, Cpus, nint.Zero));
+            Check("sz_fill_random_best", Native.sz_fill_random_best((nint)p, (nuint)buffer.Length, nonce, CPUs, nint.Zero));
     }
 
     /// <summary>Byte-wise table transform: destination[i] = lut[source[i]]. <paramref name="lut"/>
     /// must be exactly 256 bytes.</summary>
-    public static void Lookup(Span<byte> destination, ReadOnlySpan<byte> source, ReadOnlySpan<byte> lut) {
+    public static void StringsLookup(Span<byte> destination, ReadOnlySpan<byte> source, ReadOnlySpan<byte> lut) {
         if (lut.Length != 256) throw new ArgumentException("LUT must be 256 bytes", nameof(lut));
         if (destination.Length < source.Length) throw new ArgumentException("destination too small", nameof(destination));
         if (source.IsEmpty) return;
@@ -401,7 +401,7 @@ public static unsafe class Sz {
             SzStringsSpan tape = new() {
                 Layout = 0, Count = 1, PayloadBytes = (nuint)source.Length, Data = d, Offsets = d == s ? offsets : offsets + 2 };
             Check("sz_strings_lookup_best", Native.sz_strings_lookup_best(
-                &strings, null, 1, l, &tape, nint.Zero, 0, Cpus, nint.Zero));
+                &strings, null, 1, l, &tape, nint.Zero, 0, CPUs, nint.Zero));
         }
     }
 
@@ -409,16 +409,16 @@ public static unsafe class Sz {
 
     #region UTF-8 Normalization
 
-    /// <summary>Unicode normalization forms, <see cref="NfkcCasefold"/> being NFKC with full case folding and
+    /// <summary>Unicode normalization forms, <see cref="NFKCCasefold"/> being NFKC with full case folding and
     /// without default-ignorable codepoints, the Unicode toNFKC_Casefold that caseless keys match on.</summary>
-    public enum NormalForm { Nfd = 0, Nfc = 1, Nfkd = 2, Nfkc = 3, NfkcCasefold = 4 }
+    public enum NormalForm { NFD = 0, NFC = 1, NFKD = 2, NFKC = 3, NFKCCasefold = 4 }
 
-    private static int Growth(NormalForm form) => form is NormalForm.Nfd or NormalForm.Nfc ? 3 : 11;
+    private static int Growth(NormalForm form) => form is NormalForm.NFD or NormalForm.NFC ? 3 : 11;
 
     /// <summary>Normalizes into the caller's <paramref name="destination"/> (must hold ≥ text.Length*3
     /// bytes for NFD and NFC, text.Length*11 for the others) and returns the bytes written.
     /// Allocation-free.</summary>
-    public static int Normalize(ReadOnlySpan<byte> text, NormalForm form, Span<byte> destination) {
+    public static int UTF8Normalize(ReadOnlySpan<byte> text, NormalForm form, Span<byte> destination) {
         if (text.Length == 0) return 0;
         if (destination.Length < (long)text.Length * Growth(form))
             throw new ArgumentException($"destination must hold at least text.Length*{Growth(form)} bytes",
@@ -427,16 +427,16 @@ public static unsafe class Sz {
         fixed (byte* s = text)
         fixed (byte* d = destination)
             Check("sz_utf8_normalize_best", Native.sz_utf8_normalize_best(
-                (nint)s, (nuint)text.Length, (int)form, (nint)d, &written, Cpus, nint.Zero));
+                (nint)s, (nuint)text.Length, (int)form, (nint)d, &written, CPUs, nint.Zero));
         return (int)written;
     }
 
     /// <summary>Normalizes UTF-8 <paramref name="text"/> to the given form. Returns normalized UTF-8.</summary>
     /// <remarks>Equivalent to <see cref="string.Normalize(System.Text.NormalizationForm)"/>, but over
     /// UTF-8 bytes with no UTF-16 transcode.</remarks>
-    /// <example>Composes "e"+U+0301 into a precomposed "é" under <see cref="NormalForm.Nfc"/> (and back under
-    /// <see cref="NormalForm.Nfd"/>); expands the ligature "ﬁ" into "fi" under <see cref="NormalForm.Nfkc"/>.</example>
-    public static byte[] Normalize(ReadOnlySpan<byte> text, NormalForm form) {
+    /// <example>Composes "e"+U+0301 into a precomposed "é" under <see cref="NormalForm.NFC"/> (and back under
+    /// <see cref="NormalForm.NFD"/>); expands the ligature "ﬁ" into "fi" under <see cref="NormalForm.NFKC"/>.</example>
+    public static byte[] UTF8Normalize(ReadOnlySpan<byte> text, NormalForm form) {
         if (text.Length == 0) return Array.Empty<byte>();
         byte[] rent = ArrayPool<byte>.Shared.Rent(checked(text.Length * Growth(form)));
         try {
@@ -444,21 +444,22 @@ public static unsafe class Sz {
             fixed (byte* d = rent) {
                 nuint n;
                 Check("sz_utf8_normalize_best", Native.sz_utf8_normalize_best(
-                    (nint)s, (nuint)text.Length, (int)form, (nint)d, &n, Cpus, nint.Zero));
+                    (nint)s, (nuint)text.Length, (int)form, (nint)d, &n, CPUs, nint.Zero));
                 return rent.AsSpan(0, (int)n).ToArray();
             }
         }
         finally { ArrayPool<byte>.Shared.Return(rent); }
     }
 
-    /// <summary>True if <paramref name="text"/> is already in the given normalization form.</summary>
-    /// <remarks>Equivalent to <see cref="string.IsNormalized(System.Text.NormalizationForm)"/>.</remarks>
-    public static bool IsNormalized(ReadOnlySpan<byte> text, NormalForm form) {
-        nint violation;
-        fixed (byte* s = text)
+    /// <summary>Byte offset of the first violation of the given normalization form in
+    /// <paramref name="text"/>, or -1 if it is already normalized.</summary>
+    public static long UTF8FindDenormalized(ReadOnlySpan<byte> text, NormalForm form) {
+        fixed (byte* s = text) {
+            nint violation;
             Check("sz_utf8_find_denormalized_best", Native.sz_utf8_find_denormalized_best(
-                (nint)s, (nuint)text.Length, (int)form, &violation, Cpus, nint.Zero));
-        return violation == 0;
+                (nint)s, (nuint)text.Length, (int)form, &violation, CPUs, nint.Zero));
+            return violation == 0 ? -1 : (long)((byte*)violation - s);
+        }
     }
 
     #endregion
@@ -470,7 +471,7 @@ public static unsafe class Sz {
     /// (<paramref name="top"/> if &gt; 0, else items.Count). Allocation-free for the result.</summary>
     /// <remarks>Like <see cref="System.Array.Sort(System.Array)"/> with
     /// <see cref="System.StringComparer.Ordinal"/>, but returns indices and runs over UTF-8 bytes.</remarks>
-    public static int ArgSort(IReadOnlyList<byte[]> items, Span<long> order, bool reverse = false, long top = 0, bool uncased = false) {
+    public static int SortOrder(IReadOnlyList<byte[]> items, Span<long> order, bool reverse = false, long top = 0, bool uncased = false) {
         int n = items.Count;
         if (n == 0) return 0;
         if (order.Length < n) throw new ArgumentException($"order must hold at least {n} entries", nameof(order));
@@ -480,7 +481,7 @@ public static unsafe class Sz {
             data = FillTape(items, offsets);
             SzStringsView strings = SzStringsView.U64Tape(data, offsets, (nuint)n);
             fixed (long* ord = order)
-                ArgSortStrings(&strings, ord, top, reverse, uncased);
+                SortOrderStrings(&strings, ord, top, reverse, uncased);
             return top > 0 ? (int)Math.Min(top, n) : n;
         }
         finally {
@@ -489,11 +490,11 @@ public static unsafe class Sz {
     }
 
     /// <summary>Allocating convenience: returns a fresh permutation array.</summary>
-    public static long[] ArgSort(IReadOnlyList<byte[]> items, bool reverse = false, long top = 0, bool uncased = false) {
+    public static long[] SortOrder(IReadOnlyList<byte[]> items, bool reverse = false, long top = 0, bool uncased = false) {
         int n = items.Count;
         if (n == 0) return Array.Empty<long>();
         var order = new long[n];
-        int count = ArgSort(items, order, reverse, top, uncased);
+        int count = SortOrder(items, order, reverse, top, uncased);
         return count == n ? order : order.AsSpan(0, count).ToArray();
     }
 
@@ -502,7 +503,7 @@ public static unsafe class Sz {
     /// into <paramref name="order"/> and returns the count. Zero-copy: no segment bytes are materialised.</summary>
     /// <remarks>Sort the lines of a file without building a <c>byte[][]</c>: collect ranges from a
     /// <see cref="SplitEnumerator"/>, then sort them here.</remarks>
-    public static int ArgSort(
+    public static int SortOrder(
         ReadOnlySpan<byte> text,
         ReadOnlySpan<long> starts,
         ReadOnlySpan<long> lengths,
@@ -526,18 +527,18 @@ public static unsafe class Sz {
             ranges.Starts = segmentStarts;
             ranges.Lengths = segmentLengths;
             SzStringsView strings = SzStringsView.Accessor(&SegmentRanges.Get, &ranges, (nuint)n);
-            ArgSortStrings(&strings, ord, top, reverse, uncased);
+            SortOrderStrings(&strings, ord, top, reverse, uncased);
         }
         return top > 0 ? (int)Math.Min(top, n) : n;
     }
 
-    private static void ArgSortStrings(SzStringsView* strings, long* order, long top, bool reverse, bool uncased) {
+    private static void SortOrderStrings(SzStringsView* strings, long* order, long top, bool reverse, bool uncased) {
         if (uncased)
             Check("sz_sort_uncased_order_best", Native.sz_sort_uncased_order_best(
-                strings, (nuint)top, reverse ? 1 : 0, order, nint.Zero, Cpus, nint.Zero));
+                strings, (nuint)top, reverse ? 1 : 0, order, nint.Zero, CPUs, nint.Zero));
         else
             Check("sz_sort_order_best", Native.sz_sort_order_best(
-                strings, (nuint)top, reverse ? 1 : 0, order, nint.Zero, Cpus, nint.Zero));
+                strings, (nuint)top, reverse ? 1 : 0, order, nint.Zero, CPUs, nint.Zero));
     }
 
     /// <summary>Inner-joins two de-duplicated sequences, writing matching index pairs into
@@ -561,7 +562,7 @@ public static unsafe class Sz {
             fixed (long* fp = firstPositions)
             fixed (long* sp = secondPositions)
                 Check("sz_intersect_best", Native.sz_intersect_best(
-                    &stringsA, &stringsB, seed, &size, fp, sp, nint.Zero, Cpus, nint.Zero));
+                    &stringsA, &stringsB, seed, &size, fp, sp, nint.Zero, CPUs, nint.Zero));
             return (int)size;
         }
         finally {
@@ -589,21 +590,21 @@ public static unsafe class Sz {
     /// <see cref="System.Text.Rune"/>s (ill-formed sequences yield U+FFFD).</summary>
     /// <remarks>Like <see cref="string.EnumerateRunes"/>, over UTF-8 bytes; batches 64 per native call.
     /// Allocation-free; synchronous <c>foreach</c> only (the enumerator is a ref struct).</remarks>
-    public static RuneEnumerable EnumerateRunes(ReadOnlySpan<byte> text) => new(text);
+    public static RuneEnumerable UTF8Runes(ReadOnlySpan<byte> text) => new(text);
 
     /// <summary>Lazily enumerates UAX-29 word segments as byte-slice views (tiling; no empty segments).</summary>
     /// <remarks>Like iterating <see cref="System.Globalization.StringInfo"/> word elements, but over UTF-8 bytes.</remarks>
-    public static SegmentEnumerable EnumerateWords(ReadOnlySpan<byte> text) => new(text, SegmentKind.Words);
+    public static SegmentEnumerable UTF8Wordbreaks(ReadOnlySpan<byte> text) => new(text, SegmentKind.Wordbreaks);
 
     /// <summary>Lazily enumerates UAX-29 grapheme clusters as byte-slice views (tiling).</summary>
     /// <remarks>Like <see cref="System.Globalization.StringInfo.GetTextElementEnumerator(string)"/>, over UTF-8 bytes.</remarks>
-    public static SegmentEnumerable EnumerateGraphemes(ReadOnlySpan<byte> text) => new(text, SegmentKind.Graphemes);
+    public static SegmentEnumerable UTF8Graphemes(ReadOnlySpan<byte> text) => new(text, SegmentKind.Graphemes);
 
     /// <summary>Lazily enumerates UAX-29 sentences as byte-slice views (tiling).</summary>
-    public static SegmentEnumerable EnumerateSentences(ReadOnlySpan<byte> text) => new(text, SegmentKind.Sentences);
+    public static SegmentEnumerable UTF8Sentences(ReadOnlySpan<byte> text) => new(text, SegmentKind.Sentences);
 
     /// <summary>Lazily enumerates UAX-14 line-break units as byte-slice views (tiling).</summary>
-    public static SegmentEnumerable EnumerateLineBreaks(ReadOnlySpan<byte> text) => new(text, SegmentKind.LineBreaks);
+    public static SegmentEnumerable UTF8Linebreaks(ReadOnlySpan<byte> text) => new(text, SegmentKind.Linebreaks);
 
     #endregion
 
@@ -621,44 +622,44 @@ public static unsafe class Sz {
         SplitEnumerable.Substring(text, separator, reverse: true);
 
     /// <summary>Lazily splits on any byte in <paramref name="separators"/> (like splitting on a character set).</summary>
-    public static SplitEnumerable SplitAny(ReadOnlySpan<byte> text, Byteset separators) =>
+    public static SplitEnumerable SplitByteset(ReadOnlySpan<byte> text, Byteset separators) =>
         SplitEnumerable.OfByteset(text, separators, reverse: false);
 
-    /// <summary>As <see cref="SplitAny"/> but scanning from the end.</summary>
-    public static SplitEnumerable RSplitAny(ReadOnlySpan<byte> text, Byteset separators) =>
+    /// <summary>As <see cref="SplitByteset"/> but scanning from the end.</summary>
+    public static SplitEnumerable RSplitByteset(ReadOnlySpan<byte> text, Byteset separators) =>
         SplitEnumerable.OfByteset(text, separators, reverse: true);
 
     /// <summary>Lazily enumerates the byte offsets of every (non-overlapping) match of
     /// <paramref name="needle"/> in <paramref name="haystack"/>; chain <c>.Overlapping()</c> for overlaps.
     /// Counting the result is the occurrence count. An empty needle matches at every offset, the
     /// end included.</summary>
-    public static MatchEnumerable EnumerateMatches(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> needle) =>
+    public static MatchEnumerable Matches(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> needle) =>
         new(haystack, needle, stride: Math.Max(needle.Length, 1));
 
     /// <summary>Lazily splits on Unicode newline runs, yielding the lines between them. Chain
     /// <c>.WithSeparators()</c> for a lossless interleave or <c>.SkipEmpty()</c> to drop blanks.</summary>
-    public static TokenSplitEnumerable SplitNewlines(ReadOnlySpan<byte> text) =>
+    public static TokenSplitEnumerable UTF8SplitNewlines(ReadOnlySpan<byte> text) =>
         new(text, TokenKind.Newlines, SplitParts.Between, skipEmpty: false);
 
     /// <summary>Lazily splits on Unicode whitespace runs, yielding the fields between them.</summary>
-    public static TokenSplitEnumerable SplitWhitespaces(ReadOnlySpan<byte> text) =>
+    public static TokenSplitEnumerable UTF8SplitWhitespaces(ReadOnlySpan<byte> text) =>
         new(text, TokenKind.Whitespaces, SplitParts.Between, skipEmpty: false);
 
     /// <summary>Lazily splits on Unicode delimiter runs (punctuation/symbols/separators).</summary>
-    public static TokenSplitEnumerable SplitDelimiters(ReadOnlySpan<byte> text) =>
+    public static TokenSplitEnumerable UTF8SplitDelimiters(ReadOnlySpan<byte> text) =>
         new(text, TokenKind.Delimiters, SplitParts.Between, skipEmpty: false);
 
     /// <summary>Lazily enumerates case-insensitive (full-fold) matches of <paramref name="needle"/>,
     /// yielding each match's offset and matched length (which may differ from the needle length due to
     /// folding, e.g. "ß" matching "SS"). Chain <c>.Overlapping()</c> for overlapping matches. An
     /// empty needle matches at every codepoint boundary, the end included.</summary>
-    public static UncasedMatchEnumerable EnumerateUncasedMatches(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> needle) =>
+    public static UTF8UncasedMatchEnumerable UTF8UncasedMatches(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> needle) =>
         new(haystack, needle, overlapping: false);
 
     /// <summary>Splits at the first occurrence of <paramref name="separator"/> into (before, separator,
     /// after) views; if absent, returns (<paramref name="text"/>, empty, empty).</summary>
     public static Partition Partition(ReadOnlySpan<byte> text, ReadOnlySpan<byte> separator) {
-        long at = IndexOf(text, separator);
+        long at = Find(text, separator);
         if (at < 0) return new Partition(text, default, default);
         return new Partition(text.Slice(0, (int)at), text.Slice((int)at, separator.Length), text.Slice((int)at + separator.Length));
     }
@@ -666,7 +667,7 @@ public static unsafe class Sz {
     /// <summary>As <see cref="Partition"/> but at the last occurrence; if absent, returns
     /// (empty, empty, <paramref name="text"/>).</summary>
     public static Partition RPartition(ReadOnlySpan<byte> text, ReadOnlySpan<byte> separator) {
-        long at = LastIndexOf(text, separator);
+        long at = RFind(text, separator);
         if (at < 0) return new Partition(default, default, text);
         return new Partition(text.Slice(0, (int)at), text.Slice((int)at, separator.Length), text.Slice((int)at + separator.Length));
     }
@@ -677,7 +678,7 @@ public static unsafe class Sz {
 
     /// <summary>Every CPU capability, <c>sz_cap_cpus_k</c>, which every call passes and the library clamps to
     /// what this CPU runs.</summary>
-    internal const ulong Cpus = (1UL << 48) - 1;
+    internal const ulong CPUs = (1UL << 48) - 1;
 
     /// <summary>Names the capabilities in <paramref name="capabilities"/>, comma-separated, like "serial,haswell".</summary>
     public static string CapabilitiesName(ulong capabilities) {
@@ -701,7 +702,7 @@ public static unsafe class Sz {
 }
 
 /// <summary>Which runtime a device belongs to, as the <c>sz_&lt;kind&gt;_*</c> C functions name it.</summary>
-public enum DeviceKind { Cpu, Cuda, Rocm, Metal }
+public enum DeviceKind { CPU, CUDA, ROCm, Metal }
 
 /// <summary>One device StringZilla can run kernels on: the host CPU, or a GPU by its runtime's own ordinal,
 /// the one <c>cudaSetDevice</c> or <c>hipSetDevice</c> takes, or the position in Metal's device list.</summary>
@@ -710,38 +711,38 @@ public enum DeviceKind { Cpu, Cuda, Rocm, Metal }
 /// into this binary, so selecting on it alone claims support for code that may not exist. Every call of this
 /// binding dispatches over the CPU's enabled set; a GPU device only reports its masks here.</remarks>
 public readonly unsafe record struct Device {
-    private const int MissingGpu = -16; // `sz_missing_gpu_k`
+    private const int MissingGPU = -16; // `sz_missing_gpu_k`
 
     /// <summary>The runtime this device belongs to.</summary>
     public DeviceKind Kind { get; }
 
-    /// <summary>The runtime's own index of this device, below <see cref="Count"/>.</summary>
+    /// <summary>The runtime's own index of this device, below <see cref="CountDevices"/>.</summary>
     public ulong Ordinal { get; }
 
     /// <summary>Device <paramref name="ordinal"/> of <paramref name="kind"/>.</summary>
     /// <exception cref="StatusException">Without a device of <paramref name="kind"/>, or past the last one.</exception>
     public Device(DeviceKind kind, ulong ordinal = 0) {
-        if (ordinal >= Count(kind)) throw new StatusException($"Device({kind}, {ordinal})", MissingGpu);
+        if (ordinal >= CountDevices(kind)) throw new StatusException($"Device({kind}, {ordinal})", MissingGPU);
         Kind = kind;
         Ordinal = ordinal;
     }
 
     /// <summary>The host CPU, which every build has.</summary>
-    public static Device Cpu => default;
+    public static Device CPU => default;
 
     /// <summary>How many devices of <paramref name="kind"/> the process sees: one CPU, or the GPUs its runtime counts,
     /// zero without one.</summary>
     /// <exception cref="StatusException">When the runtime can't be queried.</exception>
-    public static ulong Count(DeviceKind kind) {
+    public static ulong CountDevices(DeviceKind kind) {
         nuint count = 1;
         (string function, int status) = kind switch {
-            DeviceKind.Cpu => ("", 0),
-            DeviceKind.Cuda => ("sz_count_devices_cuda", Native.sz_count_devices_cuda(&count)),
-            DeviceKind.Rocm => ("sz_count_devices_rocm", Native.sz_count_devices_rocm(&count)),
+            DeviceKind.CPU => ("", 0),
+            DeviceKind.CUDA => ("sz_count_devices_cuda", Native.sz_count_devices_cuda(&count)),
+            DeviceKind.ROCm => ("sz_count_devices_rocm", Native.sz_count_devices_rocm(&count)),
             DeviceKind.Metal => ("sz_count_devices_metal", Native.sz_count_devices_metal(&count)),
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
-        if (status == MissingGpu) return 0;
+        if (status == MissingGPU) return 0;
         Sz.Check(function, status);
         return count;
     }
@@ -753,9 +754,9 @@ public readonly unsafe record struct Device {
             ulong mask = 0;
             nuint device = (nuint)Ordinal;
             switch (Kind) {
-                case DeviceKind.Cpu: Sz.Check("sz_capabilities_detected_cpu", Native.sz_capabilities_detected_cpu(&mask)); break;
-                case DeviceKind.Cuda: Sz.Check("sz_capabilities_detected_cuda", Native.sz_capabilities_detected_cuda(device, &mask)); break;
-                case DeviceKind.Rocm: Sz.Check("sz_capabilities_detected_rocm", Native.sz_capabilities_detected_rocm(device, &mask)); break;
+                case DeviceKind.CPU: Sz.Check("sz_capabilities_detected_cpu", Native.sz_capabilities_detected_cpu(&mask)); break;
+                case DeviceKind.CUDA: Sz.Check("sz_capabilities_detected_cuda", Native.sz_capabilities_detected_cuda(device, &mask)); break;
+                case DeviceKind.ROCm: Sz.Check("sz_capabilities_detected_rocm", Native.sz_capabilities_detected_rocm(device, &mask)); break;
                 case DeviceKind.Metal: Sz.Check("sz_capabilities_detected_metal", Native.sz_capabilities_detected_metal(device, &mask)); break;
             }
             return mask;
@@ -769,9 +770,9 @@ public readonly unsafe record struct Device {
             ulong mask = 0;
             nuint device = (nuint)Ordinal;
             switch (Kind) {
-                case DeviceKind.Cpu: Sz.Check("sz_capabilities_compiled_cpu", Native.sz_capabilities_compiled_cpu(&mask)); break;
-                case DeviceKind.Cuda: Sz.Check("sz_capabilities_compiled_cuda", Native.sz_capabilities_compiled_cuda(device, &mask)); break;
-                case DeviceKind.Rocm: Sz.Check("sz_capabilities_compiled_rocm", Native.sz_capabilities_compiled_rocm(device, &mask)); break;
+                case DeviceKind.CPU: Sz.Check("sz_capabilities_compiled_cpu", Native.sz_capabilities_compiled_cpu(&mask)); break;
+                case DeviceKind.CUDA: Sz.Check("sz_capabilities_compiled_cuda", Native.sz_capabilities_compiled_cuda(device, &mask)); break;
+                case DeviceKind.ROCm: Sz.Check("sz_capabilities_compiled_rocm", Native.sz_capabilities_compiled_rocm(device, &mask)); break;
                 case DeviceKind.Metal: Sz.Check("sz_capabilities_compiled_metal", Native.sz_capabilities_compiled_metal(device, &mask)); break;
             }
             return mask;
@@ -786,9 +787,9 @@ public readonly unsafe record struct Device {
             ulong mask = 0;
             nuint device = (nuint)Ordinal;
             switch (Kind) {
-                case DeviceKind.Cpu: Sz.Check("sz_capabilities_enabled_cpu", Native.sz_capabilities_enabled_cpu(&mask)); break;
-                case DeviceKind.Cuda: Sz.Check("sz_capabilities_enabled_cuda", Native.sz_capabilities_enabled_cuda(device, &mask)); break;
-                case DeviceKind.Rocm: Sz.Check("sz_capabilities_enabled_rocm", Native.sz_capabilities_enabled_rocm(device, &mask)); break;
+                case DeviceKind.CPU: Sz.Check("sz_capabilities_enabled_cpu", Native.sz_capabilities_enabled_cpu(&mask)); break;
+                case DeviceKind.CUDA: Sz.Check("sz_capabilities_enabled_cuda", Native.sz_capabilities_enabled_cuda(device, &mask)); break;
+                case DeviceKind.ROCm: Sz.Check("sz_capabilities_enabled_rocm", Native.sz_capabilities_enabled_rocm(device, &mask)); break;
                 case DeviceKind.Metal: Sz.Check("sz_capabilities_enabled_metal", Native.sz_capabilities_enabled_metal(device, &mask)); break;
             }
             return mask;
@@ -799,7 +800,7 @@ public readonly unsafe record struct Device {
     /// <see cref="CapabilitiesEnabled"/>; call it once on every thread that runs them.</summary>
     /// <exception cref="MissingKernelException">On a GPU, which has no thread state to configure.</exception>
     public void ConfigureThread(ulong capabilities) {
-        if (Kind != DeviceKind.Cpu) throw new MissingKernelException($"ConfigureThread on {this}");
+        if (Kind != DeviceKind.CPU) throw new MissingKernelException($"ConfigureThread on {this}");
         Sz.Check("sz_configure_thread_cpu", Native.sz_configure_thread_cpu(capabilities));
     }
 }
@@ -816,7 +817,7 @@ internal struct IntBuf64 {
     private int _element0;
 }
 
-/// <summary>Allocation-free <c>foreach</c> source over UTF-8 codepoints. See <see cref="Sz.EnumerateRunes"/>.</summary>
+/// <summary>Allocation-free <c>foreach</c> source over UTF-8 codepoints. See <see cref="Sz.UTF8Runes"/>.</summary>
 public readonly ref struct RuneEnumerable {
     private readonly ReadOnlySpan<byte> _text;
 
@@ -844,7 +845,7 @@ public ref struct RuneEnumerator {
     public bool MoveNext() {
         if (_index == _count) {
             if (_rest.IsEmpty) return false;
-            _count = Sz.Decode(_rest, _runes[..], out long consumed);
+            _count = Sz.UTF8Decode(_rest, _runes[..], out long consumed);
             _rest = _rest[(int)consumed..];
             _index = 0;
         }
@@ -853,7 +854,7 @@ public ref struct RuneEnumerator {
     }
 }
 
-/// <summary>Allocation-free <c>foreach</c> source over UTF-8 segments. See <see cref="Sz.EnumerateWords"/>.</summary>
+/// <summary>Allocation-free <c>foreach</c> source over UTF-8 segments. See <see cref="Sz.UTF8Wordbreaks"/>.</summary>
 public readonly ref struct SegmentEnumerable {
     private readonly ReadOnlySpan<byte> _text;
     private readonly Sz.SegmentKind _kind;
@@ -1002,15 +1003,15 @@ public ref struct SplitEnumerator {
 
     private long Find(ReadOnlySpan<byte> rest) =>
         _separator.IsEmpty
-            ? _reverse ? Sz.LastIndexOfAny(rest, ref _byteset) : Sz.IndexOfAny(rest, ref _byteset)
-            : _reverse ? Sz.LastIndexOf(rest, _separator) : Sz.IndexOf(rest, _separator);
+            ? _reverse ? Sz.RFindByteset(rest, ref _byteset) : Sz.FindByteset(rest, ref _byteset)
+            : _reverse ? Sz.RFind(rest, _separator) : Sz.Find(rest, _separator);
 
     /// <summary>Returns a copy of this enumerator, so it can be used directly in
     /// <c>foreach</c>.</summary>
     public SplitEnumerator GetEnumerator() => this;
 }
 
-/// <summary>Allocation-free <c>foreach</c> source over match offsets. See <see cref="Sz.EnumerateMatches"/>.</summary>
+/// <summary>Allocation-free <c>foreach</c> source over match offsets. See <see cref="Sz.Matches"/>.</summary>
 public readonly ref struct MatchEnumerable {
     private readonly ReadOnlySpan<byte> _haystack;
     private readonly ReadOnlySpan<byte> _needle;
@@ -1049,7 +1050,7 @@ public ref struct MatchEnumerator {
     /// more.</summary>
     public bool MoveNext() {
         if (_cursor > _haystack.Length) return false;
-        long found = Sz.IndexOf(_haystack[(int)_cursor..], _needle);
+        long found = Sz.Find(_haystack[(int)_cursor..], _needle);
         if (found < 0) {
             _cursor = _haystack.Length + 1;
             return false;
@@ -1071,7 +1072,7 @@ public enum SplitParts {
     Both,
 }
 
-/// <summary>Allocation-free <c>foreach</c> source over separator-token splits. See <see cref="Sz.SplitWhitespaces"/>.</summary>
+/// <summary>Allocation-free <c>foreach</c> source over separator-token splits. See <see cref="Sz.UTF8SplitWhitespaces"/>.</summary>
 public readonly ref struct TokenSplitEnumerable {
     private readonly ReadOnlySpan<byte> _text;
     private readonly Sz.TokenKind _kind;
@@ -1173,90 +1174,90 @@ public readonly ref struct Partition {
 
 /// <summary>One case-insensitive match: its byte offset and matched length (folding may make the latter
 /// differ from the needle length).</summary>
-public readonly struct UncasedMatch {
+public readonly struct UTF8UncasedMatch {
     /// <summary>Byte offset of the match in the haystack.</summary>
     public readonly long Offset;
     /// <summary>Matched length in bytes, which may differ from the needle length.</summary>
     public readonly long Length;
 
     /// <summary>Creates a match from a byte offset and a matched length.</summary>
-    public UncasedMatch(long offset, long length) {
+    public UTF8UncasedMatch(long offset, long length) {
         Offset = offset;
         Length = length;
     }
 }
 
-/// <summary>Allocation-free <c>foreach</c> source over uncased matches. See <see cref="Sz.EnumerateUncasedMatches"/>.</summary>
-public readonly ref struct UncasedMatchEnumerable {
+/// <summary>Allocation-free <c>foreach</c> source over uncased matches. See <see cref="Sz.UTF8UncasedMatches"/>.</summary>
+public readonly ref struct UTF8UncasedMatchEnumerable {
     private readonly ReadOnlySpan<byte> _haystack;
     private readonly ReadOnlySpan<byte> _needle;
     private readonly bool _overlapping;
 
-    internal UncasedMatchEnumerable(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> needle, bool overlapping) {
+    internal UTF8UncasedMatchEnumerable(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> needle, bool overlapping) {
         _haystack = haystack;
         _needle = needle;
         _overlapping = overlapping;
     }
 
     /// <summary>Report overlapping matches (advance by one byte) instead of skipping past each match.</summary>
-    public UncasedMatchEnumerable Overlapping() => new(_haystack, _needle, true);
+    public UTF8UncasedMatchEnumerable Overlapping() => new(_haystack, _needle, true);
 
     /// <summary>Returns an enumerator over the uncased matches.</summary>
-    public UncasedMatchEnumerator GetEnumerator() => new(_haystack, _needle, _overlapping);
+    public UTF8UncasedMatchEnumerator GetEnumerator() => new(_haystack, _needle, _overlapping);
 }
 
-/// <summary>Ref-struct enumerator yielding the <see cref="UncasedMatch"/>es of a needle prepared
+/// <summary>Ref-struct enumerator yielding the <see cref="UTF8UncasedMatch"/>es of a needle prepared
 /// once.</summary>
-public unsafe ref struct UncasedMatchEnumerator {
+public unsafe ref struct UTF8UncasedMatchEnumerator {
     private readonly ReadOnlySpan<byte> _haystack;
     private readonly ReadOnlySpan<byte> _needle;
     private readonly bool _overlapping;
-    private SzUtf8UncasedNeedle _prepared;
+    private SzUTF8UncasedNeedle _prepared;
     private long _cursor; // past the end once exhausted
 
-    internal UncasedMatchEnumerator(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> needle, bool overlapping) {
+    internal UTF8UncasedMatchEnumerator(ReadOnlySpan<byte> haystack, ReadOnlySpan<byte> needle, bool overlapping) {
         _haystack = haystack;
         _needle = needle;
         _overlapping = overlapping;
         fixed (byte* n = needle)
-        fixed (SzUtf8UncasedNeedle* prepared = &_prepared)
+        fixed (SzUTF8UncasedNeedle* prepared = &_prepared)
             Sz.Check("sz_utf8_uncased_needle_init_best", Native.sz_utf8_uncased_needle_init_best(
-                (nint)n, (nuint)needle.Length, prepared, Sz.Cpus, nint.Zero));
+                (nint)n, (nuint)needle.Length, prepared, Sz.CPUs, nint.Zero));
     }
 
     /// <summary>The current uncased match.</summary>
-    public UncasedMatch Current { get; private set; }
+    public UTF8UncasedMatch Current { get; private set; }
 
     /// <summary>Advances to the next uncased match, or returns false once the haystack has no
     /// more.</summary>
     public bool MoveNext() {
         if (_cursor > _haystack.Length) return false;
         fixed (byte* needle = _needle)
-        fixed (SzUtf8UncasedNeedle* prepared = &_prepared) {
+        fixed (SzUTF8UncasedNeedle* prepared = &_prepared) {
             prepared->Start = (nint)needle; // the GC may have moved the needle since `prepare`
-            long found = Sz.UncasedSearch(_haystack[(int)_cursor..], prepared, out long length);
+            long found = Sz.UTF8UncasedSearch(_haystack[(int)_cursor..], prepared, out long length);
             if (found < 0) {
                 _cursor = _haystack.Length + 1;
                 return false;
             }
             long offset = _cursor + found;
-            Current = new UncasedMatch(offset, length);
+            Current = new UTF8UncasedMatch(offset, length);
             // Overlapping and empty matches step a codepoint, keeping to rune boundaries.
             _cursor = offset + (length != 0 && !_overlapping
                 ? length
                 : offset < _haystack.Length
-                    ? Math.Min(Utf8LeadWidth(_haystack[(int)offset]), _haystack.Length - offset)
+                    ? Math.Min(UTF8LeadWidth(_haystack[(int)offset]), _haystack.Length - offset)
                     : 1);
             return true;
         }
     }
 
-    private static int Utf8LeadWidth(byte lead) =>
+    private static int UTF8LeadWidth(byte lead) =>
         (lead & 0x80) == 0 ? 1 : (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : (lead & 0xF8) == 0xF0 ? 4 : 1;
 
     /// <summary>Returns a copy of this enumerator, so it can be used directly in
     /// <c>foreach</c>.</summary>
-    public UncasedMatchEnumerator GetEnumerator() => this;
+    public UTF8UncasedMatchEnumerator GetEnumerator() => this;
 }
 
 /// <summary>A native call returned a non-success <c>sz_status_t</c>, kept in <see cref="Status"/>.</summary>
@@ -1311,7 +1312,7 @@ public unsafe struct Byteset {
     public void Add(byte value) => _w[value >> 6] |= 1UL << (value & 63);
 
     /// <summary>Adds every byte of <paramref name="values"/> to the set.</summary>
-    public void AddRange(ReadOnlySpan<byte> values) {
+    public void Add(ReadOnlySpan<byte> values) {
         foreach (byte v in values) Add(v);
     }
 
@@ -1327,7 +1328,7 @@ public unsafe struct Byteset {
     /// <summary>Creates a set holding every byte of <paramref name="values"/>.</summary>
     public static Byteset FromBytes(ReadOnlySpan<byte> values) {
         Byteset s = default;
-        s.AddRange(values);
+        s.Add(values);
         return s;
     }
 }
@@ -1342,7 +1343,7 @@ public sealed unsafe class Hasher : IDisposable {
     /// name="seed"/>.</summary>
     public Hasher(ulong seed = 0) {
         _state = NativeMemory.AlignedAlloc(256, 64);
-        Sz.Check("sz_hash_state_init_best", Native.sz_hash_state_init_best((nint)_state, seed, Sz.Cpus, nint.Zero));
+        Sz.Check("sz_hash_state_init_best", Native.sz_hash_state_init_best((nint)_state, seed, Sz.CPUs, nint.Zero));
     }
 
     /// <summary>Feeds <paramref name="data"/> into the hash. Throws <see
@@ -1351,7 +1352,7 @@ public sealed unsafe class Hasher : IDisposable {
         if (_state == null) throw new ObjectDisposedException(nameof(Hasher));
         fixed (byte* p = data)
             Sz.Check("sz_hash_state_update_best", Native.sz_hash_state_update_best(
-                (nint)_state, (nint)p, (nuint)data.Length, Sz.Cpus, nint.Zero));
+                (nint)_state, (nint)p, (nuint)data.Length, Sz.CPUs, nint.Zero));
         GC.KeepAlive(this);
     }
 
@@ -1359,7 +1360,7 @@ public sealed unsafe class Hasher : IDisposable {
     public ulong Digest() {
         if (_state == null) throw new ObjectDisposedException(nameof(Hasher));
         ulong hash;
-        Sz.Check("sz_hash_state_digest_best", Native.sz_hash_state_digest_best((nint)_state, &hash, Sz.Cpus, nint.Zero));
+        Sz.Check("sz_hash_state_digest_best", Native.sz_hash_state_digest_best((nint)_state, &hash, Sz.CPUs, nint.Zero));
         GC.KeepAlive(this);
         return hash;
     }
@@ -1375,23 +1376,23 @@ public sealed unsafe class Hasher : IDisposable {
 /// <summary>A case-folding search needle, prepared once to search many haystacks from any
 /// thread.</summary>
 /// <remarks>Fills a gap: no .NET caseless UTF-8 search. Dispose to free the native copy.</remarks>
-public sealed unsafe class UncasedNeedle : IDisposable {
-    private SzUtf8UncasedNeedle* _needle; // followed by the copy of the needle bytes it points into
+public sealed unsafe class UTF8UncasedNeedle : IDisposable {
+    private SzUTF8UncasedNeedle* _needle; // followed by the copy of the needle bytes it points into
 
     /// <summary>Copies <paramref name="needle"/> into native memory and prepares it for caseless
     /// search.</summary>
-    public UncasedNeedle(ReadOnlySpan<byte> needle) {
-        _needle = (SzUtf8UncasedNeedle*)NativeMemory.Alloc((nuint)(sizeof(SzUtf8UncasedNeedle) + needle.Length));
+    public UTF8UncasedNeedle(ReadOnlySpan<byte> needle) {
+        _needle = (SzUTF8UncasedNeedle*)NativeMemory.Alloc((nuint)(sizeof(SzUTF8UncasedNeedle) + needle.Length));
         byte* bytes = (byte*)(_needle + 1);
         needle.CopyTo(new Span<byte>(bytes, needle.Length));
         Sz.Check("sz_utf8_uncased_needle_init_best", Native.sz_utf8_uncased_needle_init_best(
-            (nint)bytes, (nuint)needle.Length, _needle, Sz.Cpus, nint.Zero));
+            (nint)bytes, (nuint)needle.Length, _needle, Sz.CPUs, nint.Zero));
     }
 
     /// <summary>First byte offset of this needle in <paramref name="haystack"/> (caseless), or -1.</summary>
-    public long IndexIn(ReadOnlySpan<byte> haystack, out long matchedLength) {
-        if (_needle == null) throw new ObjectDisposedException(nameof(UncasedNeedle));
-        long offset = Sz.UncasedSearch(haystack, _needle, out matchedLength);
+    public long SearchIn(ReadOnlySpan<byte> haystack, out long matchLength) {
+        if (_needle == null) throw new ObjectDisposedException(nameof(UTF8UncasedNeedle));
+        long offset = Sz.UTF8UncasedSearch(haystack, _needle, out matchLength);
         GC.KeepAlive(this);
         return offset;
     }
@@ -1401,13 +1402,13 @@ public sealed unsafe class UncasedNeedle : IDisposable {
         if (_needle != null) { NativeMemory.Free(_needle); _needle = null; }
     }
 
-    ~UncasedNeedle() => Dispose();
+    ~UTF8UncasedNeedle() => Dispose();
 }
 
 /// <summary>Mirrors C <c>sz_utf8_uncased_needle_t</c>, whose analysis doesn't depend on where
 /// <see cref="Start"/> points.</summary>
 [StructLayout(LayoutKind.Sequential)]
-internal unsafe struct SzUtf8UncasedNeedle {
+internal unsafe struct SzUTF8UncasedNeedle {
     public nint Start;
     public nuint Length;
     public nuint OffsetInUnfolded;
@@ -1421,33 +1422,33 @@ internal unsafe struct SzUtf8UncasedNeedle {
 
 /// <summary>Incremental SHA-256. Dispose to free the native state.</summary>
 /// <remarks>Equivalent to <see cref="System.Security.Cryptography.IncrementalHash"/> with SHA-256,
-/// SIMD-accelerated. One-shot: <see cref="HashData"/>.</remarks>
-public sealed unsafe class Sha256 : IDisposable {
+/// SIMD-accelerated. One-shot: <see cref="Hash"/>.</remarks>
+public sealed unsafe class SHA256 : IDisposable {
     private void* _state; // sz_sha256_state_t is 112 bytes
 
-    public Sha256() {
+    public SHA256() {
         _state = NativeMemory.AlignedAlloc(128, 64);
-        Sz.Check("sz_sha256_state_init_best", Native.sz_sha256_state_init_best((nint)_state, Sz.Cpus, nint.Zero));
+        Sz.Check("sz_sha256_state_init_best", Native.sz_sha256_state_init_best((nint)_state, Sz.CPUs, nint.Zero));
     }
 
     /// <summary>Feeds <paramref name="data"/> into the hash. Throws <see
     /// cref="ObjectDisposedException"/> after disposal.</summary>
     public void Update(ReadOnlySpan<byte> data) {
-        if (_state == null) throw new ObjectDisposedException(nameof(Sha256));
+        if (_state == null) throw new ObjectDisposedException(nameof(SHA256));
         fixed (byte* p = data)
             Sz.Check("sz_sha256_state_update_best", Native.sz_sha256_state_update_best(
-                (nint)_state, (nint)p, (nuint)data.Length, Sz.Cpus, nint.Zero));
+                (nint)_state, (nint)p, (nuint)data.Length, Sz.CPUs, nint.Zero));
         GC.KeepAlive(this);
     }
 
     /// <summary>Writes the 32-byte digest into <paramref name="destination"/> (must be ≥ 32 bytes;
     /// non-mutating, may be called repeatedly). Allocation-free.</summary>
     public void Digest(Span<byte> destination) {
-        if (_state == null) throw new ObjectDisposedException(nameof(Sha256));
+        if (_state == null) throw new ObjectDisposedException(nameof(SHA256));
         if (destination.Length < 32) throw new ArgumentException("destination must hold at least 32 bytes", nameof(destination));
         fixed (byte* o = destination)
             Sz.Check("sz_sha256_state_digest_best", Native.sz_sha256_state_digest_best(
-                (nint)_state, (nint)o, Sz.Cpus, nint.Zero));
+                (nint)_state, (nint)o, Sz.CPUs, nint.Zero));
         GC.KeepAlive(this);
     }
 
@@ -1460,8 +1461,8 @@ public sealed unsafe class Sha256 : IDisposable {
 
     /// <summary>One-shot SHA-256 of <paramref name="data"/> → 32-byte digest.</summary>
     /// <remarks>Equivalent to <see cref="System.Security.Cryptography.SHA256.HashData(System.ReadOnlySpan{byte})"/>.</remarks>
-    public static byte[] HashData(ReadOnlySpan<byte> data) {
-        using var h = new Sha256();
+    public static byte[] Hash(ReadOnlySpan<byte> data) {
+        using var h = new SHA256();
         h.Update(data);
         return h.Digest();
     }
@@ -1471,7 +1472,7 @@ public sealed unsafe class Sha256 : IDisposable {
         if (_state != null) { NativeMemory.AlignedFree(_state); _state = null; }
     }
 
-    ~Sha256() => Dispose();
+    ~SHA256() => Dispose();
 }
 
 /// <summary>P/Invoke entry points and native-library resolution.</summary>
@@ -1589,8 +1590,8 @@ internal static unsafe partial class Native {
 
     #region UTF-8 Case Folding and Uncased
     [LibraryImport(Lib)] internal static partial int sz_utf8_uncased_fold_best(nint src, nuint len, nint dst, nuint* written, ulong caps, nint stream);
-    [LibraryImport(Lib)] internal static partial int sz_utf8_uncased_needle_init_best(nint needle, nuint nLen, SzUtf8UncasedNeedle* prepared, ulong caps, nint stream);
-    [LibraryImport(Lib)] internal static partial int sz_utf8_uncased_search_best(nint hay, nuint hLen, SzUtf8UncasedNeedle* needle, nint* match, nuint* matchedLen, ulong caps, nint stream);
+    [LibraryImport(Lib)] internal static partial int sz_utf8_uncased_needle_init_best(nint needle, nuint nLen, SzUTF8UncasedNeedle* prepared, ulong caps, nint stream);
+    [LibraryImport(Lib)] internal static partial int sz_utf8_uncased_search_best(nint hay, nuint hLen, SzUTF8UncasedNeedle* needle, nint* match, nuint* matchLen, ulong caps, nint stream);
     [LibraryImport(Lib)] internal static partial int sz_utf8_uncased_order_best(nint a, nuint aLen, nint b, nuint bLen, int* ordering, ulong caps, nint stream);
 
     #endregion

@@ -52,7 +52,7 @@ unsafe extern "C" {
         workspace_bytes: sz_size_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
-    fn sz_subdocuments_find(
+    fn sz_subdocuments_search(
         engine: *const SubdocumentsEngine,
         documents: *const sz_strings_view_t,
         matches: *mut Match,
@@ -113,7 +113,7 @@ pub enum SubdocumentsFormat {
 /// let (mut matches, mut offsets) = ([Match::default(); 4], [0usize; 2]);
 /// let (mut malformed_index, mut overflow) = (0usize, 0usize);
 /// cpu.scope(|scope| {
-///     engine.find(documents, &mut matches, &mut offsets, &mut malformed_index, &mut overflow, &mut workspace, scope)
+///     engine.search(documents, &mut matches, &mut offsets, &mut malformed_index, &mut overflow, &mut workspace, scope)
 /// })
 /// .unwrap();
 /// assert_eq!((offsets[1], malformed_index, overflow), (1, 1, 0));
@@ -310,7 +310,7 @@ impl<V: Vendor> SubdocumentsEngine<V> {
     /// or not the matches fit, which is what sizes the next call; an empty `matches` makes the call
     /// a pure size query. `malformed_index`, `overflow` and `workspace` are as
     /// [`SubdocumentsEngine::counts`] takes them.
-    pub fn find<'scope>(
+    pub fn search<'scope>(
         &'scope self,
         documents: StringsView<'scope>,
         matches: &'scope mut [Match],
@@ -328,7 +328,7 @@ impl<V: Vendor> SubdocumentsEngine<V> {
         let output = optional_mut_ptr(matches);
         let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         unsafe {
-            sz_subdocuments_find(
+            sz_subdocuments_search(
                 (self as *const Self).cast(),
                 &documents.view,
                 output,

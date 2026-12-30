@@ -156,7 +156,7 @@ enum {
 typedef enum sz_regex_verb_metal_t {
 
     /** Matches and their boundaries, into the matches and their offsets. */
-    sz_regex_finding_metal_k = 0,
+    sz_regex_searching_metal_k = 0,
 
     /** Each haystack's count, into the counts. */
     sz_regex_counting_metal_k = 1,
@@ -1465,10 +1465,10 @@ STRINGZILLA_API sz_status_t sz_regex_counts_metal(sz_regex_engine_t const *engin
     return sz_metal_commit_(&call, status);
 }
 
-STRINGZILLA_API sz_status_t sz_regex_find_metal(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                                sz_match_t *matches, sz_size_t matches_capacity,
-                                                sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
-                                                sz_size_t workspace_bytes, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_regex_search_metal(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                  sz_match_t *matches, sz_size_t matches_capacity,
+                                                  sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+                                                  sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_regex_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_regex_arguments_metal_t arguments;
@@ -1478,7 +1478,7 @@ STRINGZILLA_API sz_status_t sz_regex_find_metal(sz_regex_engine_t const *engine,
         status = sz_regex_workspace_check_metal_(engine, haystacks, overflow, workspace, workspace_bytes, buffers,
                                                  &call);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
-    sz_regex_round_init_metal_(&arguments, engine, haystacks, sz_regex_finding_metal_k);
+    sz_regex_round_init_metal_(&arguments, engine, haystacks, sz_regex_searching_metal_k);
     if (!haystacks->count) return sz_metal_commit_(&call, sz_regex_empty_metal_(&arguments, buffers, &call));
     if (haystacks->layout == sz_strings_accessor_k || !sz_regex_resident_metal_(engine, haystacks, buffers, &call) ||
         !sz_metal_resolve_call_(&call, matches_offsets,

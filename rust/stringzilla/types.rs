@@ -68,7 +68,7 @@ pub enum Status {
     /// `sz_bad_alloc_k`: a memory allocation failed.
     BadAlloc = -10,
     /// `sz_invalid_utf8_k`: an input that must be UTF-8 is not.
-    InvalidUtf8 = -12,
+    InvalidUTF8 = -12,
     /// `sz_contains_duplicates_k`: a collection of unique elements holds duplicates.
     ContainsDuplicates = -13,
     /// `sz_overflow_risk_k`: an input is too large for the integer types the algorithm counts in.
@@ -76,7 +76,7 @@ pub enum Status {
     /// `sz_unexpected_dimensions_k`: input and output sizes contradict each other.
     UnexpectedDimensions = -15,
     /// `sz_missing_gpu_k`: no GPU device answers, so nothing can be prepared or scheduled on one.
-    MissingGpu = -16,
+    MissingGPU = -16,
     /// `sz_device_code_mismatch_k`: no kernel for the call, like a device engine handed to a host
     /// verb or the reverse, no GPU runtime compiled in, or a launch the device refused.
     DeviceCodeMismatch = -17,
@@ -107,11 +107,11 @@ impl Status {
     /// Every variant C defines, which a raw code is matched against.
     const LISTED: [Status; 15] = [
         Status::BadAlloc,
-        Status::InvalidUtf8,
+        Status::InvalidUTF8,
         Status::ContainsDuplicates,
         Status::OverflowRisk,
         Status::UnexpectedDimensions,
-        Status::MissingGpu,
+        Status::MissingGPU,
         Status::DeviceCodeMismatch,
         Status::DeviceMemoryMismatch,
         Status::MissingKernel,
@@ -208,16 +208,16 @@ impl StatusCode for sz_status_t {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NormalForm {
     /// Canonical Decomposition. Decomposes precomposed characters into base + combining marks.
-    Nfd = 0,
+    NFD = 0,
     /// Canonical Decomposition followed by Canonical Composition. The most common Unicode form.
-    Nfc = 1,
+    NFC = 1,
     /// Compatibility Decomposition. Decomposes ligatures and compatibility characters.
-    Nfkd = 2,
+    NFKD = 2,
     /// Compatibility Decomposition followed by Canonical Composition.
-    Nfkc = 3,
+    NFKC = 3,
     /// NFKC with full case folding and without default-ignorable codepoints, the Unicode
     /// `toNFKC_Casefold` that caseless identifiers and search keys are matched on.
-    NfkcCasefold = 4,
+    NFKCCasefold = 4,
 }
 
 /// A set of byte values, held as a 256-bit mask.
@@ -411,31 +411,31 @@ pub enum Capability {
     /// Intel AVX-512 VBMI2 + VAES.
     IceLake = 1 << 5,
     /// Arm NEON.
-    Neon = 1 << 6,
+    NEON = 1 << 6,
     /// Arm NEON + AES.
-    NeonAes = 1 << 7,
+    NEONAES = 1 << 7,
     /// Arm NEON + SHA-256.
-    NeonSha = 1 << 8,
+    NEONSHA = 1 << 8,
     /// Arm SVE.
-    Sve = 1 << 9,
+    SVE = 1 << 9,
     /// Arm SVE2.
-    Sve2 = 1 << 10,
+    SVE2 = 1 << 10,
     /// Arm SVE2 + AES.
-    Sve2Aes = 1 << 11,
+    SVE2AES = 1 << 11,
     /// RISC-V Vector.
-    Rvv = 1 << 12,
+    RVV = 1 << 12,
     /// RISC-V Vector Crypto.
-    RvvCrypto = 1 << 13,
+    RVVCrypto = 1 << 13,
     /// WASM SIMD128.
     V128 = 1 << 14,
     /// WASM Relaxed SIMD.
     V128Relaxed = 1 << 15,
     /// LoongArch LASX 256-bit SIMD.
-    LoongsonAsx = 1 << 16,
+    LoongsonASX = 1 << 16,
     /// Power VSX 128-bit SIMD.
-    PowerVsx = 1 << 17,
+    PowerVSX = 1 << 17,
     /// NVIDIA: every CUDA device.
-    Cuda = 1 << 48,
+    CUDA = 1 << 48,
     /// NVIDIA: warp reductions and asynchronous shared-memory copies, from compute capability 8.0.
     Ampere = 1 << 49,
     /// NVIDIA: clusters, from compute capability 9.0.
@@ -443,13 +443,13 @@ pub enum Capability {
     /// NVIDIA: cluster launch control, from compute capability 10.0.
     Blackwell = 1 << 52,
     /// AMD: every ROCm device.
-    Rocm = 1 << 56,
+    ROCm = 1 << 56,
     /// AMD: DPP wavefront shifts, on gfx942.
-    Cdna3 = 1 << 57,
-    /// AMD: the DPP wavefront shifts of `Cdna3`, on gfx950.
-    Cdna4 = 1 << 58,
+    CDNA3 = 1 << 57,
+    /// AMD: the DPP wavefront shifts of `CDNA3`, on gfx950.
+    CDNA4 = 1 << 58,
     /// AMD: DPP row shifts bridged by `v_permlanex16`, on gfx1250 and gfx1251.
-    Cdna5 = 1 << 59,
+    CDNA5 = 1 << 59,
     /// Apple: every Metal device.
     Metal = 1 << 60,
 }
@@ -462,26 +462,26 @@ const CAPABILITIES: [Capability; 27] = [
     Capability::Haswell,
     Capability::Skylake,
     Capability::IceLake,
-    Capability::Neon,
-    Capability::NeonAes,
-    Capability::NeonSha,
-    Capability::Sve,
-    Capability::Sve2,
-    Capability::Sve2Aes,
-    Capability::Rvv,
-    Capability::RvvCrypto,
+    Capability::NEON,
+    Capability::NEONAES,
+    Capability::NEONSHA,
+    Capability::SVE,
+    Capability::SVE2,
+    Capability::SVE2AES,
+    Capability::RVV,
+    Capability::RVVCrypto,
     Capability::V128,
     Capability::V128Relaxed,
-    Capability::LoongsonAsx,
-    Capability::PowerVsx,
-    Capability::Cuda,
+    Capability::LoongsonASX,
+    Capability::PowerVSX,
+    Capability::CUDA,
     Capability::Ampere,
     Capability::Hopper,
     Capability::Blackwell,
-    Capability::Rocm,
-    Capability::Cdna3,
-    Capability::Cdna4,
-    Capability::Cdna5,
+    Capability::ROCm,
+    Capability::CDNA3,
+    Capability::CDNA4,
+    Capability::CDNA5,
     Capability::Metal,
 ];
 
@@ -513,18 +513,18 @@ impl Capabilities {
     pub const ANY: Self = Capabilities(sz_capability_t::MAX);
 
     /// Every CPU capability, the bits below the first GPU vendor's, C's `sz_cap_cpus_k`.
-    pub const CPUS: Self = Capabilities(Capability::Cuda as sz_capability_t - 1);
+    pub const CPUS: Self = Capabilities(Capability::CUDA as sz_capability_t - 1);
 
     /// Every GPU capability, which the CPU never detects or enables, C's `sz_cap_gpus_k`.
     pub const GPUS: Self = Capabilities(
-        Capability::Cuda as sz_capability_t
+        Capability::CUDA as sz_capability_t
             | Capability::Ampere as sz_capability_t
             | Capability::Hopper as sz_capability_t
             | Capability::Blackwell as sz_capability_t
-            | Capability::Rocm as sz_capability_t
-            | Capability::Cdna3 as sz_capability_t
-            | Capability::Cdna4 as sz_capability_t
-            | Capability::Cdna5 as sz_capability_t
+            | Capability::ROCm as sz_capability_t
+            | Capability::CDNA3 as sz_capability_t
+            | Capability::CDNA4 as sz_capability_t
+            | Capability::CDNA5 as sz_capability_t
             | Capability::Metal as sz_capability_t,
     );
 
@@ -591,13 +591,13 @@ impl Capabilities {
         let mut count: sz_size_t = 0;
         // C reports an empty runtime as `sz_missing_gpu_k`, which for a count means zero.
         match unsafe { sz_count_devices_cuda(&mut count) }.check() {
-            Err(Error { status: Status::MissingGpu, .. }) => Ok(0),
+            Err(Error { status: Status::MissingGPU, .. }) => Ok(0),
             result => result.map(|()| count),
         }
     }
 
     /// Capabilities CUDA device `ordinal` supports, as its runtime numbers them, whether or not
-    /// their kernels were compiled in; fails with [`Status::MissingGpu`] past the last device.
+    /// their kernels were compiled in; fails with [`Status::MissingGPU`] past the last device.
     pub fn detected_cuda(ordinal: usize) -> Result<Self> {
         let mut capabilities: sz_capability_t = 0;
         unsafe { sz_capabilities_detected_cuda(ordinal, &mut capabilities) }.check()?;
@@ -605,7 +605,7 @@ impl Capabilities {
     }
 
     /// CUDA capabilities whose kernels this binary holds code for that device `ordinal` runs,
-    /// whether or not it supports them; fails with [`Status::MissingGpu`] past the last device.
+    /// whether or not it supports them; fails with [`Status::MissingGPU`] past the last device.
     pub fn compiled_cuda(ordinal: usize) -> Result<Self> {
         let mut capabilities: sz_capability_t = 0;
         unsafe { sz_capabilities_compiled_cuda(ordinal, &mut capabilities) }.check()?;
@@ -624,7 +624,7 @@ impl Capabilities {
     pub fn count_devices_rocm() -> Result<usize> {
         let mut count: sz_size_t = 0;
         match unsafe { sz_count_devices_rocm(&mut count) }.check() {
-            Err(Error { status: Status::MissingGpu, .. }) => Ok(0),
+            Err(Error { status: Status::MissingGPU, .. }) => Ok(0),
             result => result.map(|()| count),
         }
     }
@@ -654,7 +654,7 @@ impl Capabilities {
     pub fn count_devices_metal() -> Result<usize> {
         let mut count: sz_size_t = 0;
         match unsafe { sz_count_devices_metal(&mut count) }.check() {
-            Err(Error { status: Status::MissingGpu, .. }) => Ok(0),
+            Err(Error { status: Status::MissingGPU, .. }) => Ok(0),
             result => result.map(|()| count),
         }
     }
@@ -783,7 +783,7 @@ mod vendors {
     /// let (cpu, stream) = (CPUStream::default(), CUDAStream::new(0)?);
     /// let pinned = CUDAPinnedAllocator::new(&stream)?;
     /// // The host gathers the slices, which a GPU cannot read, into memory the GPU reaches.
-    /// let candidates = Strings::copy_in(StringsView::from_slices(&["sitting", "kitten"]), pinned, &cpu)?;
+    /// let candidates = Strings::to_tape_in(StringsView::from_slices(&["sitting", "kitten"]), pinned, &cpu)?;
     /// let mut storage = Vec::new_in(pinned);
     /// storage.resize(2, 0usize);
     ///
@@ -814,11 +814,11 @@ mod vendors {
     pub type MetalUnifiedAllocator<'stream> = UnifiedAllocator<'stream, Metal>;
 
     impl Vendor for CUDA {
-        const CAPABILITY: Capability = Capability::Cuda;
+        const CAPABILITY: Capability = Capability::CUDA;
     }
 
     impl Vendor for HIP {
-        const CAPABILITY: Capability = Capability::Rocm;
+        const CAPABILITY: Capability = Capability::ROCm;
     }
 
     impl Vendor for Metal {
@@ -905,7 +905,7 @@ impl<V: GPU> Stream<V> {
     /// A new stream on device `ordinal` of the vendor, dispatching with the mask enabled there, and
     /// freed on drop.
     ///
-    /// Fails with [`Status::MissingGpu`] past the last device or where this build lacks the vendor.
+    /// Fails with [`Status::MissingGPU`] past the last device or where this build lacks the vendor.
     pub fn new(ordinal: usize) -> Result<Self> {
         let capabilities = V::ENABLED(ordinal)?;
         let mut handle = core::ptr::null_mut();
@@ -1056,7 +1056,7 @@ impl<V: Vendor> Scope<'_, '_, V> {
     /// # Safety
     /// Both ranges must be valid for `bytes` and disjoint. Keep both alive and the source
     /// unchanged, and leave the target alone on the host, until the stream is joined.
-    pub unsafe fn copy(&self, target: *mut u8, source: *const u8, bytes: usize) -> Result<()> {
+    pub unsafe fn memory_copy(&self, target: *mut u8, source: *const u8, bytes: usize) -> Result<()> {
         let (capabilities, stream) = (self.stream.capabilities.0, self.stream.handle);
         unsafe { sz_memory_copy_best(target.cast(), source.cast(), bytes, capabilities, stream) }.check()
     }
@@ -1331,7 +1331,7 @@ pub struct UnifiedAllocator<'stream, V: GPU> {
 }
 
 impl<'stream, V: GPU> UnifiedAllocator<'stream, V> {
-    /// Allocates on `stream`, or fails with [`Status::MissingGpu`] where this build lacks the
+    /// Allocates on `stream`, or fails with [`Status::MissingGPU`] where this build lacks the
     /// vendor.
     pub fn new(stream: &'stream Stream<V>) -> Result<Self> {
         Ok(UnifiedAllocator { memory: StreamMemory::unified(stream)? })
@@ -1365,7 +1365,7 @@ pub struct PinnedAllocator<'stream, V: GPU> {
 }
 
 impl<'stream, V: GPU> PinnedAllocator<'stream, V> {
-    /// Allocates on `stream`, or fails with [`Status::MissingGpu`] where this build lacks the
+    /// Allocates on `stream`, or fails with [`Status::MissingGPU`] where this build lacks the
     /// vendor.
     pub fn new(stream: &'stream Stream<V>) -> Result<Self> {
         Ok(PinnedAllocator { memory: StreamMemory::pinned(stream)? })
@@ -1405,11 +1405,11 @@ pub struct DeviceAllocator<'stream, V: GPU> {
 }
 
 impl<'stream, V: GPU> DeviceAllocator<'stream, V> {
-    /// Allocates on `stream`, or fails with [`Status::MissingGpu`] where this build lacks the
+    /// Allocates on `stream`, or fails with [`Status::MissingGPU`] where this build lacks the
     /// vendor, or for a null stream, which names no device.
     pub fn new(stream: &'stream Stream<V>) -> Result<Self> {
         if stream.handle.is_null() {
-            return Err(fail(Status::MissingGpu, "a null stream names no device"));
+            return Err(fail(Status::MissingGPU, "a null stream names no device"));
         }
         Ok(DeviceAllocator { memory: StreamMemory::device(stream)? })
     }
@@ -1832,9 +1832,9 @@ mod tests {
         ];
         for (count_devices, detected, compiled, enabled, check, adopt) in vendors {
             let count = count_devices().unwrap();
-            assert_eq!(status_of(enabled(count)), Some(Status::MissingGpu));
-            assert_eq!(status_of(check(count)), Some(Status::MissingGpu));
-            assert_eq!(status_of(adopt(count)), Some(Status::MissingGpu));
+            assert_eq!(status_of(enabled(count)), Some(Status::MissingGPU));
+            assert_eq!(status_of(check(count)), Some(Status::MissingGPU));
+            assert_eq!(status_of(adopt(count)), Some(Status::MissingGPU));
             for ordinal in 0..count {
                 let supported = detected(ordinal).unwrap();
                 assert_eq!(supported.bits() & Capabilities::CPUS.bits(), 0);
@@ -1872,8 +1872,8 @@ mod tests {
         // not this run.
         const SPAN: sz::IndexSpan = sz::IndexSpan::new(6, 5);
         const WHITESPACE: sz::Byteset = sz::Byteset::from_bytes(b" \t\r\n");
-        const TOP_TWO_DESCENDING: sz::ArgsortOptions =
-            sz::ArgsortOptions { reverse: false, uncased: false, top: None }.reversed().top(2);
+        const TOP_TWO_DESCENDING: sz::SortOrderOptions =
+            sz::SortOrderOptions { reverse: false, uncased: false, top: None }.reversed().top(2);
 
         assert_eq!(SPAN.extract(b"Hello World"), Some(&b"World"[..]));
         assert_eq!(sz::IndexSpan::new(usize::MAX, 2).extract(b"Hello World"), None);
@@ -1881,7 +1881,7 @@ mod tests {
 
         let fruits = ["banana", "apple", "cherry"];
         let mut order = [0; 3];
-        sz::argsort(&fruits, &mut order, TOP_TWO_DESCENDING).expect("argsort failed");
+        sz::sort_order(&fruits, &mut order, TOP_TWO_DESCENDING).expect("sort_order failed");
         assert_eq!(fruits[order[0]], "cherry");
     }
 
@@ -1976,7 +1976,7 @@ mod tests {
     fn device_memory_refuses_what_it_cannot_hold() {
         fn check<V: GPU>() {
             let null = unsafe { Stream::<V>::from_raw(V::CAPABILITY.into(), core::ptr::null_mut()) };
-            assert_eq!(status_of(DeviceAllocator::new(&null)), Some(Status::MissingGpu));
+            assert_eq!(status_of(DeviceAllocator::new(&null)), Some(Status::MissingGPU));
         }
         check::<CUDA>();
         check::<HIP>();
@@ -1998,7 +1998,7 @@ mod tests {
         let cpu = Stream::default();
         let pinned = CUDAPinnedAllocator::new(&gpu).unwrap();
         let words = sz::StringsView::from_slices(&["sitting", "sunday", "", "kitten"]);
-        let candidates = sz::Strings::copy_in(words, pinned, &cpu).unwrap();
+        let candidates = sz::Strings::to_tape_in(words, pinned, &cpu).unwrap();
         let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &gpu).unwrap();
         let bytes = engine.distances_workspace(words.len(), 19, &gpu).unwrap().device.fastest_bytes;
         let mut workspace = DeviceBuffer::<u8, _>::new_in(bytes, CUDADeviceAllocator::new(&gpu).unwrap()).unwrap();
@@ -2020,7 +2020,7 @@ mod tests {
         let cpu = Stream::default();
         let words = ["sitting", "sunday", "", "kitten"];
         let slices = sz::StringsView::from_slices(&words);
-        let column = sz::Strings::copy_in(slices, Global, &cpu).unwrap();
+        let column = sz::Strings::to_tape_in(slices, Global, &cpu).unwrap();
         let arrow = sz::StringsView::from_u64_tape(b"sittingsundaykitten", &[0, 7, 13, 13, 19]).unwrap();
         assert!(column.view().iter().eq(slices.iter()) && arrow.iter().eq(slices.iter()));
 
@@ -2074,7 +2074,7 @@ mod tests {
             device: impl StreamAllocator<Vendor = V>,
         ) -> Result<[usize; 2]> {
             let cpu = Stream::default();
-            let candidates = sz::Strings::copy_in(sz::StringsView::from_slices(&["sitting", "kitten"]), host, &cpu)?;
+            let candidates = sz::Strings::to_tape_in(sz::StringsView::from_slices(&["sitting", "kitten"]), host, &cpu)?;
             let mut storage = Vec::new_in(host);
             storage.resize(2, usize::MAX);
             let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, stream)?;
@@ -2132,7 +2132,7 @@ mod tests {
         let mut target = *b"stale";
         cpu.scope(|scope| {
             assert!(core::ptr::eq(scope.stream(), &cpu));
-            unsafe { scope.copy(target.as_mut_ptr(), b"fresh".as_ptr(), 5) }
+            unsafe { scope.memory_copy(target.as_mut_ptr(), b"fresh".as_ptr(), 5) }
         })
         .unwrap();
         assert_eq!(&target, b"fresh");
@@ -2153,7 +2153,7 @@ mod tests {
         let unified = CUDAUnifiedAllocator::new(&gpu).unwrap();
         let queries = ["kitten", "saturday", "Straße"];
         let words = sz::StringsView::from_slices(&["sitting", "sunday", "strasse", "", "kitten"]);
-        let candidates = sz::Strings::copy_in(words, unified, &cpu).unwrap();
+        let candidates = sz::Strings::to_tape_in(words, unified, &cpu).unwrap();
         let mut device_distances = Vec::new_in(unified);
         device_distances.resize(queries.len() * words.len(), usize::MAX);
 

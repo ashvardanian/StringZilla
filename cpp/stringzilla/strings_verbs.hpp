@@ -37,8 +37,8 @@ namespace stringzilla {
  *  - @c unexpected_dimensions_k @p positions is too short.
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-status_t find(strings_view_t strings, string_view_t needle, std::span<std::size_t> positions,
-              stream<vendor_> const &stream = {}) noexcept {
+status_t find_strings(strings_view_t strings, string_view_t needle, std::span<std::size_t> positions,
+                      stream<vendor_> const &stream = {}) noexcept {
     if (positions.size() < strings.size()) return status_t::unexpected_dimensions_k;
     return static_cast<status_t>(sz_find_strings_best(&strings.raw, nullptr, strings.size(), needle.data(),
                                                       needle.size(), positions.data(), stream.capabilities(),
@@ -53,8 +53,8 @@ status_t find(strings_view_t strings, string_view_t needle, std::span<std::size_
  *  - @c unexpected_dimensions_k @p hashes is too short.
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-status_t hashes(strings_view_t strings, std::span<u64_t> hashes, u64_t seed = 0,
-                stream<vendor_> const &stream = {}) noexcept {
+status_t hash_strings(strings_view_t strings, std::span<u64_t> hashes, u64_t seed = 0,
+                      stream<vendor_> const &stream = {}) noexcept {
     if (hashes.size() < strings.size()) return status_t::unexpected_dimensions_k;
     return static_cast<status_t>(sz_hash_strings_best(&strings.raw, nullptr, strings.size(), seed, hashes.data(),
                                                       stream.capabilities(), stream.get()));
@@ -73,8 +73,8 @@ status_t hashes(strings_view_t strings, std::span<u64_t> hashes, u64_t seed = 0,
  *  - @c unexpected_dimensions_k @p runes is too short.
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-status_t utf8_count(strings_view_t strings, std::span<std::size_t> runes, std::size_t &malformed_index,
-                    stream<vendor_> const &stream = {}) noexcept {
+status_t utf8_count_strings(strings_view_t strings, std::span<std::size_t> runes, std::size_t &malformed_index,
+                            stream<vendor_> const &stream = {}) noexcept {
     if (!runes.empty() && runes.size() < strings.size()) return status_t::unexpected_dimensions_k;
     return static_cast<status_t>(sz_utf8_count_strings_best(&strings.raw, nullptr, strings.size(),
                                                             runes.empty() ? nullptr : runes.data(), &malformed_index,
@@ -88,8 +88,8 @@ status_t utf8_count(strings_view_t strings, std::span<std::size_t> runes, std::s
  *  @sa sz_strings_to_rows_best
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<std::size_t> to_rows(strings_view_t strings, std::span<char> rows, std::size_t width,
-                              stream<vendor_> const &stream = {}) noexcept {
+expected<std::size_t> strings_to_rows(strings_view_t strings, std::span<char> rows, std::size_t width,
+                                      stream<vendor_> const &stream = {}) noexcept {
     if (strings.size() && rows.size() / strings.size() < width) return {0, status_t::unexpected_dimensions_k};
     sz_strings_rows_t const destination {.data = rows.data(), .stride = width, .width = width};
     sz_size_t longest = 0;
@@ -180,14 +180,14 @@ status_t write_tape_(strings<allocator_type_> &column, std::size_t count, std::s
 }
 
 /**
- *  @brief The payload and the workspace @c gather takes for up to @p count strings of @p bytes
- *      together, from those sizes alone, never joining @p stream.
+ *  @brief The payload and the workspace @c strings_to_tape takes for up to @p count strings of
+ *      @p bytes together, from those sizes alone, never joining @p stream.
  *
  *  @sa sz_strings_to_tape_workspace_best
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<sz_workspace_t> gather_workspace(std::size_t count, std::size_t bytes, std::size_t &payload_capacity,
-                                          stream<vendor_> const &stream = {}) noexcept {
+expected<sz_workspace_t> strings_to_tape_workspace(std::size_t count, std::size_t bytes, std::size_t &payload_capacity,
+                                                   stream<vendor_> const &stream = {}) noexcept {
     expected<sz_workspace_t> sized {{}, status_t::success_k};
     sized.status = static_cast<status_t>(sz_strings_to_tape_workspace_best(
         count, bytes, &payload_capacity, &sized.value, stream.capabilities(), stream.get()));
@@ -200,21 +200,22 @@ expected<sz_workspace_t> gather_workspace(std::size_t count, std::size_t bytes, 
  *      <tt>offsets[size]</tt> past @c payload_bytes asks for a retry with that many bytes.
  *  @param[in] strings The strings to gather.
  *  @param[in,out] tape Blocks for at least as many strings, in the offsets width it names.
- *  @param[in] workspace At least the @c device.smallest_bytes of @c gather_workspace,
+ *  @param[in] workspace At least the @c device.smallest_bytes of @c strings_to_tape_workspace,
  *      device-reachable on a device, untouched by other calls until this one ends.
  *  @param[in] stream The calling CPU thread by default, or a device to run on, which
  *      the call only enqueues on.
  *  @sa sz_strings_to_tape_best
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-status_t gather(strings_view_t strings, sz_strings_span_t const &tape, std::span<byte_t> workspace,
-                stream<vendor_> const &stream = {}) noexcept {
+status_t strings_to_tape(strings_view_t strings, sz_strings_span_t const &tape, std::span<byte_t> workspace,
+                         stream<vendor_> const &stream = {}) noexcept {
     return static_cast<status_t>(sz_strings_to_tape_best(&strings.raw, nullptr, strings.size(), &tape, workspace.data(),
                                                          workspace.size_bytes(), stream.capabilities(), stream.get()));
 }
 
 /**
- *  @brief Copies every string into one tape, whatever the layout, sized by @c gather_workspace.
+ *  @brief Copies every string into one tape, whatever the layout, with the sizes that
+ *      @c strings_to_tape_workspace reports.
  *  @param[in] strings The strings to gather.
  *  @param[in] allocator Serves the returned column.
  *  @param[in] stream The calling CPU thread by default, or a device to run on.
@@ -223,13 +224,13 @@ status_t gather(strings_view_t strings, sz_strings_span_t const &tape, std::span
  *  @sa sz_strings_to_tape_best
  */
 template <a_host_accessible_allocator allocator_type_ = heap_allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<strings<allocator_type_>> gather(strings_view_t strings, allocator_type_ allocator = {},
-                                          stream<vendor_> const &stream = {}) noexcept {
+expected<strings<allocator_type_>> strings_to_tape(strings_view_t strings, allocator_type_ allocator = {},
+                                                   stream<vendor_> const &stream = {}) noexcept {
     stringzilla::strings<allocator_type_> column(allocator);
     std::size_t payload_capacity = 0, malformed_index = 0;
     auto const [input_bytes, input_status] = strings_bytes_(strings, stream);
     if (failed(input_status)) return {std::move(column), input_status};
-    auto const [workspace, status] = gather_workspace(strings.size(), input_bytes, payload_capacity, stream);
+    auto const [workspace, status] = strings_to_tape_workspace(strings.size(), input_bytes, payload_capacity, stream);
     if (failed(status)) return {std::move(column), status};
     status_t const written = write_tape_(
         column, strings.size(), payload_capacity, workspace, malformed_index, stream,
@@ -241,14 +242,15 @@ expected<strings<allocator_type_>> gather(strings_view_t strings, allocator_type
 }
 
 /**
- *  @brief The payload and the workspace @c escape takes for up to @p count strings of @p bytes
- *      together escaped for @p kind, from those sizes alone, never joining @p stream.
+ *  @brief The payload and the workspace @c strings_escape takes for up to @p count strings of
+ *      @p bytes together escaped for @p kind, from those sizes alone, never joining @p stream.
  *
  *  @sa sz_strings_escape_workspace_best
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<sz_workspace_t> escape_workspace(std::size_t count, std::size_t bytes, sz_escape_kind_t kind,
-                                          std::size_t &payload_capacity, stream<vendor_> const &stream = {}) noexcept {
+expected<sz_workspace_t> strings_escape_workspace(std::size_t count, std::size_t bytes, sz_escape_kind_t kind,
+                                                  std::size_t &payload_capacity,
+                                                  stream<vendor_> const &stream = {}) noexcept {
     expected<sz_workspace_t> sized {{}, status_t::success_k};
     sized.status = static_cast<status_t>(sz_strings_escape_workspace_best(
         count, bytes, kind, &payload_capacity, &sized.value, stream.capabilities(), stream.get()));
@@ -260,20 +262,20 @@ expected<sz_workspace_t> escape_workspace(std::size_t count, std::size_t bytes, 
  *  @param[in] strings The column to escape.
  *  @param[in] kind The escaping to apply.
  *  @param[in,out] tape Blocks for at least as many strings, in the offsets width it names.
- *  @param[in] workspace At least the @c device.smallest_bytes of @c escape_workspace.
+ *  @param[in] workspace At least the @c device.smallest_bytes of @c strings_escape_workspace.
  *  @param[in] stream The calling CPU thread by default, or a device to run on.
  *  @sa sz_strings_escape_best
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-status_t escape(strings_view_t strings, sz_escape_kind_t kind, sz_strings_span_t const &tape,
-                std::span<byte_t> workspace, stream<vendor_> const &stream = {}) noexcept {
+status_t strings_escape(strings_view_t strings, sz_escape_kind_t kind, sz_strings_span_t const &tape,
+                        std::span<byte_t> workspace, stream<vendor_> const &stream = {}) noexcept {
     return static_cast<status_t>(sz_strings_escape_best(&strings.raw, nullptr, strings.size(), kind, &tape,
                                                         workspace.data(), workspace.size_bytes(), stream.capabilities(),
                                                         stream.get()));
 }
 
 /**
- *  @brief Escapes every string for @p kind, like JSON or CSV, sized by @c escape_workspace.
+ *  @brief Escapes every string for @p kind, like JSON or CSV, sized by @c strings_escape_workspace.
  *  @param[in] strings The column to escape.
  *  @param[in] kind The escaping to apply.
  *  @param[in] allocator Serves the returned column.
@@ -283,13 +285,15 @@ status_t escape(strings_view_t strings, sz_escape_kind_t kind, sz_strings_span_t
  *  @sa sz_strings_escape_best
  */
 template <a_host_accessible_allocator allocator_type_ = heap_allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<strings<allocator_type_>> escape(strings_view_t strings, sz_escape_kind_t kind, allocator_type_ allocator = {},
-                                          stream<vendor_> const &stream = {}) noexcept {
+expected<strings<allocator_type_>> strings_escape(strings_view_t strings, sz_escape_kind_t kind,
+                                                  allocator_type_ allocator = {},
+                                                  stream<vendor_> const &stream = {}) noexcept {
     stringzilla::strings<allocator_type_> column(allocator);
     std::size_t payload_capacity = 0, malformed_index = 0;
     auto const [input_bytes, input_status] = strings_bytes_(strings, stream);
     if (failed(input_status)) return {std::move(column), input_status};
-    auto const [workspace, status] = escape_workspace(strings.size(), input_bytes, kind, payload_capacity, stream);
+    auto const [workspace, status] = strings_escape_workspace(strings.size(), input_bytes, kind, payload_capacity,
+                                                              stream);
     if (failed(status)) return {std::move(column), status};
     status_t const written = write_tape_(
         column, strings.size(), payload_capacity, workspace, malformed_index, stream,
@@ -301,14 +305,14 @@ expected<strings<allocator_type_>> escape(strings_view_t strings, sz_escape_kind
 }
 
 /**
- *  @brief The payload and the workspace @c unescape takes for up to @p count strings of @p bytes
- *      together, from those sizes alone, never joining @p stream.
+ *  @brief The payload and the workspace @c strings_unescape takes for up to @p count strings of
+ *      @p bytes together, from those sizes alone, never joining @p stream.
  *
  *  @sa sz_strings_unescape_workspace_best
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<sz_workspace_t> unescape_workspace(std::size_t count, std::size_t bytes, std::size_t &payload_capacity,
-                                            stream<vendor_> const &stream = {}) noexcept {
+expected<sz_workspace_t> strings_unescape_workspace(std::size_t count, std::size_t bytes, std::size_t &payload_capacity,
+                                                    stream<vendor_> const &stream = {}) noexcept {
     expected<sz_workspace_t> sized {{}, status_t::success_k};
     sized.status = static_cast<status_t>(sz_strings_unescape_workspace_best(
         count, bytes, &payload_capacity, &sized.value, stream.capabilities(), stream.get()));
@@ -322,7 +326,7 @@ expected<sz_workspace_t> unescape_workspace(std::size_t count, std::size_t bytes
  *  @param[in,out] tape Blocks for at least as many strings, in the offsets width it names.
  *  @param[out] malformed_index The first malformed string, or the column size if none is, in stream
  *      order and device-reachable on a device; it and every later string are left empty.
- *  @param[in] workspace At least the @c device.smallest_bytes of @c unescape_workspace.
+ *  @param[in] workspace At least the @c device.smallest_bytes of @c strings_unescape_workspace.
  *  @param[in] stream The calling CPU thread by default, or a device to run on.
  *  @sa sz_strings_unescape_best
  *
@@ -330,16 +334,16 @@ expected<sz_workspace_t> unescape_workspace(std::size_t count, std::size_t bytes
  *  - @c invalid_utf8_k On the CPU, a malformed string; a device only writes @p malformed_index.
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-status_t unescape(strings_view_t strings, sz_escape_kind_t kind, sz_strings_span_t const &tape,
-                  std::size_t &malformed_index, std::span<byte_t> workspace,
-                  stream<vendor_> const &stream = {}) noexcept {
+status_t strings_unescape(strings_view_t strings, sz_escape_kind_t kind, sz_strings_span_t const &tape,
+                          std::size_t &malformed_index, std::span<byte_t> workspace,
+                          stream<vendor_> const &stream = {}) noexcept {
     return static_cast<status_t>(sz_strings_unescape_best(&strings.raw, nullptr, strings.size(), kind, &tape,
                                                           &malformed_index, workspace.data(), workspace.size_bytes(),
                                                           stream.capabilities(), stream.get()));
 }
 
 /**
- *  @brief Unescapes every string from @p kind, sized by @c unescape_workspace.
+ *  @brief Unescapes every string from @p kind, sized by @c strings_unescape_workspace.
  *  @param[in] strings The column to unescape.
  *  @param[in] kind The escaping to undo, like JSON or CSV.
  *  @param[out] malformed_index The first malformed string, or the column size if none is.
@@ -350,14 +354,14 @@ status_t unescape(strings_view_t strings, sz_escape_kind_t kind, sz_strings_span
  *  @sa sz_strings_unescape_best
  */
 template <a_host_accessible_allocator allocator_type_ = heap_allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<strings<allocator_type_>> unescape(strings_view_t strings, sz_escape_kind_t kind, std::size_t &malformed_index,
-                                            allocator_type_ allocator = {},
-                                            stream<vendor_> const &stream = {}) noexcept {
+expected<strings<allocator_type_>> strings_unescape(strings_view_t strings, sz_escape_kind_t kind,
+                                                    std::size_t &malformed_index, allocator_type_ allocator = {},
+                                                    stream<vendor_> const &stream = {}) noexcept {
     stringzilla::strings<allocator_type_> column(allocator);
     std::size_t payload_capacity = 0;
     auto const [input_bytes, input_status] = strings_bytes_(strings, stream);
     if (failed(input_status)) return {std::move(column), input_status};
-    auto const [workspace, status] = unescape_workspace(strings.size(), input_bytes, payload_capacity, stream);
+    auto const [workspace, status] = strings_unescape_workspace(strings.size(), input_bytes, payload_capacity, stream);
     if (failed(status)) return {std::move(column), status};
     status_t const written = write_tape_(
         column, strings.size(), payload_capacity, workspace, malformed_index, stream,
@@ -369,14 +373,14 @@ expected<strings<allocator_type_>> unescape(strings_view_t strings, sz_escape_ki
 }
 
 /**
- *  @brief The payload and the workspace @c lookup takes for up to @p count strings of @p bytes
- *      together, from those sizes alone, never joining @p stream.
+ *  @brief The payload and the workspace @c strings_lookup takes for up to @p count strings of
+ *      @p bytes together, from those sizes alone, never joining @p stream.
  *
  *  @sa sz_strings_lookup_workspace_best
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<sz_workspace_t> lookup_workspace(std::size_t count, std::size_t bytes, std::size_t &payload_capacity,
-                                          stream<vendor_> const &stream = {}) noexcept {
+expected<sz_workspace_t> strings_lookup_workspace(std::size_t count, std::size_t bytes, std::size_t &payload_capacity,
+                                                  stream<vendor_> const &stream = {}) noexcept {
     expected<sz_workspace_t> sized {{}, status_t::success_k};
     sized.status = static_cast<status_t>(sz_strings_lookup_workspace_best(count, bytes, &payload_capacity, &sized.value,
                                                                           stream.capabilities(), stream.get()));
@@ -389,13 +393,13 @@ expected<sz_workspace_t> lookup_workspace(std::size_t count, std::size_t bytes, 
  *  @param[in] strings The column to map.
  *  @param[in] table The byte every byte becomes.
  *  @param[in,out] tape Blocks for at least as many strings, in the offsets width it names.
- *  @param[in] workspace At least the @c device.smallest_bytes of @c lookup_workspace.
+ *  @param[in] workspace At least the @c device.smallest_bytes of @c strings_lookup_workspace.
  *  @param[in] stream The calling CPU thread by default, or a device to run on.
  *  @sa sz_strings_lookup_best
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-status_t lookup(strings_view_t strings, look_up_table_t const &table, sz_strings_span_t const &tape,
-                std::span<byte_t> workspace, stream<vendor_> const &stream = {}) noexcept {
+status_t strings_lookup(strings_view_t strings, look_up_table_t const &table, sz_strings_span_t const &tape,
+                        std::span<byte_t> workspace, stream<vendor_> const &stream = {}) noexcept {
     return static_cast<status_t>(sz_strings_lookup_best(&strings.raw, nullptr, strings.size(), table.raw(), &tape,
                                                         workspace.data(), workspace.size_bytes(), stream.capabilities(),
                                                         stream.get()));
@@ -403,7 +407,7 @@ status_t lookup(strings_view_t strings, look_up_table_t const &table, sz_strings
 
 /**
  *  @brief Maps every byte of every string through @p table, like @c tolower does, sized by
- *      @c lookup_workspace.
+ *      @c strings_lookup_workspace.
  *  @param[in] strings The column to map.
  *  @param[in] table The byte every byte becomes.
  *  @param[in] allocator Serves the returned column.
@@ -413,13 +417,14 @@ status_t lookup(strings_view_t strings, look_up_table_t const &table, sz_strings
  *  @sa sz_strings_lookup_best
  */
 template <a_host_accessible_allocator allocator_type_ = heap_allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<strings<allocator_type_>> lookup(strings_view_t strings, look_up_table_t const &table,
-                                          allocator_type_ allocator = {}, stream<vendor_> const &stream = {}) noexcept {
+expected<strings<allocator_type_>> strings_lookup(strings_view_t strings, look_up_table_t const &table,
+                                                  allocator_type_ allocator = {},
+                                                  stream<vendor_> const &stream = {}) noexcept {
     stringzilla::strings<allocator_type_> column(allocator);
     std::size_t payload_capacity = 0, malformed_index = 0;
     auto const [input_bytes, input_status] = strings_bytes_(strings, stream);
     if (failed(input_status)) return {std::move(column), input_status};
-    auto const [workspace, status] = lookup_workspace(strings.size(), input_bytes, payload_capacity, stream);
+    auto const [workspace, status] = strings_lookup_workspace(strings.size(), input_bytes, payload_capacity, stream);
     if (failed(status)) return {std::move(column), status};
     status_t const written = write_tape_(
         column, strings.size(), payload_capacity, workspace, malformed_index, stream,
@@ -431,15 +436,15 @@ expected<strings<allocator_type_>> lookup(strings_view_t strings, look_up_table_
 }
 
 /**
- *  @brief The payload and the workspace @c normalize takes for up to @p count strings of @p bytes
- *      together brought into @p form, from those sizes alone, never joining @p stream.
+ *  @brief The payload and the workspace @c strings_normalize takes for up to @p count strings of
+ *      @p bytes together brought into @p form, from those sizes alone, never joining @p stream.
  *
  *  @sa sz_strings_normalize_workspace_best
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<sz_workspace_t> normalize_workspace(std::size_t count, std::size_t bytes, sz_normal_form_t form,
-                                             std::size_t &payload_capacity,
-                                             stream<vendor_> const &stream = {}) noexcept {
+expected<sz_workspace_t> strings_normalize_workspace(std::size_t count, std::size_t bytes, sz_normal_form_t form,
+                                                     std::size_t &payload_capacity,
+                                                     stream<vendor_> const &stream = {}) noexcept {
     expected<sz_workspace_t> sized {{}, status_t::success_k};
     sized.status = static_cast<status_t>(sz_strings_normalize_workspace_best(
         count, bytes, form, &payload_capacity, &sized.value, stream.capabilities(), stream.get()));
@@ -451,14 +456,14 @@ expected<sz_workspace_t> normalize_workspace(std::size_t count, std::size_t byte
  *  @param[in] strings The column to normalize.
  *  @param[in] form The form to bring it into.
  *  @param[in,out] tape Blocks for at least as many strings, in the offsets width it names.
- *  @param[in] workspace At least the @c device.smallest_bytes of @c normalize_workspace, and on
- *      the CPU, under that query's payload, room for the longest string's worst case.
+ *  @param[in] workspace At least the @c device.smallest_bytes of @c strings_normalize_workspace,
+ *      and on the CPU, under that query's payload, room for the longest string's worst case.
  *  @param[in] stream The calling CPU thread by default, or a device to run on.
  *  @sa sz_strings_normalize_best
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-status_t normalize(strings_view_t strings, sz_normal_form_t form, sz_strings_span_t const &tape,
-                   std::span<byte_t> workspace, stream<vendor_> const &stream = {}) noexcept {
+status_t strings_normalize(strings_view_t strings, sz_normal_form_t form, sz_strings_span_t const &tape,
+                           std::span<byte_t> workspace, stream<vendor_> const &stream = {}) noexcept {
     return static_cast<status_t>(sz_strings_normalize_best(&strings.raw, nullptr, strings.size(), form, &tape,
                                                            workspace.data(), workspace.size_bytes(),
                                                            stream.capabilities(), stream.get()));
@@ -466,7 +471,7 @@ status_t normalize(strings_view_t strings, sz_normal_form_t form, sz_strings_spa
 
 /**
  *  @brief Brings every string into the Unicode @p form, like NFC, sized by
- *      @c normalize_workspace.
+ *      @c strings_normalize_workspace.
  *  @param[in] strings The column to normalize.
  *  @param[in] form The form to bring it into.
  *  @param[in] allocator Serves the returned column.
@@ -476,14 +481,15 @@ status_t normalize(strings_view_t strings, sz_normal_form_t form, sz_strings_spa
  *  @sa sz_strings_normalize_best
  */
 template <a_host_accessible_allocator allocator_type_ = heap_allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<strings<allocator_type_>> normalize(strings_view_t strings, sz_normal_form_t form,
-                                             allocator_type_ allocator = {},
-                                             stream<vendor_> const &stream = {}) noexcept {
+expected<strings<allocator_type_>> strings_normalize(strings_view_t strings, sz_normal_form_t form,
+                                                     allocator_type_ allocator = {},
+                                                     stream<vendor_> const &stream = {}) noexcept {
     stringzilla::strings<allocator_type_> column(allocator);
     std::size_t payload_capacity = 0, malformed_index = 0;
     auto const [input_bytes, input_status] = strings_bytes_(strings, stream);
     if (failed(input_status)) return {std::move(column), input_status};
-    auto const [workspace, status] = normalize_workspace(strings.size(), input_bytes, form, payload_capacity, stream);
+    auto const [workspace, status] = strings_normalize_workspace(strings.size(), input_bytes, form, payload_capacity,
+                                                                 stream);
     if (failed(status)) return {std::move(column), status};
     status_t const written = write_tape_(
         column, strings.size(), payload_capacity, workspace, malformed_index, stream,
@@ -504,9 +510,10 @@ expected<strings<allocator_type_>> normalize(strings_view_t strings, sz_normal_f
  *  - @c unexpected_dimensions_k Uneven columns or @p frames is not one longer.
  */
 template <a_host_accessible_allocator allocator_type_ = std::allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<string<allocator_type_>> join(std::span<sz_strings_view_t const> columns,
-                                       std::span<sz_string_view_t const> frames, string_view_t between,
-                                       allocator_type_ allocator = {}, stream<vendor_> const &stream = {}) noexcept {
+expected<string<allocator_type_>> strings_join(std::span<sz_strings_view_t const> columns,
+                                               std::span<sz_string_view_t const> frames, string_view_t between,
+                                               allocator_type_ allocator = {},
+                                               stream<vendor_> const &stream = {}) noexcept {
     string<allocator_type_> joined(allocator);
     sz_size_t const rows = columns.empty() ? 0 : columns.front().count;
     if (frames.size() != columns.size() + 1) return {std::move(joined), status_t::unexpected_dimensions_k};
@@ -534,10 +541,11 @@ expected<string<allocator_type_>> join(std::span<sz_strings_view_t const> column
  *  @sa sz_strings_join_best
  */
 template <a_host_accessible_allocator allocator_type_ = std::allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<string<allocator_type_>> join(strings_view_t strings, string_view_t between, allocator_type_ allocator = {},
-                                       stream<vendor_> const &stream = {}) noexcept {
+expected<string<allocator_type_>> strings_join(strings_view_t strings, string_view_t between,
+                                               allocator_type_ allocator = {},
+                                               stream<vendor_> const &stream = {}) noexcept {
     sz_string_view_t const frames[2] {};
-    return join(std::span<sz_strings_view_t const>(&strings.raw, 1), frames, between, allocator, stream);
+    return strings_join(std::span<sz_strings_view_t const>(&strings.raw, 1), frames, between, allocator, stream);
 }
 
 /** Fills @p column through @p split: one pass on a tape of no parts counts them, and a second fills
@@ -565,13 +573,13 @@ status_t split_tape_(strings<allocator_type_> &column, std::size_t bound, stream
  *  @param[in] kind Whether every delimiter or only a run of them ends a part.
  *  @param[in,out] tape Blocks for the parts, in the offsets width it names.
  *  @param[out] count The parts the whole text splits into, whether or not the tape holds them;
- *      its offsets, as @c gather writes them, name the bytes those it holds need.
+ *      its offsets, as @c strings_to_tape writes them, name the bytes those it holds need.
  *  @param[in] stream The calling CPU thread, as only CPUs split.
  *  @sa sz_strings_split_best
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-status_t split_into(string_view_t text, byteset_t const &delimiters, sz_split_kind_t kind,
-                    sz_strings_span_t const &tape, std::size_t &count, stream<vendor_> const &stream = {}) noexcept {
+status_t strings_split(string_view_t text, byteset_t const &delimiters, sz_split_kind_t kind,
+                       sz_strings_span_t const &tape, std::size_t &count, stream<vendor_> const &stream = {}) noexcept {
     return static_cast<status_t>(sz_strings_split_best(text.data(), text.size(), &delimiters.raw(), kind, &tape, &count,
                                                        stream.capabilities(), stream.get()));
 }
@@ -587,9 +595,9 @@ status_t split_into(string_view_t text, byteset_t const &delimiters, sz_split_ki
  *  @sa sz_strings_split_best
  */
 template <a_host_accessible_allocator allocator_type_ = heap_allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<strings<allocator_type_>> split_into(string_view_t text, byteset_t const &delimiters, sz_split_kind_t kind,
-                                              allocator_type_ allocator = {},
-                                              stream<vendor_> const &stream = {}) noexcept {
+expected<strings<allocator_type_>> strings_split(string_view_t text, byteset_t const &delimiters, sz_split_kind_t kind,
+                                                 allocator_type_ allocator = {},
+                                                 stream<vendor_> const &stream = {}) noexcept {
     strings<allocator_type_> column(allocator);
     status_t const status = split_tape_(
         column, text.size(), stream, [&](sz_strings_span_t const &tape, sz_size_t *count) {
@@ -609,8 +617,8 @@ expected<strings<allocator_type_>> split_into(string_view_t text, byteset_t cons
  *  @sa sz_strings_split_lines_best
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-status_t split_lines(string_view_t text, sz_strings_span_t const &tape, std::size_t &count,
-                     stream<vendor_> const &stream = {}) noexcept {
+status_t strings_split_lines(string_view_t text, sz_strings_span_t const &tape, std::size_t &count,
+                             stream<vendor_> const &stream = {}) noexcept {
     return static_cast<status_t>(
         sz_strings_split_lines_best(text.data(), text.size(), &tape, &count, stream.capabilities(), stream.get()));
 }
@@ -624,8 +632,8 @@ status_t split_lines(string_view_t text, sz_strings_span_t const &tape, std::siz
  *  @sa sz_strings_split_lines_best
  */
 template <a_host_accessible_allocator allocator_type_ = heap_allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
-expected<strings<allocator_type_>> split_lines(string_view_t text, allocator_type_ allocator = {},
-                                               stream<vendor_> const &stream = {}) noexcept {
+expected<strings<allocator_type_>> strings_split_lines(string_view_t text, allocator_type_ allocator = {},
+                                                       stream<vendor_> const &stream = {}) noexcept {
     strings<allocator_type_> column(allocator);
     status_t const status = split_tape_(column, text.size(), stream,
                                         [&](sz_strings_span_t const &tape, sz_size_t *count) {
@@ -645,8 +653,8 @@ expected<strings<allocator_type_>> split_lines(string_view_t text, allocator_typ
  *  @sa sz_strings_lookup_best
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-status_t lookup(string_view_t source, look_up_table_t const &table, char *target,
-                stream<vendor_> const &stream = {}) noexcept {
+status_t strings_lookup(string_view_t source, look_up_table_t const &table, char *target,
+                        stream<vendor_> const &stream = {}) noexcept {
     // A one-string tape over the caller's buffers, in the offsets width the kernel writes, so it
     // allocates nothing; in place it shares the offsets, making it the very tape the kernel reads.
     sz_size_t const length = source.size();
@@ -675,8 +683,9 @@ status_t lookup(string_view_t source, look_up_table_t const &table, char *target
  *  @sa sz_strings_lookup_best
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
-status_t lookup(string_span_t string, look_up_table_t const &table, stream<vendor_> const &stream = {}) noexcept {
-    return lookup(string_view_t(string.data(), string.size()), table, string.data(), stream);
+status_t strings_lookup(string_span_t string, look_up_table_t const &table,
+                        stream<vendor_> const &stream = {}) noexcept {
+    return strings_lookup(string_view_t(string.data(), string.size()), table, string.data(), stream);
 }
 
 } // namespace stringzilla

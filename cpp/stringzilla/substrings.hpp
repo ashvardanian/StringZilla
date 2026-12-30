@@ -28,7 +28,7 @@ namespace stringzilla {
  *
  *  @tparam vendor_ Whose streams it takes, @c sz_cap_cuda_k for one.
  *  @sa sz_substrings_engine_init, sz_substrings_workspace, sz_substrings_contains,
- *      sz_substrings_counts, sz_substrings_find, sz_substrings_replace, sz_substrings_bm25_scores
+ *      sz_substrings_counts, sz_substrings_search, sz_substrings_replace, sz_substrings_bm25_scores
  */
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
 class substrings_engine {
@@ -152,13 +152,13 @@ class substrings_engine {
      *  - @c unexpected_dimensions_k A short @p workspace, or @p matches_offsets holding no more
      *    boundaries than haystacks.
      */
-    status_t find(strings_view_t haystacks, std::span<sz_match_t> matches, std::span<std::size_t> matches_offsets,
-                  std::size_t &overflow, std::span<byte_t> workspace,
-                  stream<vendor_> const &stream = {}) const noexcept {
+    status_t search(strings_view_t haystacks, std::span<sz_match_t> matches, std::span<std::size_t> matches_offsets,
+                    std::size_t &overflow, std::span<byte_t> workspace,
+                    stream<vendor_> const &stream = {}) const noexcept {
         if (matches_offsets.size() <= haystacks.size()) return status_t::unexpected_dimensions_k;
-        return static_cast<status_t>(sz_substrings_find(&raw_, &haystacks.raw, matches.data(), matches.size(),
-                                                        matches_offsets.data(), &overflow, workspace.data(),
-                                                        workspace.size_bytes(), stream.get()));
+        return static_cast<status_t>(sz_substrings_search(&raw_, &haystacks.raw, matches.data(), matches.size(),
+                                                          matches_offsets.data(), &overflow, workspace.data(),
+                                                          workspace.size_bytes(), stream.get()));
     }
 
     /**

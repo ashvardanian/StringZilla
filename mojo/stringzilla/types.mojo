@@ -208,7 +208,7 @@ def _covers(length: Size, count: Size, stride: Size, row: Size) -> Bool:
 
 
 @fieldwise_init
-struct Capabilities(Equatable, ImplicitlyCopyable, TrivialRegisterPassable):
+struct Capability(Equatable, ImplicitlyCopyable, TrivialRegisterPassable):
     """A mask of instruction sets and GPU generations: `sz_capability_t`."""
 
     var bits: UInt64
@@ -667,7 +667,7 @@ struct StringsView[origin: ImmOrigin = ImmUntrackedOrigin](ImplicitlyCopyable, S
         )
 
     def unsafe_origin_cast[target: ImmOrigin](self) -> StringsView[target]:
-        """The same strings under another origin, as the columns of one `join` share a type.
+        """The same strings under another origin, as the columns of one `strings_join` share a type.
 
         Parameters:
             target: An origin that keeps the strings alive, like `origin_of(names, years)`.

@@ -9,7 +9,7 @@ from std.ffi import c_int
 
 from stringzilla.devices import Stream
 from stringzilla.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Output,
@@ -35,39 +35,37 @@ comptime AES256Nonce = Array[UInt8, 12]
 comptime AES256Tag = Array[UInt8, 16]
 """The bytes that prove a ciphertext and its associated data."""
 
-comptime AES256KeyInitKernel = def(Output, Input, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime AES256KeyInitKernel = def(Output, Input, Capability, StreamHandle) thin abi("C") -> c_int
 """The key, and its secret."""
 
-comptime AES256CTRXorKernel = def(Input, Input, UInt64, Input, Size, Output, Capabilities, StreamHandle) thin abi(
+comptime AES256CTRXorKernel = def(Input, Input, UInt64, Input, Size, Output, Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The key, the nonce, the offset into the keystream, the text with its length, and the target."""
 
 comptime AES256GCMEncryptKernel = def(
-    Input, Input, Input, Size, Input, Size, Output, Output, Capabilities, StreamHandle
+    Input, Input, Input, Size, Input, Size, Output, Output, Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The key, the nonce, the associated data and the text with their lengths, the target, and the tag."""
 
 comptime AES256GCMDecryptKernel = def(
-    Input, Input, Input, Size, Input, Size, Output, Input, Capabilities, StreamHandle
+    Input, Input, Input, Size, Input, Size, Output, Input, Capability, StreamHandle
 ) thin abi("C") -> c_int
 """`AES256GCMEncryptKernel` with a tag to verify."""
 
-comptime AES256GCMStateInitKernel = def(Output, Input, Input, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime AES256GCMStateInitKernel = def(Output, Input, Input, Capability, StreamHandle) thin abi("C") -> c_int
 """The state, the key, and the nonce."""
 
-comptime AES256GCMStateAssociateKernel = def(Output, Input, Size, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime AES256GCMStateAssociateKernel = def(Output, Input, Size, Capability, StreamHandle) thin abi("C") -> c_int
 """The state, and associated data with its length."""
 
-comptime AES256GCMStateUpdateKernel = def(Output, Input, Size, Output, Capabilities, StreamHandle) thin abi(
-    "C"
-) -> c_int
+comptime AES256GCMStateUpdateKernel = def(Output, Input, Size, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """The state, the text with its length, and the target."""
 
-comptime AES256GCMEncryptorDigestKernel = def(Output, Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime AES256GCMEncryptorDigestKernel = def(Output, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """The state, and the tag."""
 
-comptime AES256GCMDecryptorVerifyKernel = def(Input, Input, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime AES256GCMDecryptorVerifyKernel = def(Input, Input, Capability, StreamHandle) thin abi("C") -> c_int
 """The state, and the tag to verify."""
 
 
@@ -399,7 +397,7 @@ struct AES256GCMEncryptor(Movable):
             "sz_aes256_gcm_encryptor_associate",
         )
 
-    def encrypt_into(mut self, text: StringView[_], output: Span[mut=True, UInt8, _], stream: Stream[_]) raises Error:
+    def update_into(mut self, text: StringView[_], output: Span[mut=True, UInt8, _], stream: Stream[_]) raises Error:
         """Encrypts the next chunk. Calls `sz_aes256_gcm_encryptor_update_best`.
 
         Args:
@@ -425,7 +423,7 @@ struct AES256GCMEncryptor(Movable):
             "sz_aes256_gcm_encryptor_update",
         )
 
-    def encrypt_in_place(mut self, text: Span[mut=True, UInt8, _], stream: Stream[_]) raises Error:
+    def update_in_place(mut self, text: Span[mut=True, UInt8, _], stream: Stream[_]) raises Error:
         """Encrypts the next chunk in place. Calls `sz_aes256_gcm_encryptor_update_best`.
 
         Args:
@@ -514,7 +512,7 @@ struct AES256GCMDecryptor(Movable):
             "sz_aes256_gcm_decryptor_associate",
         )
 
-    def decrypt_unverified_into(
+    def update_unverified_into(
         mut self, text: StringView[_], output: Span[mut=True, UInt8, _], stream: Stream[_]
     ) raises Error:
         """Decrypts the next chunk, which nothing proves until `verify`. Calls `sz_aes256_gcm_decryptor_update_unverified_best`.
@@ -542,7 +540,7 @@ struct AES256GCMDecryptor(Movable):
             "sz_aes256_gcm_decryptor_update_unverified",
         )
 
-    def decrypt_unverified_in_place(mut self, text: Span[mut=True, UInt8, _], stream: Stream[_]) raises Error:
+    def update_unverified_in_place(mut self, text: Span[mut=True, UInt8, _], stream: Stream[_]) raises Error:
         """Decrypts the next chunk in place, which nothing proves until `verify`. Calls `sz_aes256_gcm_decryptor_update_unverified_best`.
 
         Args:

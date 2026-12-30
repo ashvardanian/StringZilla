@@ -19,17 +19,17 @@ import StringZillaC
 
 /// Result of a three-way string comparison.
 ///
-/// Mirrors `Foundation.ComparisonResult` but is defined here so the package stays
-/// Foundation-free and usable on Linux and embedded targets. The cases match the verdicts of the
-/// exact and case-insensitive orderings.
-public enum StringZillaOrdering: Sendable {
-    case ascending  // The receiver sorts before the argument.
+/// Like `Foundation.ComparisonResult`, but defined here so the package stays Foundation-free and
+/// usable on Linux and embedded targets. The cases match the verdicts of the exact and
+/// case-insensitive orderings.
+public enum Ordering: Sendable {
+    case less  // The receiver sorts before the argument.
     case equal  // The two compare as equal.
-    case descending  // The receiver sorts after the argument.
+    case greater  // The receiver sorts after the argument.
 }
 
 /// Unicode normalization form selector.
-public enum StringZillaNormalizationForm: RawRepresentable, Sendable {
+public enum NormalForm: RawRepresentable, Sendable {
     case nfd  // Canonical decomposition.
     case nfc  // Canonical decomposition + canonical composition.
     case nfkd  // Compatibility decomposition.
@@ -82,7 +82,7 @@ func stringZillaCheck(_ status: sz_status_t) {
 }
 
 /// Collects the UTF-8 code units of `characters` into a byte set, complemented when `inverted`.
-private func stringZillaByteset<S: StringZillaViewable>(_ characters: S, inverted: Bool) -> sz_byteset_t {
+private func stringZillaByteset<S: Viewable>(_ characters: S, inverted: Bool) -> sz_byteset_t {
     var set = sz_byteset_t()
     characters.withStringZillaScope { pointer, length in
         let bytes = UnsafeRawPointer(pointer).assumingMemoryBound(to: UInt8.self)
@@ -100,7 +100,7 @@ private func stringZillaByteset<S: StringZillaViewable>(_ characters: S, inverte
 /// https://developer.apple.com/documentation/swift/stringprotocol/withcstring(_:)
 /// https://developer.apple.com/documentation/swift/stringprotocol/withcstring(encodedas:_:)
 /// https://developer.apple.com/documentation/swift/stringprotocol/data(using:allowlossyconversion:)
-public protocol StringZillaViewable: Collection {
+public protocol Viewable: Collection {
     /// A type that represents a position in the collection.
     ///
     /// Executes a closure with a pointer to the string's UTF8 C representation and its length.
@@ -122,7 +122,7 @@ public protocol StringZillaViewable: Collection {
     func stringZillaByteOffset(forByte bytePointer: sz_cptr_t, after startPointer: sz_cptr_t) -> Index
 }
 
-extension String: StringZillaViewable {
+extension String: Viewable {
     public typealias Index = String.Index
 
     @_transparent
@@ -143,10 +143,10 @@ extension String: StringZillaViewable {
     }
 }
 
-extension Substring.UTF8View: StringZillaViewable {}
-extension String.UTF8View: StringZillaViewable {}
+extension Substring.UTF8View: Viewable {}
+extension String.UTF8View: Viewable {}
 
-extension StringZillaViewable where Element == UInt8 {
+extension Viewable where Element == UInt8 {
     /// Executes a closure with a pointer to the UTF8View's contiguous storage of single-byte
     /// elements, the UTF-8 code units, copying them first when the storage is not contiguous,
     /// as for a lazily bridged `NSString`.
@@ -179,14 +179,14 @@ extension StringZillaViewable where Element == UInt8 {
     }
 }
 
-extension StringZillaViewable {
+extension Viewable {
     /// Computes a 64-bit hash of the string content using StringZilla's fast hash algorithm.
     /// - Parameter seed: Optional seed value for the hash function, defaulting to 0.
     /// - Returns: A 64-bit unsigned integer hash value.
     public func hash(seed: UInt64 = 0) -> UInt64 {
         var hash = sz_u64_t()
         withStringZillaScope { pointer, length in
-            stringZillaCheck(sz_hash_best(pointer, length, sz_u64_t(seed), &hash, Capabilities.cpus.native, nil))
+            stringZillaCheck(sz_hash_best(pointer, length, sz_u64_t(seed), &hash, Capability.cpus.native, nil))
         }
         return UInt64(hash)
     }
@@ -195,10 +195,10 @@ extension StringZillaViewable {
     /// - Returns: The number of codepoints, matching `unicodeScalars.count` on well-formed input.
     @_specialize(where Self == String)
     @_specialize(where Self == String.UTF8View)
-    public func countRunes() -> Int {
+    public func utf8Count() -> Int {
         var count: sz_size_t = 0
         withStringZillaScope { pointer, length in
-            stringZillaCheck(sz_utf8_count_best(pointer, length, &count, Capabilities.cpus.native, nil))
+            stringZillaCheck(sz_utf8_count_best(pointer, length, &count, Capability.cpus.native, nil))
         }
         return Int(count)
     }
@@ -208,13 +208,13 @@ extension StringZillaViewable {
     /// - Returns: The index of that codepoint, or `nil` if the receiver holds fewer.
     @_specialize(where Self == String)
     @_specialize(where Self == String.UTF8View)
-    public func index(ofRune runeIndex: Int) -> Index? {
+    public func utf8Seek(_ runeIndex: Int) -> Index? {
         guard runeIndex >= 0 else { return nil }
         var result: Index?
         withStringZillaScope { pointer, length in
             var position: sz_cptr_t?
             stringZillaCheck(
-                sz_utf8_seek_best(pointer, length, sz_size_t(runeIndex), &position, Capabilities.cpus.native, nil)
+                sz_utf8_seek_best(pointer, length, sz_size_t(runeIndex), &position, Capability.cpus.native, nil)
             )
             if let runePointer = position {
                 result = self.stringZillaByteOffset(forByte: runePointer, after: pointer)
@@ -228,13 +228,13 @@ extension StringZillaViewable {
     /// - Returns: The index of the found occurrence, or `nil` if not found.
     @_specialize(where Self == String, S == String)
     @_specialize(where Self == String.UTF8View, S == String.UTF8View)
-    public func findFirst<S: StringZillaViewable>(substring needle: S) -> Index? {
+    public func find<S: Viewable>(_ needle: S) -> Index? {
         var result: Index?
         withStringZillaScope { hPointer, hLength in
             needle.withStringZillaScope { nPointer, nLength in
                 var match: sz_cptr_t?
                 stringZillaCheck(
-                    sz_find_best(hPointer, hLength, nPointer, nLength, &match, Capabilities.cpus.native, nil)
+                    sz_find_best(hPointer, hLength, nPointer, nLength, &match, Capability.cpus.native, nil)
                 )
                 if let matchPointer = match {
                     result = self.stringZillaByteOffset(forByte: matchPointer, after: hPointer)
@@ -249,13 +249,13 @@ extension StringZillaViewable {
     /// - Returns: The index of the found occurrence, or `nil` if not found.
     @_specialize(where Self == String, S == String)
     @_specialize(where Self == String.UTF8View, S == String.UTF8View)
-    public func findLast<S: StringZillaViewable>(substring needle: S) -> Index? {
+    public func rfind<S: Viewable>(_ needle: S) -> Index? {
         var result: Index?
         withStringZillaScope { hPointer, hLength in
             needle.withStringZillaScope { nPointer, nLength in
                 var match: sz_cptr_t?
                 stringZillaCheck(
-                    sz_rfind_best(hPointer, hLength, nPointer, nLength, &match, Capabilities.cpus.native, nil)
+                    sz_rfind_best(hPointer, hLength, nPointer, nLength, &match, Capability.cpus.native, nil)
                 )
                 if let matchPointer = match {
                     result = self.stringZillaByteOffset(forByte: matchPointer, after: hPointer)
@@ -266,16 +266,16 @@ extension StringZillaViewable {
     }
 
     /// Finds the first occurrence of the specified character-set members within the receiver.
-    /// - Parameter characters: A string-like collection of characters to match.
+    /// - Parameter byteset: A string-like collection of characters to match.
     /// - Returns: The index of the found occurrence, or `nil` if not found.
     @_specialize(where Self == String, S == String)
     @_specialize(where Self == String.UTF8View, S == String.UTF8View)
-    public func findFirst<S: StringZillaViewable>(characterFrom characters: S) -> Index? {
+    public func findByteset<S: Viewable>(_ byteset: S) -> Index? {
         var result: Index?
-        var set = stringZillaByteset(characters, inverted: false)
+        var set = stringZillaByteset(byteset, inverted: false)
         withStringZillaScope { hPointer, hLength in
             var match: sz_cptr_t?
-            stringZillaCheck(sz_find_byteset_best(hPointer, hLength, &set, &match, Capabilities.cpus.native, nil))
+            stringZillaCheck(sz_find_byteset_best(hPointer, hLength, &set, &match, Capability.cpus.native, nil))
             if let matchPointer = match {
                 result = self.stringZillaByteOffset(forByte: matchPointer, after: hPointer)
             }
@@ -284,16 +284,16 @@ extension StringZillaViewable {
     }
 
     /// Finds the last occurrence of the specified character-set members within the receiver.
-    /// - Parameter characters: A string-like collection of characters to match.
+    /// - Parameter byteset: A string-like collection of characters to match.
     /// - Returns: The index of the found occurrence, or `nil` if not found.
     @_specialize(where Self == String, S == String)
     @_specialize(where Self == String.UTF8View, S == String.UTF8View)
-    public func findLast<S: StringZillaViewable>(characterFrom characters: S) -> Index? {
+    public func rfindByteset<S: Viewable>(_ byteset: S) -> Index? {
         var result: Index?
-        var set = stringZillaByteset(characters, inverted: false)
+        var set = stringZillaByteset(byteset, inverted: false)
         withStringZillaScope { hPointer, hLength in
             var match: sz_cptr_t?
-            stringZillaCheck(sz_rfind_byteset_best(hPointer, hLength, &set, &match, Capabilities.cpus.native, nil))
+            stringZillaCheck(sz_rfind_byteset_best(hPointer, hLength, &set, &match, Capability.cpus.native, nil))
             if let matchPointer = match {
                 result = self.stringZillaByteOffset(forByte: matchPointer, after: hPointer)
             }
@@ -303,16 +303,16 @@ extension StringZillaViewable {
 
     /// Finds the first occurrence of a character outside of the the given character-set
     /// within the receiver.
-    /// - Parameter characters: A string-like collection of characters to exclude.
+    /// - Parameter byteset: A string-like collection of characters to exclude.
     /// - Returns: The index of the found occurrence, or `nil` if not found.
     @_specialize(where Self == String, S == String)
     @_specialize(where Self == String.UTF8View, S == String.UTF8View)
-    public func findFirst<S: StringZillaViewable>(characterNotFrom characters: S) -> Index? {
+    public func findNotByteset<S: Viewable>(_ byteset: S) -> Index? {
         var result: Index?
-        var set = stringZillaByteset(characters, inverted: true)
+        var set = stringZillaByteset(byteset, inverted: true)
         withStringZillaScope { hPointer, hLength in
             var match: sz_cptr_t?
-            stringZillaCheck(sz_find_byteset_best(hPointer, hLength, &set, &match, Capabilities.cpus.native, nil))
+            stringZillaCheck(sz_find_byteset_best(hPointer, hLength, &set, &match, Capability.cpus.native, nil))
             if let matchPointer = match {
                 result = self.stringZillaByteOffset(forByte: matchPointer, after: hPointer)
             }
@@ -322,16 +322,16 @@ extension StringZillaViewable {
 
     /// Finds the last occurrence of a character outside of the the given character-set
     /// within the receiver.
-    /// - Parameter characters: A string-like collection of characters to exclude.
+    /// - Parameter byteset: A string-like collection of characters to exclude.
     /// - Returns: The index of the found occurrence, or `nil` if not found.
     @_specialize(where Self == String, S == String)
     @_specialize(where Self == String.UTF8View, S == String.UTF8View)
-    public func findLast<S: StringZillaViewable>(characterNotFrom characters: S) -> Index? {
+    public func rfindNotByteset<S: Viewable>(_ byteset: S) -> Index? {
         var result: Index?
-        var set = stringZillaByteset(characters, inverted: true)
+        var set = stringZillaByteset(byteset, inverted: true)
         withStringZillaScope { hPointer, hLength in
             var match: sz_cptr_t?
-            stringZillaCheck(sz_rfind_byteset_best(hPointer, hLength, &set, &match, Capabilities.cpus.native, nil))
+            stringZillaCheck(sz_rfind_byteset_best(hPointer, hLength, &set, &match, Capability.cpus.native, nil))
             if let matchPointer = match {
                 result = self.stringZillaByteOffset(forByte: matchPointer, after: hPointer)
             }
@@ -341,13 +341,13 @@ extension StringZillaViewable {
 
     /// Applies full Unicode case folding to the content's UTF-8 bytes.
     /// The returned bytes are UTF-8 and may be longer than the input, as "ß" → "ss" is.
-    public func utf8UncasedFoldedBytes() throws(Error) -> [UInt8] {
+    public func utf8UncasedFold() throws(Error) -> [UInt8] {
         try withStringZillaScope { (pointer, length) throws(Error) in
             if length == 0 { return [] }
             var folded = [UInt8](repeating: 0, count: Int(length) * 3)
             var foldedLength: sz_size_t = 0
             try check(
-                sz_utf8_uncased_fold_best(pointer, length, &folded, &foldedLength, Capabilities.cpus.native, nil)
+                sz_utf8_uncased_fold_best(pointer, length, &folded, &foldedLength, Capability.cpus.native, nil)
             )
             folded.removeLast(folded.count - Int(foldedLength))
             return folded
@@ -359,7 +359,7 @@ extension StringZillaViewable {
     /// byte under NFD and NFC, and 11× under the other forms.
     /// - Parameter form: The normalization form to apply, defaulting to `.nfc`.
     /// - Returns: The normalized UTF-8 bytes.
-    public func utf8Normalized(_ form: StringZillaNormalizationForm = .nfc) throws(Error) -> [UInt8] {
+    public func utf8Normalize(_ form: NormalForm = .nfc) throws(Error) -> [UInt8] {
         try withStringZillaScope { (pointer, length) throws(Error) in
             if length == 0 { return [] }
             let capacity = Int(sz_utf8_normalize_target_capacity(length, form.rawValue))
@@ -372,7 +372,7 @@ extension StringZillaViewable {
                     form.rawValue,
                     &normalized,
                     &normalizedLength,
-                    Capabilities.cpus.native,
+                    Capability.cpus.native,
                     nil
                 )
             )
@@ -386,7 +386,7 @@ extension StringZillaViewable {
     /// - Parameter form: The normalization form to test.
     /// - Returns: The `Index` of the first non-conforming byte, or `nil` if the content is already
     ///   in `form`.
-    public func utf8NormalizationViolation(_ form: StringZillaNormalizationForm) -> Index? {
+    public func utf8FindDenormalized(_ form: NormalForm) -> Index? {
         var result: Index?
         withStringZillaScope { pointer, length in
             var violation: sz_cptr_t?
@@ -396,7 +396,7 @@ extension StringZillaViewable {
                     length,
                     form.rawValue,
                     &violation,
-                    Capabilities.cpus.native,
+                    Capability.cpus.native,
                     nil
                 )
             )
@@ -407,41 +407,34 @@ extension StringZillaViewable {
         return result
     }
 
-    /// Returns `true` if the content is already in the given Unicode normalization form.
-    /// - Parameter form: The normalization form to test.
-    /// - Returns: `true` when no normalization violation is found.
-    public func isUTF8Normalized(_ form: StringZillaNormalizationForm) -> Bool {
-        utf8NormalizationViolation(form) == nil
-    }
-
     /// Finds the first uncased occurrence of `needle` using full Unicode case folding.
     /// Returns a byte-accurate range into the receiver.
     @_specialize(where Self == String, S == String)
     @_specialize(where Self == String.UTF8View, S == String.UTF8View)
-    public func utf8UncasedSearch<S: StringZillaViewable>(substring needle: S) -> Range<Index>? {
+    public func utf8UncasedSearch<S: Viewable>(_ needle: S) -> Range<Index>? {
         var result: Range<Index>?
         withStringZillaScope { hPointer, hLength in
             needle.withStringZillaScope { nPointer, nLength in
                 var prepared = sz_utf8_uncased_needle_t()
                 stringZillaCheck(
-                    sz_utf8_uncased_needle_init_best(nPointer, nLength, &prepared, Capabilities.cpus.native, nil)
+                    sz_utf8_uncased_needle_init_best(nPointer, nLength, &prepared, Capability.cpus.native, nil)
                 )
                 var match: sz_cptr_t?
-                var matchedLength: sz_size_t = 0
+                var matchLength: sz_size_t = 0
                 stringZillaCheck(
                     sz_utf8_uncased_search_best(
                         hPointer,
                         hLength,
                         &prepared,
                         &match,
-                        &matchedLength,
-                        Capabilities.cpus.native,
+                        &matchLength,
+                        Capability.cpus.native,
                         nil
                     )
                 )
                 if let matchPointer = match {
                     let start = self.stringZillaByteOffset(forByte: matchPointer, after: hPointer)
-                    let endPointer = matchPointer.advanced(by: Int(matchedLength))
+                    let endPointer = matchPointer.advanced(by: Int(matchLength))
                     let end = self.stringZillaByteOffset(forByte: endPointer, after: hPointer)
                     result = start ..< end
                 }
@@ -453,7 +446,7 @@ extension StringZillaViewable {
     /// Splits the content into UAX-29 words per Unicode TR29, in order. Unlike whitespace
     /// splitting, the words tile the input: every byte belongs to exactly one word.
     /// - Returns: Byte-accurate ranges into the receiver, one per word.
-    public func utf8Words() -> [Range<Index>] {
+    public func utf8Wordbreaks() -> [Range<Index>] {
         var ranges: [Range<Index>] = []
         withStringZillaScope { pointer, length in
             let capacity = 64
@@ -468,7 +461,7 @@ extension StringZillaViewable {
                         &lengths,
                         sz_size_t(capacity),
                         &count,
-                        Capabilities.cpus.native,
+                        Capability.cpus.native,
                         nil
                     )
                 )
@@ -488,14 +481,14 @@ extension StringZillaViewable {
     ///
     /// The delimiters partition the text into the N+1 _gaps_ between them, so a string with N
     /// newlines yields N+1 segments. By default empty segments are kept (`skipEmpty: false`), so
-    /// `"a\n\nb\n".utf8Lines()` → `["a", "", "b", ""]`.
+    /// `"a\n\nb\n".utf8SplitNewlines()` → `["a", "", "b", ""]`.
     ///
     /// - Note: This differs from the Swift standard library's
     ///   `split(omittingEmptySubsequences: true)`, which drops empty subsequences by default.
     ///   Pass `skipEmpty: true` for that behavior.
     /// - Parameter skipEmpty: When `true`, zero-length segments are omitted, defaulting to `false`.
     /// - Returns: Byte-accurate ranges into the receiver, one per segment.
-    public func utf8Lines(skipEmpty: Bool = false) -> [Range<Index>] {
+    public func utf8SplitNewlines(skipEmpty: Bool = false) -> [Range<Index>] {
         return utf8Split(skipEmpty: skipEmpty, onNewlines: true)
     }
 
@@ -504,20 +497,20 @@ extension StringZillaViewable {
     /// The delimiters partition the text into the N+1 _gaps_ between them, so a string with N
     /// whitespace characters yields N+1 segments. By default, with `skipEmpty: false`, empty
     /// segments are kept. Pass `skipEmpty: true` to drop runs of whitespace as separators, as in
-    /// `"  hi  ".utf8Tokens(skipEmpty: true)` → `["hi"]`.
+    /// `"  hi  ".utf8SplitWhitespaces(skipEmpty: true)` → `["hi"]`.
     ///
     /// - Note: This differs from the Swift standard library's
     ///   `split(omittingEmptySubsequences: true)`, which drops empty subsequences by default.
     ///   Pass `skipEmpty: true` for that behavior.
     /// - Parameter skipEmpty: When `true`, zero-length segments are omitted, defaulting to `false`.
     /// - Returns: Byte-accurate ranges into the receiver, one per segment.
-    public func utf8Tokens(skipEmpty: Bool = false) -> [Range<Index>] {
+    public func utf8SplitWhitespaces(skipEmpty: Bool = false) -> [Range<Index>] {
         return utf8Split(skipEmpty: skipEmpty, onNewlines: false)
     }
 
-    /// Shared driver for delimiter-based UTF-8 splitting (`utf8Lines` / `utf8Tokens`).
+    /// Shared driver of the delimiter-based splits, `utf8SplitNewlines` and `utf8SplitWhitespaces`.
     ///
-    /// Batches delimiters through the tokenizer kernel, like `utf8Words()` batches words, but
+    /// Batches delimiters through the tokenizer kernel, like `utf8Wordbreaks()` batches words, but
     /// whereas words _tile_ the input, the delimiters here are discarded and the _gaps_ between
     /// them become the segments. A full batch resumes right after its last delimiter, and the gap
     /// after the last delimiter, possibly empty, closes the split, so N delimiters always produce
@@ -556,7 +549,7 @@ extension StringZillaViewable {
                         sz_size_t(capacity),
                         &count,
                         &consumed,
-                        Capabilities.cpus.native,
+                        Capability.cpus.native,
                         nil
                     )
                 )
@@ -572,29 +565,29 @@ extension StringZillaViewable {
 
     /// Lexicographic byte-order comparison, SIMD-accelerated via `sz_order_best`.
     /// - Parameter other: The string to compare against.
-    /// - Returns: `.ascending`, `.equal`, or `.descending`.
+    /// - Returns: `.less`, `.equal`, or `.greater`.
     @_specialize(where Self == String, S == String)
     @_specialize(where Self == String.UTF8View, S == String.UTF8View)
-    public func compare<S: StringZillaViewable>(_ other: S) -> StringZillaOrdering {
+    public func order<S: Viewable>(_ other: S) -> Ordering {
         var ordering = sz_equal_k
         withStringZillaScope { aPointer, aLength in
             other.withStringZillaScope { bPointer, bLength in
                 stringZillaCheck(
-                    sz_order_best(aPointer, aLength, bPointer, bLength, &ordering, Capabilities.cpus.native, nil)
+                    sz_order_best(aPointer, aLength, bPointer, bLength, &ordering, Capability.cpus.native, nil)
                 )
             }
         }
-        if ordering == sz_less_k { return .ascending }
-        if ordering == sz_greater_k { return .descending }
+        if ordering == sz_less_k { return .less }
+        if ordering == sz_greater_k { return .greater }
         return .equal
     }
 
     /// Uncased comparison using full Unicode case folding, via `sz_utf8_uncased_order_best`.
     /// - Parameter other: The string to compare against.
-    /// - Returns: `.ascending`, `.equal`, or `.descending`.
+    /// - Returns: `.less`, `.equal`, or `.greater`.
     @_specialize(where Self == String, S == String)
     @_specialize(where Self == String.UTF8View, S == String.UTF8View)
-    public func utf8UncasedOrder<S: StringZillaViewable>(_ other: S) -> StringZillaOrdering {
+    public func utf8UncasedOrder<S: Viewable>(_ other: S) -> Ordering {
         var ordering = sz_equal_k
         withStringZillaScope { aPointer, aLength in
             other.withStringZillaScope { bPointer, bLength in
@@ -605,14 +598,14 @@ extension StringZillaViewable {
                         bPointer,
                         bLength,
                         &ordering,
-                        Capabilities.cpus.native,
+                        Capability.cpus.native,
                         nil
                     )
                 )
             }
         }
-        if ordering == sz_less_k { return .ascending }
-        if ordering == sz_greater_k { return .descending }
+        if ordering == sz_less_k { return .less }
+        if ordering == sz_greater_k { return .greater }
         return .equal
     }
 
@@ -621,12 +614,12 @@ extension StringZillaViewable {
     /// - Returns: `true` if the byte contents are identical.
     @_specialize(where Self == String, S == String)
     @_specialize(where Self == String.UTF8View, S == String.UTF8View)
-    public func equals<S: StringZillaViewable>(_ other: S) -> Bool {
+    public func equal<S: Viewable>(_ other: S) -> Bool {
         var equal = sz_false_k
         withStringZillaScope { aPointer, aLength in
             other.withStringZillaScope { bPointer, bLength in
                 guard aLength == bLength else { return }
-                stringZillaCheck(sz_equal_best(aPointer, bPointer, aLength, &equal, Capabilities.cpus.native, nil))
+                stringZillaCheck(sz_equal_best(aPointer, bPointer, aLength, &equal, Capability.cpus.native, nil))
             }
         }
         return equal == sz_true_k
@@ -639,7 +632,7 @@ public final class UTF8UncasedNeedle: @unchecked Sendable {
     private let bytes: UnsafeMutableBufferPointer<CChar>  // The needle copy that `prepared` points into.
     private var prepared = sz_utf8_uncased_needle_t()
 
-    public init<S: StringZillaViewable>(_ needle: S) throws(Error) {
+    public init<S: Viewable>(_ needle: S) throws(Error) {
         bytes = needle.withStringZillaScope { pointer, length in
             let copy = UnsafeMutableBufferPointer<CChar>.allocate(capacity: Int(length))
             _ = copy.initialize(from: UnsafeBufferPointer(start: pointer, count: Int(length)))
@@ -650,7 +643,7 @@ public final class UTF8UncasedNeedle: @unchecked Sendable {
                 bytes.baseAddress,
                 sz_size_t(bytes.count),
                 &prepared,
-                Capabilities.cpus.native,
+                Capability.cpus.native,
                 nil
             )
         )
@@ -659,26 +652,26 @@ public final class UTF8UncasedNeedle: @unchecked Sendable {
     deinit { bytes.deallocate() }
 
     /// Finds the first uncased match of the needle, whose byte length folding may change.
-    public func findFirst<S: StringZillaViewable>(in haystack: S) -> Range<S.Index>? {
+    public func searchIn<S: Viewable>(_ haystack: S) -> Range<S.Index>? {
         var result: Range<S.Index>?
         haystack.withStringZillaScope { hPointer, hLength in
             withUnsafePointer(to: prepared) { needle in
                 var match: sz_cptr_t?
-                var matchedLength: sz_size_t = 0
+                var matchLength: sz_size_t = 0
                 stringZillaCheck(
                     sz_utf8_uncased_search_best(
                         hPointer,
                         hLength,
                         needle,
                         &match,
-                        &matchedLength,
-                        Capabilities.cpus.native,
+                        &matchLength,
+                        Capability.cpus.native,
                         nil
                     )
                 )
                 if let matchPointer = match {
                     let start = haystack.stringZillaByteOffset(forByte: matchPointer, after: hPointer)
-                    let endPointer = matchPointer.advanced(by: Int(matchedLength))
+                    let endPointer = matchPointer.advanced(by: Int(matchLength))
                     let end = haystack.stringZillaByteOffset(forByte: endPointer, after: hPointer)
                     result = start ..< end
                 }
@@ -698,7 +691,7 @@ public class Hasher {
     /// - Parameter seed: The seed value for the hash function, defaulting to 0.
     public init(seed: UInt64 = 0) {
         state = sz_hash_state_t()
-        stringZillaCheck(sz_hash_state_init_best(&state, sz_u64_t(seed), Capabilities.cpus.native, nil))
+        stringZillaCheck(sz_hash_state_init_best(&state, sz_u64_t(seed), Capability.cpus.native, nil))
     }
 
     deinit {
@@ -709,9 +702,9 @@ public class Hasher {
     /// - Parameter content: The string content to add to the hash.
     /// - Returns: Self for method chaining.
     @discardableResult
-    public func update<S: StringZillaViewable>(_ content: S) -> Hasher {
+    public func update<S: Viewable>(_ content: S) -> Hasher {
         content.withStringZillaScope { pointer, length in
-            stringZillaCheck(sz_hash_state_update_best(&state, pointer, length, Capabilities.cpus.native, nil))
+            stringZillaCheck(sz_hash_state_update_best(&state, pointer, length, Capability.cpus.native, nil))
         }
         return self
     }
@@ -719,19 +712,16 @@ public class Hasher {
     /// Finalizes the hash computation and returns the result.
     /// - Returns: The computed 64-bit hash value.
     /// - Note: This is a non-consuming operation and can be called multiple times.
-    public func finalize() -> UInt64 {
+    public func digest() -> UInt64 {
         var hash = sz_u64_t()
-        stringZillaCheck(sz_hash_state_digest_best(&state, &hash, Capabilities.cpus.native, nil))
+        stringZillaCheck(sz_hash_state_digest_best(&state, &hash, Capability.cpus.native, nil))
         return UInt64(hash)
     }
-
-    /// Alias for `finalize()`.
-    public func digest() -> UInt64 { return finalize() }
 
     /// Restarts the hasher.
     /// - Parameter seed: The seed value, required as the original one is not retained.
     public func reset(seed: UInt64) {
-        stringZillaCheck(sz_hash_state_init_best(&state, sz_u64_t(seed), Capabilities.cpus.native, nil))
+        stringZillaCheck(sz_hash_state_init_best(&state, sz_u64_t(seed), Capability.cpus.native, nil))
     }
 }
 
@@ -743,7 +733,7 @@ public class SHA256 {
     /// Creates a new SHA-256 hasher.
     public init() {
         state = sz_sha256_state_t()
-        stringZillaCheck(sz_sha256_state_init_best(&state, Capabilities.cpus.native, nil))
+        stringZillaCheck(sz_sha256_state_init_best(&state, Capability.cpus.native, nil))
     }
 
     deinit {
@@ -754,9 +744,9 @@ public class SHA256 {
     /// - Parameter content: The data to add to the hash.
     /// - Returns: Self for method chaining.
     @discardableResult
-    public func update<S: StringZillaViewable>(_ content: S) -> SHA256 {
+    public func update<S: Viewable>(_ content: S) -> SHA256 {
         content.withStringZillaScope { pointer, length in
-            stringZillaCheck(sz_sha256_state_update_best(&state, pointer, length, Capabilities.cpus.native, nil))
+            stringZillaCheck(sz_sha256_state_update_best(&state, pointer, length, Capability.cpus.native, nil))
         }
         return self
     }
@@ -768,7 +758,7 @@ public class SHA256 {
     public func update(_ data: [UInt8]) -> SHA256 {
         data.withUnsafeBufferPointer { bufferPointer in
             withStringZillaBuffer(bufferPointer) { pointer, length in
-                stringZillaCheck(sz_sha256_state_update_best(&state, pointer, length, Capabilities.cpus.native, nil))
+                stringZillaCheck(sz_sha256_state_update_best(&state, pointer, length, Capability.cpus.native, nil))
             }
         }
         return self
@@ -777,18 +767,15 @@ public class SHA256 {
     /// Finalizes the hash computation and returns the result as a 32-byte array.
     /// - Returns: The computed SHA-256 digest.
     /// - Note: This is a non-consuming operation and can be called multiple times.
-    public func finalize() -> [UInt8] {
+    public func digest() -> [UInt8] {
         var digest = [UInt8](repeating: 0, count: 32)
         digest.withUnsafeMutableBufferPointer { bufferPointer in
             stringZillaCheck(
-                sz_sha256_state_digest_best(&state, bufferPointer.baseAddress!, Capabilities.cpus.native, nil)
+                sz_sha256_state_digest_best(&state, bufferPointer.baseAddress!, Capability.cpus.native, nil)
             )
         }
         return digest
     }
-
-    /// Alias for `finalize()`.
-    public func digest() -> [UInt8] { return finalize() }
 
     /// Returns the current SHA-256 hash as a lowercase hexadecimal string.
     /// - Returns: A 64-character hex string.
@@ -806,23 +793,23 @@ public class SHA256 {
 
     /// Resets the hasher to its initial state.
     public func reset() {
-        stringZillaCheck(sz_sha256_state_init_best(&state, Capabilities.cpus.native, nil))
+        stringZillaCheck(sz_sha256_state_init_best(&state, Capability.cpus.native, nil))
     }
 }
 
-extension StringZillaViewable {
+extension Viewable {
     /// Computes the SHA-256 cryptographic hash of the content.
     /// - Returns: A 32-byte array containing the SHA-256 digest.
     public func sha256() -> [UInt8] {
         var state = sz_sha256_state_t()
-        stringZillaCheck(sz_sha256_state_init_best(&state, Capabilities.cpus.native, nil))
+        stringZillaCheck(sz_sha256_state_init_best(&state, Capability.cpus.native, nil))
         withStringZillaScope { pointer, length in
-            stringZillaCheck(sz_sha256_state_update_best(&state, pointer, length, Capabilities.cpus.native, nil))
+            stringZillaCheck(sz_sha256_state_update_best(&state, pointer, length, Capability.cpus.native, nil))
         }
         var digest = [UInt8](repeating: 0, count: 32)
         digest.withUnsafeMutableBufferPointer { bufferPointer in
             stringZillaCheck(
-                sz_sha256_state_digest_best(&state, bufferPointer.baseAddress!, Capabilities.cpus.native, nil)
+                sz_sha256_state_digest_best(&state, bufferPointer.baseAddress!, Capability.cpus.native, nil)
             )
         }
         return digest
@@ -832,48 +819,48 @@ extension StringZillaViewable {
 // MARK: - Capabilities and Devices
 
 /// A set of capabilities of a CPU or a GPU, as a ``Device`` reports them.
-public struct Capabilities: OptionSet, Sendable, CustomStringConvertible {
+public struct Capability: OptionSet, Sendable, CustomStringConvertible {
     public let rawValue: UInt64
     public init(rawValue: UInt64) { self.rawValue = rawValue }
 
     /// The C API's mask: `UInt` on Linux, where `sz_capability_t` is `unsigned long`.
     var native: sz_capability_t { sz_capability_t(rawValue) }
 
-    public static let serial = Capabilities(rawValue: 1 << 0)
-    public static let westmere = Capabilities(rawValue: 1 << 1)
-    public static let goldmont = Capabilities(rawValue: 1 << 2)
-    public static let haswell = Capabilities(rawValue: 1 << 3)
-    public static let skylake = Capabilities(rawValue: 1 << 4)
-    public static let iceLake = Capabilities(rawValue: 1 << 5)
-    public static let neon = Capabilities(rawValue: 1 << 6)
-    public static let neonAES = Capabilities(rawValue: 1 << 7)
-    public static let neonSHA = Capabilities(rawValue: 1 << 8)
-    public static let sve = Capabilities(rawValue: 1 << 9)
-    public static let sve2 = Capabilities(rawValue: 1 << 10)
-    public static let sve2AES = Capabilities(rawValue: 1 << 11)
-    public static let rvv = Capabilities(rawValue: 1 << 12)
-    public static let rvvCrypto = Capabilities(rawValue: 1 << 13)
-    public static let v128 = Capabilities(rawValue: 1 << 14)
-    public static let v128Relaxed = Capabilities(rawValue: 1 << 15)
-    public static let loongsonASX = Capabilities(rawValue: 1 << 16)
-    public static let powerVSX = Capabilities(rawValue: 1 << 17)
+    public static let serial = Capability(rawValue: 1 << 0)
+    public static let westmere = Capability(rawValue: 1 << 1)
+    public static let goldmont = Capability(rawValue: 1 << 2)
+    public static let haswell = Capability(rawValue: 1 << 3)
+    public static let skylake = Capability(rawValue: 1 << 4)
+    public static let iceLake = Capability(rawValue: 1 << 5)
+    public static let neon = Capability(rawValue: 1 << 6)
+    public static let neonAES = Capability(rawValue: 1 << 7)
+    public static let neonSHA = Capability(rawValue: 1 << 8)
+    public static let sve = Capability(rawValue: 1 << 9)
+    public static let sve2 = Capability(rawValue: 1 << 10)
+    public static let sve2AES = Capability(rawValue: 1 << 11)
+    public static let rvv = Capability(rawValue: 1 << 12)
+    public static let rvvCrypto = Capability(rawValue: 1 << 13)
+    public static let v128 = Capability(rawValue: 1 << 14)
+    public static let v128Relaxed = Capability(rawValue: 1 << 15)
+    public static let loongsonASX = Capability(rawValue: 1 << 16)
+    public static let powerVSX = Capability(rawValue: 1 << 17)
 
-    public static let cuda = Capabilities(rawValue: 1 << 48)
-    public static let ampere = Capabilities(rawValue: 1 << 49)
-    public static let hopper = Capabilities(rawValue: 1 << 51)
-    public static let blackwell = Capabilities(rawValue: 1 << 52)
-    public static let rocm = Capabilities(rawValue: 1 << 56)
-    public static let cdna3 = Capabilities(rawValue: 1 << 57)
-    public static let cdna4 = Capabilities(rawValue: 1 << 58)
-    public static let cdna5 = Capabilities(rawValue: 1 << 59)
-    public static let metal = Capabilities(rawValue: 1 << 60)
+    public static let cuda = Capability(rawValue: 1 << 48)
+    public static let ampere = Capability(rawValue: 1 << 49)
+    public static let hopper = Capability(rawValue: 1 << 51)
+    public static let blackwell = Capability(rawValue: 1 << 52)
+    public static let rocm = Capability(rawValue: 1 << 56)
+    public static let cdna3 = Capability(rawValue: 1 << 57)
+    public static let cdna4 = Capability(rawValue: 1 << 58)
+    public static let cdna5 = Capability(rawValue: 1 << 59)
+    public static let metal = Capability(rawValue: 1 << 60)
 
     /// Every CPU capability, the bits below the first GPU vendor's.
-    public static let cpus = Capabilities(rawValue: (1 << 48) - 1)
+    public static let cpus = Capability(rawValue: (1 << 48) - 1)
     /// Every GPU capability.
-    public static let gpus: Capabilities = [.cuda, .ampere, .hopper, .blackwell, .rocm, .cdna3, .cdna4, .cdna5, .metal]
+    public static let gpus: Capability = [.cuda, .ampere, .hopper, .blackwell, .rocm, .cdna3, .cdna4, .cdna5, .metal]
     /// Every capability.
-    public static let any = Capabilities(rawValue: .max)
+    public static let any = Capability(rawValue: .max)
 
     /// The capability names, comma-separated, like "serial,neon".
     public var description: String {
@@ -892,7 +879,7 @@ public enum DeviceKind: Sendable {
 
 /// Why a call failed, one case per failing `sz_status_t`, which `sz_status_name` spells.
 public enum Status: Int32, Sendable {
-    case badAllocation = -10
+    case badAlloc = -10
     case invalidUTF8 = -12
     case containsDuplicates = -13
     case overflowRisk = -14
@@ -956,7 +943,7 @@ public struct Device: Sendable, Equatable {
     /// Device `ordinal` of `kind`.
     /// - Throws: ``Error`` past the last device of `kind`.
     public init(kind: DeviceKind, ordinal: Int) throws(Error) {
-        guard ordinal >= 0, ordinal < (try Device.count(kind)) else {
+        guard ordinal >= 0, ordinal < (try Device.countDevices(kind)) else {
             throw fail(.missingGPU, "no \(kind) device \(ordinal)")
         }
         self.init(kind: kind, unchecked: ordinal)
@@ -965,7 +952,7 @@ public struct Device: Sendable, Equatable {
     /// How many devices of `kind` the process sees: one CPU, or the GPUs its runtime counts,
     /// zero without one.
     /// - Throws: ``Error`` when the runtime can't be queried.
-    public static func count(_ kind: DeviceKind) throws(Error) -> Int {
+    public static func countDevices(_ kind: DeviceKind) throws(Error) -> Int {
         var count: sz_size_t = 1
         var status = sz_success_k
         switch kind {
@@ -985,7 +972,7 @@ public struct Device: Sendable, Equatable {
         _ cuda: GPUQuery,
         _ rocm: GPUQuery,
         _ metal: GPUQuery
-    ) throws(Error) -> Capabilities {
+    ) throws(Error) -> Capability {
         var mask: sz_capability_t = 0
         let device = sz_size_t(ordinal)
         switch kind {
@@ -994,13 +981,13 @@ public struct Device: Sendable, Equatable {
         case .rocm: try check(rocm(device, &mask))
         case .metal: try check(metal(device, &mask))
         }
-        return Capabilities(rawValue: UInt64(mask))
+        return Capability(rawValue: UInt64(mask))
     }
 
     private typealias GPUQuery = (sz_size_t, UnsafeMutablePointer<sz_capability_t>?) -> sz_status_t
 
     /// What this device runs, whether or not this binary holds kernels for it.
-    public var capabilitiesDetected: Capabilities {
+    public var capabilitiesDetected: Capability {
         get throws(Error) {
             try query(
                 sz_capabilities_detected_cpu,
@@ -1012,7 +999,7 @@ public struct Device: Sendable, Equatable {
     }
 
     /// What this binary holds kernels for that this device runs, whether or not it offers them.
-    public var capabilitiesCompiled: Capabilities {
+    public var capabilitiesCompiled: Capability {
         get throws(Error) {
             try query(
                 sz_capabilities_compiled_cpu,
@@ -1024,8 +1011,8 @@ public struct Device: Sendable, Equatable {
     }
 
     /// What this device's calls run: ``capabilitiesDetected`` and ``capabilitiesCompiled`` at
-    /// once. On the CPU it always contains ``Capabilities/serial``.
-    public var capabilitiesEnabled: Capabilities {
+    /// once. On the CPU it always contains ``Capability/serial``.
+    public var capabilitiesEnabled: Capability {
         get throws(Error) {
             try query(
                 sz_capabilities_enabled_cpu,
@@ -1039,7 +1026,7 @@ public struct Device: Sendable, Equatable {
     /// Configures the current thread for `capabilities`, usually ``capabilitiesEnabled``. Call it
     /// once on every thread that runs kernels.
     /// - Throws: ``Error`` on a GPU, which has no thread state to configure.
-    public func configureThread(_ capabilities: Capabilities) throws(Error) {
+    public func configureThread(_ capabilities: Capability) throws(Error) {
         guard kind == .cpu else { throw fail(.missingKernel, "GPUs have no thread state to configure") }
         try check(sz_configure_thread_cpu(capabilities.native))
     }

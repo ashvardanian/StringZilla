@@ -80,8 +80,8 @@ def outputs(texts, stream):
         fixed(f"{name} contains", engine.contains, memoryview(bytearray(count // 8 + 1)))
         fixed(f"{name} counts", engine.counts, sizes(count))
         for capacity in (None, 3):
-            results[f"{name} find {capacity}"] = packed_rows(
-                lambda rows, offsets, stream, engine=engine: engine.find(strings, rows, offsets, stream=stream),
+            results[f"{name} search {capacity}"] = packed_rows(
+                lambda rows, offsets, stream, engine=engine: engine.search(strings, rows, offsets, stream=stream),
                 matches,
                 count,
                 capacity,
@@ -117,8 +117,8 @@ def outputs(texts, stream):
     subdocuments.contains(documents, marks, stream=stream)
     subdocuments.counts(documents, counts, stream=stream)
     results["subdocuments"] = marks.tolist(), counts.tolist()
-    results["subdocuments find"] = packed_rows(
-        lambda rows, offsets, stream: subdocuments.find(documents, rows, offsets, stream=stream),
+    results["subdocuments search"] = packed_rows(
+        lambda rows, offsets, stream: subdocuments.search(documents, rows, offsets, stream=stream),
         matches,
         count,
         None,
@@ -157,7 +157,7 @@ def test_a_split_batch_skips_only_the_document_past_its_workspace():
         stream, rows, offsets = sz.Stream.cpu(threads), sizes(len(texts), 4), sizes(len(texts) + 1)
         smallest = engine.workspace(len(texts), len(texts[77]), stream=stream).device.smallest_bytes
         words = {"malformed": sizes(1), "overflow": sizes(1)}
-        engine.find(sz.Strings(texts), rows, offsets, stream=stream, workspace=bytearray(smallest), **words)
+        engine.search(sz.Strings(texts), rows, offsets, stream=stream, workspace=bytearray(smallest), **words)
         assert words["overflow"].tolist() == [1]
         found[threads] = rows.tolist(), offsets.tolist()
     assert found[8] == found[1]
@@ -180,7 +180,7 @@ def test_a_workspace_covers_the_threads_it_was_sized_for():
 
 def test_cpu_streams_refuse_bad_thread_counts():
     """A CPU stream takes one non-negative count, zero meaning every processor."""
-    sz.synchronize(sz.capabilities_enabled_cpu, sz.Stream.cpu())
+    sz.stream_synchronize(sz.capabilities_enabled_cpu, sz.Stream.cpu())
     with pytest.raises(ValueError, match="non-negative"):
         sz.Stream.cpu(-1)
     with pytest.raises(TypeError):

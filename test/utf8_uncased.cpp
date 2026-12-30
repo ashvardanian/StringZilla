@@ -54,7 +54,7 @@ void test_utf8_uncased_unit() {
     }
 
     // `utf8_uncased_matches` yields every non-overlapping case-insensitive match, the twin of
-    // Rust/Python `Utf8UncasedMatches`. Folding can change a match's byte length, so each yielded
+    // Rust/Python `UTF8UncasedMatches`. Folding can change a match's byte length, so each yielded
     // slice spans the matched bytes, not the needle's length.
     {
         expect_equal(sz::utf8_uncased_matches(str("Ab aB AB xyz ab"), "ab").template to<std::vector<std::string>>(),

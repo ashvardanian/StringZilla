@@ -14,8 +14,8 @@ import (
 	"unsafe"
 )
 
-// HashSHA256 computes the SHA-256 cryptographic hash of the input data.
-func HashSHA256(data []byte) [32]byte {
+// SHA256Hash computes the SHA-256 cryptographic hash of the input data.
+func SHA256Hash(data []byte) [32]byte {
 	var state C.sz_sha256_state_t
 	check(C.sz_sha256_state_init_best(&state, C.sz_cap_cpus_k, nil))
 	if len(data) > 0 {

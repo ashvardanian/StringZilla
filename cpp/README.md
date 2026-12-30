@@ -61,13 +61,13 @@ Both also stream through `operator<<`, and `<stringzilla/hash.hpp>` specializes 
 Every operation a kernel of the library backs is a free function taking any string, from StringZilla and STL strings to string literals, and its member spelling is deleted, with a comment naming the function.
 These members are gone, each replaced by the free function of the same name with the string first, like `sz::find(text, "x")` for `text.find("x")`:
 
-- `find`, `rfind`, `contains`, `count`, `find_first_of`, `find_first_not_of`, `find_last_of`, `find_last_not_of`, `contains_only`, the `is_alpha` family, `partition`, `rpartition`, `lstrip`, `rstrip`, `strip`, `find_all`, `rfind_all`, `split` and `rsplit` in `<stringzilla/find.hpp>`, where `split(byteset)` is `sz::split_characters` and `splitlines()` is `sz::split_characters(text, sz::newlines_set())`;
+- `find`, `rfind`, `contains`, `count`, `find_byteset`, `find_not_byteset`, `rfind_byteset`, `rfind_not_byteset`, `contains_only`, the `is_alpha` family, `partition`, `rpartition`, `lstrip`, `rstrip`, `strip`, `find_all`, `rfind_all`, `split` and `rsplit` in `<stringzilla/find.hpp>`, where `split(byteset)` is `sz::split_byteset` and `splitlines()` is `sz::split_byteset(text, sz::newlines_set())`;
 - `starts_with`, `ends_with`, and the matching `remove_prefix` and `remove_suffix` in `<stringzilla/compare.hpp>`;
 - `hash`, `hash_multiseed`, `bytesum` and `fill_random` in `<stringzilla/hash.hpp>`, with `sz::hash_t` and the `std::hash` specializations;
 - `utf8_count`, `utf8_seek`, `utf8_runes` and the other `utf8_*` ranges in `<stringzilla/utf8_runes.hpp>` and its siblings;
 - `utf8_find_denormalized`, `is_normalized`, `utf8_normalize`, `utf8_uncased_*` and `utf8_uncased_fold` in `<stringzilla/utf8_normalize.hpp>` and `<stringzilla/utf8_uncased.hpp>`;
-- `replace_all` in `<stringzilla/find.hpp>`, and `lookup` in `<stringzilla/strings_verbs.hpp>`, both taking the string to change in place;
-- the column members `find`, `hashes`, `utf8_count`, `to_rows`, `gather`, `escape`, `unescape`, `lookup`, `normalize` and `join` in `<stringzilla/strings_verbs.hpp>`, where `strings::split` is `sz::split_into` and `strings::split_lines` is `sz::split_lines`.
+- `replace_all` in `<stringzilla/find.hpp>`, and `lookup` as `sz::strings_lookup` in `<stringzilla/strings_verbs.hpp>`, both taking the string to change in place;
+- the column members in `<stringzilla/strings_verbs.hpp>`, under C's whole names: `find` is `sz::find_strings`, `hashes` is `sz::hash_strings`, `utf8_count` is `sz::utf8_count_strings`, `gather` is `sz::strings_to_tape`, `strings::split` is `sz::strings_split`, and `to_rows`, `escape`, `unescape`, `lookup`, `normalize`, `join` and `strings::split_lines` take the `strings_` prefix, like `sz::strings_escape`.
 
 A verb on the default CPU stream returns its plain result, and the overload taking a stream returns an `sz::expected`.
 The lazy ranges keep only views, so they take lvalues and borrowed views, and refuse an owning temporary like `std::string("a b")` at compile time.
@@ -84,8 +84,8 @@ Convenience byte-sets are available as free functions: `sz::whitespaces_set()`, 
 
 ## Searching and Counting
 
-`sz::find` and `sz::rfind` search any string for sub-strings, single characters, and byte-sets, beside `sz::contains`, `sz::starts_with`, `sz::ends_with`, and the full `find_first_of` / `find_last_of` / `find_first_not_of` / `find_last_not_of` family taking either a `byteset` or a string of bytes.
-For repeated matching there are lazy, allocation-free ranges: `sz::find_all(text, needle)` and `sz::rfind_all(text, needle)`, each with `sz::include_overlaps` / `sz::exclude_overlaps` tag overloads, alongside `sz::find_all_characters` and `sz::rfind_all_characters` over a byte-set.
+`sz::find` and `sz::rfind` search any string for sub-strings, and `sz::find_byte` and `sz::rfind_byte` for single characters, beside `sz::contains`, `sz::starts_with`, `sz::ends_with`, and the full `find_byteset` / `rfind_byteset` / `find_not_byteset` / `rfind_not_byteset` family taking either a `byteset` or a string of bytes.
+For repeated matching there are lazy, allocation-free ranges: `sz::find_all(text, needle)` and `sz::rfind_all(text, needle)`, each with `sz::include_overlaps` / `sz::exclude_overlaps` tag overloads, alongside `sz::find_all_byteset` and `sz::rfind_all_byteset` over a byte-set.
 An empty needle matches at every offset from 0 to `size()` inclusive, so it yields `size() + 1` zero-width matches.
 
 ```cpp
@@ -102,10 +102,10 @@ int main() {
     assert(sz::ends_with(haystack, "fox"));
 
     std::size_t words = 0;
-    for (auto word : sz::find_all_characters(haystack, sz::whitespaces_set())) (void)word, ++words;
+    for (auto word : sz::find_all_byteset(haystack, sz::whitespaces_set())) (void)word, ++words;
 
     auto vowels = sz::byteset_t {"aeiou", 5};
-    auto first_vowel = sz::find_first_of(haystack, vowels);
+    auto first_vowel = sz::find_byteset(haystack, vowels);
     assert(first_vowel == 2); // index of 'e'
     return 0;
 }
@@ -121,7 +121,7 @@ This is a C++-only convenience layer; the C ABI provides the underlying scans `s
 The pattern can be a view, a single character, or a byte-set.
 
 `sz::split` and `sz::rsplit` return lazy ranges of `string_view`s.
-`sz::split(text, needle)` yields a `sz::find_splits_view`, `sz::rsplit(text, needle)` yields a `sz::rfind_splits_view`, and `sz::split_characters(text, set)` and `sz::rsplit_characters(text, set)` yield the matching character-splitter views, like `sz::split_characters(text, sz::newlines_set())` for lines.
+`sz::split(text, needle)` yields a `sz::find_splits_view`, `sz::rsplit(text, needle)` yields a `sz::rfind_splits_view`, and `sz::split_byteset(text, set)` and `sz::rsplit_byteset(text, set)` yield the matching character-splitter views, like `sz::split_byteset(text, sz::newlines_set())` for lines.
 A trailing separator yields a final empty segment, and an empty separator never splits, yielding the whole text as the only segment.
 
 The key property is that these ranges are _lazy_ — they view the source buffer and walk it one `string_view` at a time, so the next boundary is computed only when you ask for it.
@@ -147,7 +147,7 @@ int main() {
     assert(fields == 3);
 
     sz::string_view_t doc = "line one\nline two\nline three";
-    for (sz::string_view_t line : sz::split_characters(doc, sz::newlines_set())) (void)line;
+    for (sz::string_view_t line : sz::split_byteset(doc, sz::newlines_set())) (void)line;
 
     return 0;
 }
@@ -271,7 +271,7 @@ int main() {
 }
 ```
 
-Translation — mapping every byte through a 256-entry lookup table — is offered both at the C ABI level through `sz_strings_lookup_best`, documented in the [C guide](../c/README.md#string-collections-and-containers), and in C++ through `sz::lookup`:
+Translation — mapping every byte through a 256-entry lookup table — is offered both at the C ABI level through `sz_strings_lookup_best`, documented in the [C guide](../c/README.md#string-collections-and-containers), and in C++ through `sz::strings_lookup`:
 
 ```cpp
 #include <stringzilla/stringzilla.hpp>
@@ -283,7 +283,7 @@ int main() {
 
     sz::string_t text;
     if (sz::failed(text.assign("hello"))) return 1;
-    if (sz::failed(sz::lookup(text.span(), to_upper))) return 1; // in place
+    if (sz::failed(sz::strings_lookup(text.span(), to_upper))) return 1; // in place
     assert(text == "HELLO");
     return 0;
 }
@@ -331,12 +331,12 @@ Sorting is stable and every scratch allocation comes from the allocator you pass
 Matching the all-`noexcept` surface, the C++ sort takes any container plus a string-extractor callable and writes the permutation into a caller-owned span, returning a `status_t`:
 
 ```cpp
-status_t sz::argsort(container, extractor, span<sz_size_t> order, top_count = 0,
-                     direction = sz::sort_direction_t::ascending_k, allocator = {},
-                     stream = {});
-status_t sz::argsort_utf8_uncased(container, extractor, span<sz_size_t> order, top_count = 0,
-                                  direction = sz::sort_direction_t::ascending_k, allocator = {},
-                                  stream = {});
+status_t sz::sort_order(container, extractor, span<sz_size_t> order, top_count = 0,
+                        direction = sz::sort_direction_t::ascending_k, allocator = {},
+                        stream = {});
+status_t sz::sort_uncased_order(container, extractor, span<sz_size_t> order, top_count = 0,
+                                direction = sz::sort_direction_t::ascending_k, allocator = {},
+                                stream = {});
 expected<size_t> sz::intersect(first, extractor, second, extractor, seed,
                                span<sz_size_t> first_positions, span<sz_size_t> second_positions,
                                allocator = {}, stream = {});
@@ -357,18 +357,18 @@ int main() {
     std::vector<sz::string_view_t> names = {"banana", "apple", "cherry"};
 
     sz_size_t order[3];
-    sz::status_t status = sz::argsort(
+    sz::status_t status = sz::sort_order(
         names, [](sz::string_view_t name) { return name; }, {order, 3});
     assert(status == sz::status_t::success_k);
     assert(order[0] == 1 && order[1] == 0 && order[2] == 2); // apple, banana, cherry
 
-    auto [sorted, sort_status] = sz::argsort(names, 0, sz::sort_direction_t::descending_k);
+    auto [sorted, sort_status] = sz::sort_order(names, 0, sz::sort_direction_t::descending_k);
     assert(sz::succeeded(sort_status) && sorted[0] == 2); // cherry first
     return 0;
 }
 ```
 
-Without output spans, `sz::argsort`, `sz::argsort_utf8_uncased` and `sz::intersect` allocate each result as an `sz::vector` from the allocator passed before the stream, and return them in an `expected`, never throwing.
+Without output spans, `sz::sort_order`, `sz::sort_uncased_order` and `sz::intersect` allocate each result as an `sz::vector` from the allocator passed before the stream, and return them in an `expected`, never throwing.
 A failure leaves those vectors empty.
 
 ## String Collections and Containers
@@ -398,18 +398,18 @@ int main() {
 ```
 
 Collections pair the same way: `sz::strings_view_t` views an Arrow `String` or `LargeString` array from `(data, offsets, count)`, a span of `sz::string_view_t`, or an owned column, and `sz::strings_t` owns one.
-Its conversions, `sz::gather`, `sz::escape`, `sz::unescape`, `sz::lookup` and `sz::normalize`, take the column first and return a fresh `sz::strings` inside an `sz::expected` with the status, leaving nothing allocated on failure.
-Each also has the form of its C twin, which writes a caller's `sz_strings_span_t`, whose last offset names the payload a short tape needs, and takes a workspace, both sized by `sz::gather_workspace` and its siblings.
+Its conversions, `sz::strings_to_tape`, `sz::strings_escape`, `sz::strings_unescape`, `sz::strings_lookup` and `sz::strings_normalize`, take the column first and return a fresh `sz::strings` inside an `sz::expected` with the status, leaving nothing allocated on failure.
+Each also has the form of its C twin, which writes a caller's `sz_strings_span_t`, whose last offset names the payload a short tape needs, and takes a workspace, both sized by `sz::strings_to_tape_workspace` and its siblings.
 On a GPU the owning forms join the stream, and the caller-tape forms only enqueue.
 An owning form on a GPU stream needs an allocator its device reaches, as the default heap is refused with `sz::status_t::device_memory_mismatch_k`:
 
 ```cpp
 auto [stream, opened] = sz::cuda_stream_t::make(); // on the first device
 auto [pinned, made] = sz::cuda_pinned_allocator<char>::make(stream);
-auto [gathered, status] = sz::gather(strings, pinned, stream);
+auto [gathered, status] = sz::strings_to_tape(strings, pinned, stream);
 ```
 
-`sz::find`, `sz::hashes` and `sz::to_rows` write into spans the caller owns, and `sz::split_into` and `sz::split_lines` cut one text into an owned column.
+`sz::find_strings`, `sz::hash_strings` and `sz::strings_to_rows` write into spans the caller owns, and `sz::strings_split` and `sz::strings_split_lines` cut one text into an owned column.
 Their caller-tape forms report the parts the text splits into through a `count` word, write offsets as the tape verbs do, and a tape of no parts counts them.
 Every one takes a stream, the default `sz::cpu_stream_t` unless given, whose mask picks the kernels like in the C dispatch points.
 
@@ -422,15 +422,15 @@ int main() {
     sz_u32_t const offsets[] = {0, 5, 9, 14};
     sz::strings_view_t const column(payload, offsets, 3); // an Arrow `String` array, no copies
 
-    auto const [escaped, escape_status] = sz::escape(column, sz_escape_json_k);
+    auto const [escaped, escape_status] = sz::strings_escape(column, sz_escape_json_k);
     if (sz::failed(escape_status)) return 1;
 
     std::size_t malformed_index = 0;
-    auto const [unescaped, unescape_status] = sz::unescape(escaped.view(), sz_escape_json_k, malformed_index);
+    auto const [unescaped, unescape_status] = sz::strings_unescape(escaped.view(), sz_escape_json_k, malformed_index);
     assert(sz::succeeded(unescape_status) && unescaped[1] == "beta");
 
     std::size_t positions[3];
-    if (sz::failed(sz::find(column, "a", positions))) return 1; // the first match in every string
+    if (sz::failed(sz::find_strings(column, "a", positions))) return 1; // the first match in every string
     return 0;
 }
 ```
@@ -447,7 +447,7 @@ Any other C policy the host can write, such as an arena, goes through `sz::polic
 alignas(64) char buffer[4096];
 sz_allocator_t arena;
 if (sz_allocator_init_arena(&arena, buffer, sizeof(buffer), 64) != sz_success_k) return 1;
-auto [gathered, status] = sz::gather(strings, sz::policy_allocator<char>(arena)); // no `malloc`
+auto [gathered, status] = sz::strings_to_tape(strings, sz::policy_allocator<char>(arena)); // no `malloc`
 ```
 
 On a GPU the allocator's type names the vendor's API and the kind of memory, and its `make(stream)` binds it to the stream's device:
@@ -527,7 +527,7 @@ status = engine.counts(sz::strings_view_t(haystacks), counts, sizeof(std::size_t
                        {workspace.data(), workspace.size()}); // {2, 0}
 sz_match_t matches[2];
 std::size_t offsets[3]; // one boundary per haystack, plus the total
-status = engine.find(sz::strings_view_t(haystacks), matches, offsets, overflow, {workspace.data(), workspace.size()});
+status = engine.search(sz::strings_view_t(haystacks), matches, offsets, overflow, {workspace.data(), workspace.size()});
 ```
 
 JSON or XML paths select nodes in many documents, naming the first malformed path or document on failure:
@@ -565,7 +565,7 @@ assert(sz::string_view_t(target, offsets[2]) == "a#b#none");
 
 ## Capabilities & Devices
 
-Every verb that takes a stream, like `sz::lookup` or `sz::argsort`, defaults to the `sz::cpu_stream_t` from `<stringzilla/devices.hpp>`, which picks the best kernel this CPU runs.
+Every verb that takes a stream, like `sz::strings_lookup` or `sz::sort_order`, defaults to the `sz::cpu_stream_t` from `<stringzilla/devices.hpp>`, which picks the best kernel this CPU runs.
 Narrow the mask with `sz::cpu_stream_t::from_raw(capabilities, nullptr)`, and ask a GPU stream for its own with `capabilities()`.
 The C functions, like `sz_count_devices_cuda` and `sz_configure_thread_cpu`, count devices and prepare a CPU thread.
 A monoversioned build keeps only its best capability, so a mask narrowed below it answers `sz::status_t::missing_kernel_k`.
@@ -579,6 +579,7 @@ The [C guide](../c/README.md#runtime-dispatch) describes the masks and the capab
 | `"Loose"s.replace(2, 2, "vath", 1)`  | `"Love"` 🥰       | `(pos1, count1, str2, count2)` |
 
 StringZilla is designed to be a drop-in replacement for the C++ Standard Templates Library.
+A search over a set of bytes takes the library's own name, though, so `find_first_of` and `find_last_of` are `sz::find_byteset` and `sz::rfind_byteset`, and their `not_of` twins `sz::find_not_byteset` and `sz::rfind_not_byteset`.
 That said, some of the design decisions of STL strings are highly controversial, error-prone, and expensive.
 Most notably:
 
@@ -640,7 +641,7 @@ StringZilla brings some of that functionality to C++.
 - Content checks: `isalnum`, `isalpha`, `isascii`, `isdigit`, `islower`, `isspace`, `isupper`.
 - Trimming character sets: `lstrip`, `rstrip`, `strip`.
 - Trimming string matches: `remove_prefix`, `remove_suffix`.
-- Ranges of search results: `split`, `rsplit`, `split_characters`.
+- Ranges of search results: `split`, `rsplit`, `split_byteset`.
 - Number of non-overlapping substring matches: `count`.
 - Partitioning: `partition`, `rpartition`.
 
@@ -681,8 +682,8 @@ Here is a sneak peek of the most useful ones.
 sz::string_view_t text = "  user 42\n", domain = "example", tld = "com";
 sz::hash(text); // -> 64 bit unsigned integer
 text.ssize(); // -> signed length, sparing a `static_cast<std::ptrdiff_t>(text.size())`
-sz::contains_only(text, sz::byteset_t(" \t", 2)); // == sz::find_first_not_of(text, sz::byteset_t(" \t", 2)) == npos;
-sz::contains(text, ' '); // == sz::find(text, ' ') != npos;
+sz::contains_only(text, sz::byteset_t(" \t", 2)); // == sz::find_not_byteset(text, sz::byteset_t(" \t", 2)) == npos;
+sz::contains(text, ' '); // == sz::find_byte(text, ' ') != npos;
 
 // Simpler slicing than `substr`, with signed offsets like Python's
 text.front(5); // -> sz::string_view_t, like `text[:5]`

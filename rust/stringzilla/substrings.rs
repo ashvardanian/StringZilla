@@ -293,7 +293,7 @@ impl<V: Vendor> SubstringsEngine<V> {
     ///
     /// Once the scope joins, `overflow` holds the matches a device round found past the engine's
     /// `matches_budget`, before any cover, and zero when every match fit; a nonzero one leaves
-    /// `counts` undefined, here and in the offsets of [`SubstringsEngine::find`] and
+    /// `counts` undefined, here and in the offsets of [`SubstringsEngine::search`] and
     /// [`SubstringsEngine::replace`]. A host round has no budget and always writes zero. On a
     /// device it is memory the device reaches, like `workspace`.
     pub fn counts<'scope>(
@@ -332,7 +332,7 @@ impl<V: Vendor> SubstringsEngine<V> {
     /// `overflow` is not zero, as [`SubstringsEngine::counts`] writes it. A capacity too small is
     /// not an error: the first `matches.len()` matches are written, so a sizing call with an empty
     /// `matches` followed by one filling call needs no walk in between.
-    pub fn find<'scope>(
+    pub fn search<'scope>(
         &'scope self,
         haystacks: StringsView<'scope>,
         matches: &'scope mut [Match],
@@ -348,7 +348,7 @@ impl<V: Vendor> SubstringsEngine<V> {
         }
         let capacity = matches.len();
         unsafe {
-            sz_substrings_find(
+            sz_substrings_search(
                 (self as *const Self).cast(),
                 &haystacks.view,
                 optional_mut_ptr(matches),

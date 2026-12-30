@@ -586,7 +586,7 @@ static PyObject *AES256GCMEncryptor_associate(PyObject *self_obj, PyObject *cons
                                                                       capabilities, NULL);
     if (status != sz_success_k) {
         if (status == sz_unexpected_dimensions_k)
-            PyErr_SetString(PyExc_ValueError, "associate() must precede the first encrypt() and digest()");
+            PyErr_SetString(PyExc_ValueError, "associate() must precede the first update() and digest()");
         else sz_py_raise_status(status, "associate()");
         return NULL;
     }
@@ -594,11 +594,11 @@ static PyObject *AES256GCMEncryptor_associate(PyObject *self_obj, PyObject *cons
     return self_obj;
 }
 
-static PyObject *AES256GCMEncryptor_encrypt(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
-                                            PyObject *args_names_tuple) {
+static PyObject *AES256GCMEncryptor_update(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
+                                           PyObject *args_names_tuple) {
     AES256GCMEncryptor *self = (AES256GCMEncryptor *)self_obj;
     sz_capability_t capabilities;
-    if (sz_py_export_method_capabilities(args, positional_args_count, args_names_tuple, 1, "encrypt", &capabilities))
+    if (sz_py_export_method_capabilities(args, positional_args_count, args_names_tuple, 1, "update", &capabilities))
         return NULL;
     sz_string_view_t text;
     if (!sz_py_export_string_like(args[0], &text.start, &text.length)) {
@@ -612,8 +612,8 @@ static PyObject *AES256GCMEncryptor_encrypt(PyObject *self_obj, PyObject *const 
     if (status != sz_success_k) {
         Py_DECREF(output_obj);
         if (status == sz_overflow_risk_k)
-            PyErr_SetString(PyExc_OverflowError, "encrypt() passed 2**36 - 32 bytes, or digest() ended the message");
-        else sz_py_raise_status(status, "encrypt()");
+            PyErr_SetString(PyExc_OverflowError, "update() passed 2**36 - 32 bytes, or digest() ended the message");
+        else sz_py_raise_status(status, "update()");
         return NULL;
     }
     return output_obj;
@@ -691,7 +691,7 @@ static PyObject *AES256GCMDecryptor_associate(PyObject *self_obj, PyObject *cons
                                                                       capabilities, NULL);
     if (status != sz_success_k) {
         if (status == sz_unexpected_dimensions_k)
-            PyErr_SetString(PyExc_ValueError, "associate() must precede the first decrypt_unverified()");
+            PyErr_SetString(PyExc_ValueError, "associate() must precede the first update_unverified()");
         else sz_py_raise_status(status, "associate()");
         return NULL;
     }
@@ -699,11 +699,11 @@ static PyObject *AES256GCMDecryptor_associate(PyObject *self_obj, PyObject *cons
     return self_obj;
 }
 
-static PyObject *AES256GCMDecryptor_decrypt_unverified(PyObject *self_obj, PyObject *const *args,
-                                                       Py_ssize_t positional_args_count, PyObject *args_names_tuple) {
+static PyObject *AES256GCMDecryptor_update_unverified(PyObject *self_obj, PyObject *const *args,
+                                                      Py_ssize_t positional_args_count, PyObject *args_names_tuple) {
     AES256GCMDecryptor *self = (AES256GCMDecryptor *)self_obj;
     sz_capability_t capabilities;
-    if (sz_py_export_method_capabilities(args, positional_args_count, args_names_tuple, 1, "decrypt_unverified",
+    if (sz_py_export_method_capabilities(args, positional_args_count, args_names_tuple, 1, "update_unverified",
                                          &capabilities))
         return NULL;
     sz_string_view_t text;
@@ -717,7 +717,7 @@ static PyObject *AES256GCMDecryptor_decrypt_unverified(PyObject *self_obj, PyObj
         &self->decryptor, text.start, text.length, (sz_ptr_t)PyBytes_AsString(output_obj), capabilities, NULL);
     if (status != sz_success_k) {
         Py_DECREF(output_obj);
-        sz_py_raise_status(status, "decrypt_unverified()");
+        sz_py_raise_status(status, "update_unverified()");
         return NULL;
     }
     return output_obj;
@@ -881,7 +881,7 @@ static char const doc_AES256GCMEncryptor[] =                                    
     "  >>> key, nonce = sz.AES256GCMKey(bytes(32)), bytes(12)\n"                                   //
     "  >>> sealed = sz.AES256GCMEncryptor(key, nonce)\n"                                           //
     "  >>> ciphertext, tag = key.encrypt(b'hello', nonce)\n"                                       //
-    "  >>> sealed.encrypt(b'hel') + sealed.encrypt(b'lo') == ciphertext\n"                         //
+    "  >>> sealed.update(b'hel') + sealed.update(b'lo') == ciphertext\n"                           //
     "  True";
 
 static char const doc_AES256GCMEncryptor_associate[] =                                                    //
@@ -901,11 +901,11 @@ static char const doc_AES256GCMEncryptor_associate[] =                          
     "  >>> key, nonce = sz.AES256GCMKey(bytes(32)), bytes(12)\n"                                          //
     "  >>> sealed = sz.AES256GCMEncryptor(key, nonce).associate(b'head')\n"                               //
     "  >>> ciphertext, tag = key.encrypt(b'body', nonce, b'head')\n"                                      //
-    "  >>> sealed.encrypt(b'body') == ciphertext\n"                                                       //
+    "  >>> sealed.update(b'body') == ciphertext\n"                                                        //
     "  True";
 
-static char const doc_AES256GCMEncryptor_encrypt[] =                                                      //
-    "encrypt(data, *, capabilities=None) -> bytes\n"                                                      //
+static char const doc_AES256GCMEncryptor_update[] =                                                       //
+    "update(data, *, capabilities=None) -> bytes\n"                                                       //
     "\n"                                                                                                  //
     "Encrypt one chunk and absorb its ciphertext into the running tag.\n"                                 //
     "\n"                                                                                                  //
@@ -918,7 +918,7 @@ static char const doc_AES256GCMEncryptor_encrypt[] =                            
     "  OverflowError: If the message passes 2**36 - 32 bytes, or `digest` ended it.\n"                    //
     "Example:\n"                                                                                          //
     "  >>> sealed = sz.AES256GCMEncryptor(sz.AES256GCMKey(bytes(32)), bytes(12))\n"                       //
-    "  >>> len(sealed.encrypt(b'chunk'))\n"                                                               //
+    "  >>> len(sealed.update(b'chunk'))\n"                                                                //
     "  5";
 
 static char const doc_AES256GCMEncryptor_digest[] =                                                    //
@@ -934,7 +934,7 @@ static char const doc_AES256GCMEncryptor_digest[] =                             
     "Example:\n"                                                                                       //
     "  >>> key, nonce = sz.AES256GCMKey(bytes(32)), bytes(12)\n"                                       //
     "  >>> sealed = sz.AES256GCMEncryptor(key, nonce)\n"                                               //
-    "  >>> _ = sealed.encrypt(b'hello')\n"                                                             //
+    "  >>> _ = sealed.update(b'hello')\n"                                                              //
     "  >>> ciphertext, tag = key.encrypt(b'hello', nonce)\n"                                           //
     "  >>> sealed.digest() == tag\n"                                                                   //
     "  True";
@@ -955,7 +955,7 @@ static char const doc_AES256GCMDecryptor[] =                                    
     "Example:\n"                                                                                 //
     "  >>> key, nonce = sz.AES256GCMKey(bytes(32)), bytes(12)\n"                                 //
     "  >>> ciphertext, tag = key.encrypt(b'hello', nonce)\n"                                     //
-    "  >>> sz.AES256GCMDecryptor(key, nonce).decrypt_unverified(ciphertext)\n"                   //
+    "  >>> sz.AES256GCMDecryptor(key, nonce).update_unverified(ciphertext)\n"                    //
     "  b'hello'";
 
 static char const doc_AES256GCMDecryptor_associate[] =                                                    //
@@ -975,11 +975,11 @@ static char const doc_AES256GCMDecryptor_associate[] =                          
     "  >>> key, nonce = sz.AES256GCMKey(bytes(32)), bytes(12)\n"                                          //
     "  >>> ciphertext, tag = key.encrypt(b'body', nonce, b'head')\n"                                      //
     "  >>> opened = sz.AES256GCMDecryptor(key, nonce).associate(b'head')\n"                               //
-    "  >>> opened.decrypt_unverified(ciphertext)\n"                                                       //
+    "  >>> opened.update_unverified(ciphertext)\n"                                                        //
     "  b'body'";
 
-static char const doc_AES256GCMDecryptor_decrypt_unverified[] =                                           //
-    "decrypt_unverified(data, *, capabilities=None) -> bytes\n"                                           //
+static char const doc_AES256GCMDecryptor_update_unverified[] =                                            //
+    "update_unverified(data, *, capabilities=None) -> bytes\n"                                            //
     "\n"                                                                                                  //
     "Decrypt one chunk and absorb its ciphertext into the running tag. The bytes returned are\n"          //
     "not yet authenticated: nothing has checked that this ciphertext is genuine, so buffer them\n"        //
@@ -996,7 +996,7 @@ static char const doc_AES256GCMDecryptor_decrypt_unverified[] =                 
     "  >>> key, nonce = sz.AES256GCMKey(bytes(32)), bytes(12)\n"                                          //
     "  >>> ciphertext, tag = key.encrypt(b'hello', nonce)\n"                                              //
     "  >>> opened = sz.AES256GCMDecryptor(key, nonce)\n"                                                  //
-    "  >>> opened.decrypt_unverified(ciphertext)\n"                                                       //
+    "  >>> opened.update_unverified(ciphertext)\n"                                                        //
     "  b'hello'";
 
 static char const doc_AES256GCMDecryptor_verify[] =                                                       //
@@ -1014,7 +1014,7 @@ static char const doc_AES256GCMDecryptor_verify[] =                             
     "  >>> key, nonce = sz.AES256GCMKey(bytes(32)), bytes(12)\n"                                          //
     "  >>> ciphertext, tag = key.encrypt(b'hello', nonce)\n"                                              //
     "  >>> opened = sz.AES256GCMDecryptor(key, nonce)\n"                                                  //
-    "  >>> _ = opened.decrypt_unverified(ciphertext)\n"                                                   //
+    "  >>> _ = opened.update_unverified(ciphertext)\n"                                                    //
     "  >>> opened.verify(tag) is None\n"                                                                  //
     "  True";
 
@@ -1061,9 +1061,9 @@ PyType_Spec AES256GCMKeyType_spec = {
 
 static PyMethodDef AES256GCMEncryptor_methods[] = {
     {"associate", (PyCFunction)AES256GCMEncryptor_associate, STRINGZILLA_METHOD_FLAGS,
-     doc_AES256GCMEncryptor_associate},                                                                             //
-    {"encrypt", (PyCFunction)AES256GCMEncryptor_encrypt, STRINGZILLA_METHOD_FLAGS, doc_AES256GCMEncryptor_encrypt}, //
-    {"digest", (PyCFunction)AES256GCMEncryptor_digest, STRINGZILLA_METHOD_FLAGS, doc_AES256GCMEncryptor_digest},    //
+     doc_AES256GCMEncryptor_associate},                                                                          //
+    {"update", (PyCFunction)AES256GCMEncryptor_update, STRINGZILLA_METHOD_FLAGS, doc_AES256GCMEncryptor_update}, //
+    {"digest", (PyCFunction)AES256GCMEncryptor_digest, STRINGZILLA_METHOD_FLAGS, doc_AES256GCMEncryptor_digest}, //
     {NULL, NULL, 0, NULL},
 };
 
@@ -1085,8 +1085,8 @@ PyType_Spec AES256GCMEncryptorType_spec = {
 static PyMethodDef AES256GCMDecryptor_methods[] = {
     {"associate", (PyCFunction)AES256GCMDecryptor_associate, STRINGZILLA_METHOD_FLAGS,
      doc_AES256GCMDecryptor_associate}, //
-    {"decrypt_unverified", (PyCFunction)AES256GCMDecryptor_decrypt_unverified, STRINGZILLA_METHOD_FLAGS,
-     doc_AES256GCMDecryptor_decrypt_unverified},                                                                 //
+    {"update_unverified", (PyCFunction)AES256GCMDecryptor_update_unverified, STRINGZILLA_METHOD_FLAGS,
+     doc_AES256GCMDecryptor_update_unverified},                                                                  //
     {"verify", (PyCFunction)AES256GCMDecryptor_verify, STRINGZILLA_METHOD_FLAGS, doc_AES256GCMDecryptor_verify}, //
     {NULL, NULL, 0, NULL},
 };

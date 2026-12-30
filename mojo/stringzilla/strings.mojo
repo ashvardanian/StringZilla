@@ -10,7 +10,7 @@ from std.ffi import c_int
 from stringzilla.devices import Stream
 from stringzilla.types import (
     Byteset,
-    Capabilities,
+    Capability,
     Error,
     Input,
     Output,
@@ -68,27 +68,27 @@ struct SplitKind(Equatable, ImplicitlyCopyable, TrivialRegisterPassable):
 
 
 comptime TapeWorkspaceKernel = def(
-    Size, Size, Pointer[Size, MutAnyOrigin], Pointer[Workspace, MutAnyOrigin], Capabilities, StreamHandle
+    Size, Size, Pointer[Size, MutAnyOrigin], Pointer[Workspace, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The strings, their bytes, the payload that always suffices, and the scratch."""
 
 comptime EscapeWorkspaceKernel = def(
-    Size, Size, EscapeKind, Pointer[Size, MutAnyOrigin], Pointer[Workspace, MutAnyOrigin], Capabilities, StreamHandle
+    Size, Size, EscapeKind, Pointer[Size, MutAnyOrigin], Pointer[Workspace, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """`TapeWorkspaceKernel` with the format."""
 
 comptime NormalizeWorkspaceKernel = def(
-    Size, Size, NormalForm, Pointer[Size, MutAnyOrigin], Pointer[Workspace, MutAnyOrigin], Capabilities, StreamHandle
+    Size, Size, NormalForm, Pointer[Size, MutAnyOrigin], Pointer[Workspace, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """`TapeWorkspaceKernel` with the form."""
 
 comptime ToTapeKernel = def(
-    Input, Optional[Input], Size, Input, Optional[Output], Size, Capabilities, StreamHandle
+    Input, Optional[Input], Size, Input, Optional[Output], Size, Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The strings, their order, how many to write, the tape, and the scratch with its bytes."""
 
 comptime EscapeKernel = def(
-    Input, Optional[Input], Size, EscapeKind, Input, Optional[Output], Size, Capabilities, StreamHandle
+    Input, Optional[Input], Size, EscapeKind, Input, Optional[Output], Size, Capability, StreamHandle
 ) thin abi("C") -> c_int
 """`ToTapeKernel` with the format."""
 
@@ -101,32 +101,32 @@ comptime UnescapeKernel = def(
     Pointer[Size, MutAnyOrigin],
     Optional[Output],
     Size,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """`EscapeKernel` with the first malformed string."""
 
 comptime LookupKernel = def(
-    Input, Optional[Input], Size, Input, Input, Optional[Output], Size, Capabilities, StreamHandle
+    Input, Optional[Input], Size, Input, Input, Optional[Output], Size, Capability, StreamHandle
 ) thin abi("C") -> c_int
 """`ToTapeKernel` with the 256 bytes that replace each byte."""
 
 comptime NormalizeKernel = def(
-    Input, Optional[Input], Size, NormalForm, Input, Optional[Output], Size, Capabilities, StreamHandle
+    Input, Optional[Input], Size, NormalForm, Input, Optional[Output], Size, Capability, StreamHandle
 ) thin abi("C") -> c_int
 """`ToTapeKernel` with the form."""
 
 comptime ToRowsKernel = def(
-    Input, Optional[Input], Size, Input, Pointer[Size, MutAnyOrigin], Capabilities, StreamHandle
+    Input, Optional[Input], Size, Input, Pointer[Size, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The strings, their order, how many to write, the rows, and the longest string."""
 
 comptime SplitKernel = def(
-    Input, Size, Input, SplitKind, Input, Pointer[Size, MutAnyOrigin], Capabilities, StreamHandle
+    Input, Size, Input, SplitKind, Input, Pointer[Size, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The text, its length, the delimiters, what ends a part, the tape, and the parts."""
 
-comptime SplitLinesKernel = def(Input, Size, Input, Pointer[Size, MutAnyOrigin], Capabilities, StreamHandle) thin abi(
+comptime SplitLinesKernel = def(Input, Size, Input, Pointer[Size, MutAnyOrigin], Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The text, its length, the tape, and the lines."""
@@ -139,7 +139,7 @@ comptime JoinKernel = def(
     StringView[ImmUntrackedOrigin],
     Optional[Output],
     Pointer[Size, MutAnyOrigin],
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The columns, their count and rows, the frames, the text between rows, the output or null, and its bytes."""
@@ -159,8 +159,10 @@ struct _Rows(TrivialRegisterPassable):
 # region Tapes
 
 
-def gather_workspace(count: Int, bytes: Int, mut payload_capacity: Int, stream: Stream[_]) raises Error -> Workspace:
-    """Sizes `gather` from the size of its input alone. Calls `sz_strings_to_tape_workspace_best`.
+def strings_to_tape_workspace(
+    count: Int, bytes: Int, mut payload_capacity: Int, stream: Stream[_]
+) raises Error -> Workspace:
+    """Sizes `strings_to_tape` from the size of its input alone. Calls `sz_strings_to_tape_workspace_best`.
 
     Args:
         count: The most strings one call will write.
@@ -183,7 +185,7 @@ def gather_workspace(count: Int, bytes: Int, mut payload_capacity: Int, stream: 
     return workspace
 
 
-def gather(
+def strings_to_tape(
     strings: StringsView[_], tape: StringsSpan[_], workspace: Span[mut=True, UInt8, _], stream: Stream[_]
 ) raises Error:
     """Copies strings into a tape, as GPUs and Apache Arrow read them. Calls `sz_strings_to_tape_best`.
@@ -194,7 +196,7 @@ def gather(
     Args:
         strings: The strings.
         tape: Where they land.
-        workspace: The bytes `gather_workspace` asks for, empty on the CPU.
+        workspace: The bytes `strings_to_tape_workspace` asks for, empty on the CPU.
         stream: Where to compute.
 
     Raises:
@@ -217,10 +219,10 @@ def gather(
     )
 
 
-def escape_workspace(
+def strings_escape_workspace(
     count: Int, bytes: Int, kind: EscapeKind, mut payload_capacity: Int, stream: Stream[_]
 ) raises Error -> Workspace:
-    """Sizes `escape` from the size of its input alone. Calls `sz_strings_escape_workspace_best`.
+    """Sizes `strings_escape` from the size of its input alone. Calls `sz_strings_escape_workspace_best`.
 
     Args:
         count: The most strings one call will write.
@@ -244,7 +246,7 @@ def escape_workspace(
     return workspace
 
 
-def escape(
+def strings_escape(
     strings: StringsView[_],
     kind: EscapeKind,
     tape: StringsSpan[_],
@@ -260,7 +262,7 @@ def escape(
         strings: The strings.
         kind: The format.
         tape: Where they land.
-        workspace: The bytes `escape_workspace` asks for, empty on the CPU.
+        workspace: The bytes `strings_escape_workspace` asks for, empty on the CPU.
         stream: Where to compute.
 
     Raises:
@@ -284,8 +286,10 @@ def escape(
     )
 
 
-def unescape_workspace(count: Int, bytes: Int, mut payload_capacity: Int, stream: Stream[_]) raises Error -> Workspace:
-    """Sizes `unescape` from the size of its input alone. Calls `sz_strings_unescape_workspace_best`.
+def strings_unescape_workspace(
+    count: Int, bytes: Int, mut payload_capacity: Int, stream: Stream[_]
+) raises Error -> Workspace:
+    """Sizes `strings_unescape` from the size of its input alone. Calls `sz_strings_unescape_workspace_best`.
 
     Args:
         count: The most strings one call will write.
@@ -308,7 +312,7 @@ def unescape_workspace(count: Int, bytes: Int, mut payload_capacity: Int, stream
     return workspace
 
 
-def unescape(
+def strings_unescape(
     strings: StringsView[_],
     kind: EscapeKind,
     tape: StringsSpan[_],
@@ -326,7 +330,7 @@ def unescape(
         kind: The format.
         tape: Where they land.
         malformed_index: The first string the format cannot have produced, or their count for none, in memory the device reaches.
-        workspace: The bytes `unescape_workspace` asks for, empty on the CPU.
+        workspace: The bytes `strings_unescape_workspace` asks for, empty on the CPU.
         stream: Where to compute.
 
     Raises:
@@ -351,8 +355,10 @@ def unescape(
     )
 
 
-def lookup_workspace(count: Int, bytes: Int, mut payload_capacity: Int, stream: Stream[_]) raises Error -> Workspace:
-    """Sizes `lookup` from the size of its input alone. Calls `sz_strings_lookup_workspace_best`.
+def strings_lookup_workspace(
+    count: Int, bytes: Int, mut payload_capacity: Int, stream: Stream[_]
+) raises Error -> Workspace:
+    """Sizes `strings_lookup` from the size of its input alone. Calls `sz_strings_lookup_workspace_best`.
 
     Args:
         count: The most strings one call will write.
@@ -375,7 +381,7 @@ def lookup_workspace(count: Int, bytes: Int, mut payload_capacity: Int, stream: 
     return workspace
 
 
-def lookup(
+def strings_lookup(
     strings: StringsView[_],
     table: Array[UInt8, 256],
     tape: StringsSpan[_],
@@ -391,7 +397,7 @@ def lookup(
         strings: The strings.
         table: The replacement of each byte value.
         tape: Where they land.
-        workspace: The bytes `lookup_workspace` asks for, empty on the CPU.
+        workspace: The bytes `strings_lookup_workspace` asks for, empty on the CPU.
         stream: Where to compute.
 
     Raises:
@@ -415,10 +421,10 @@ def lookup(
     )
 
 
-def normalize_workspace(
+def strings_normalize_workspace(
     count: Int, bytes: Int, form: NormalForm, mut payload_capacity: Int, stream: Stream[_]
 ) raises Error -> Workspace:
-    """Sizes `normalize` from the size of its input alone. Calls `sz_strings_normalize_workspace_best`.
+    """Sizes `strings_normalize` from the size of its input alone. Calls `sz_strings_normalize_workspace_best`.
 
     Args:
         count: The most strings one call will write.
@@ -442,7 +448,7 @@ def normalize_workspace(
     return workspace
 
 
-def normalize(
+def strings_normalize(
     strings: StringsView[_],
     form: NormalForm,
     tape: StringsSpan[_],
@@ -458,7 +464,7 @@ def normalize(
         strings: The strings.
         form: The form.
         tape: Where they land.
-        workspace: The bytes `normalize_workspace` asks for, empty on the CPU.
+        workspace: The bytes `strings_normalize_workspace` asks for, empty on the CPU.
         stream: Where to compute.
 
     Raises:
@@ -482,7 +488,7 @@ def normalize(
     )
 
 
-def split_into(
+def strings_split(
     text: StringView[_], delimiters: Byteset, kind: SplitKind, tape: StringsSpan[_], mut count: Int, stream: Stream[_]
 ) raises Error:
     """Splits a text at the bytes of a set, copying the parts into a tape. Calls `sz_strings_split_best`.
@@ -512,11 +518,11 @@ def split_into(
     )
 
 
-def split_lines(text: StringView[_], tape: StringsSpan[_], mut count: Int, stream: Stream[_]) raises Error:
+def strings_split_lines(text: StringView[_], tape: StringsSpan[_], mut count: Int, stream: Stream[_]) raises Error:
     """Splits a text into lines, copying them into a tape. Calls `sz_strings_split_lines_best`.
 
     Lines end where Python's `str.splitlines` ends them, so at Unicode separators and form feeds too.
-    To split at line feeds alone, use `split` or `split_into`.
+    To split at line feeds alone, use `split_byteset` or `strings_split`.
 
     Args:
         text: The text.
@@ -539,7 +545,7 @@ def split_lines(text: StringView[_], tape: StringsSpan[_], mut count: Int, strea
 # region Buffers
 
 
-def to_rows(
+def strings_to_rows(
     strings: StringsView[_], rows: Span[mut=True, UInt8, _], width: Int, mut longest: Int, stream: Stream[_]
 ) raises Error:
     """Writes strings into rows of one width, padded with zeros or truncated. Calls `sz_strings_to_rows_best`.
@@ -572,7 +578,7 @@ def to_rows(
     )
 
 
-def join(
+def strings_join(
     columns: Span[StringsView[_], _],
     frames: Span[StringView[_], _],
     between: StringView[_],
@@ -621,7 +627,7 @@ def join(
     return length
 
 
-def join(
+def strings_join(
     strings: StringsView[_], between: StringView[_], output: Span[mut=True, UInt8, _], stream: Stream[_]
 ) raises Error -> Int:
     """Joins strings like Python's `bytes.join`. Calls `sz_strings_join_best`.

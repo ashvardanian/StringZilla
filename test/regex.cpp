@@ -40,7 +40,7 @@ static sz_status_t regex_engine_init_dispatched_(sz_regex_engine_t *engine, sz_s
 
 /** The dispatched builder and the verbs that walk whatever capability it prepared for. */
 static regex_tier_t const regex_dispatched {regex_engine_init_dispatched_, sz_regex_workspace, sz_regex_counts,
-                                            sz_regex_find, sz_regex_contains};
+                                            sz_regex_search, sz_regex_contains};
 
 /** The dispatched rewriting verbs. */
 static regex_rewriting_t const regex_dispatched_rewriting {sz_regex_replace, sz_regex_extract};
@@ -173,8 +173,8 @@ void test_regex_safety() {
 
         // An emptied engine compiles nothing to run.
         std::vector<sz_size_t> offsets(2, 0);
-        expect_equal(sz_regex_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), &workspace.overflow,
-                                   workspace.data(), workspace.bytes(), nullptr),
+        expect_equal(sz_regex_search(&engine, &haystack_strings, nullptr, 0, offsets.data(), &workspace.overflow,
+                                     workspace.data(), workspace.bytes(), nullptr),
                      sz_missing_kernel_k);
         expect_equal(heap.live_allocations, 0);
     }
@@ -233,8 +233,8 @@ void test_regex_safety() {
         if (status == sz_success_k) {
             std::vector<sz_size_t> offsets(2, 0);
             regex_workspace_t workspace(sz_regex_workspace, &engine, haystack_views);
-            expect_equal(sz_regex_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), &workspace.overflow,
-                                       workspace.data(), workspace.bytes(), nullptr),
+            expect_equal(sz_regex_search(&engine, &haystack_strings, nullptr, 0, offsets.data(), &workspace.overflow,
+                                         workspace.data(), workspace.bytes(), nullptr),
                          sz_success_k);
             sz_regex_engine_free(&engine, nullptr);
             expect_equal(rationed.live_allocations, 0);

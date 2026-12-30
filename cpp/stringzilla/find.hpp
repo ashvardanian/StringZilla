@@ -61,25 +61,25 @@ std::size_t find(haystack_type_ const &haystack, needle_type_ const &needle, std
 }
 
 /**
- *  @brief Finds the first @p character in @p haystack, past its first @p skip bytes.
+ *  @brief Finds the first @p needle in @p haystack, past its first @p skip bytes.
  *  @sa sz_find_byte_best
  */
 template <a_string haystack_type_, sz_capability_t vendor_>
-expected<std::size_t> find(haystack_type_ const &haystack, char character, std::size_t skip,
-                           stream<vendor_> const &stream) noexcept {
+expected<std::size_t> find_byte(haystack_type_ const &haystack, char needle, std::size_t skip,
+                                stream<vendor_> const &stream) noexcept {
     string_view_t const text = view_of(haystack);
     if (skip > text.size()) return {npos_of<haystack_type_>(), status_t::success_k};
     sz_cptr_t match = nullptr;
-    sz_status_t const status = sz_find_byte_best(text.data() + skip, text.size() - skip, &character, &match,
+    sz_status_t const status = sz_find_byte_best(text.data() + skip, text.size() - skip, &needle, &match,
                                                  stream.capabilities(), stream.get());
     return {match ? static_cast<std::size_t>(match - text.data()) : npos_of<haystack_type_>(),
             static_cast<status_t>(status)};
 }
 
-/** Finds the first @p character past the first @p skip bytes, on the default stream. */
+/** Finds the first @p needle past the first @p skip bytes, on the default stream. */
 template <a_string haystack_type_>
-std::size_t find(haystack_type_ const &haystack, char character, std::size_t skip = 0) noexcept {
-    return default_mask_value_(find(haystack, character, skip, cpu_stream_t {}));
+std::size_t find_byte(haystack_type_ const &haystack, char needle, std::size_t skip = 0) noexcept {
+    return default_mask_value_(find_byte(haystack, needle, skip, cpu_stream_t {}));
 }
 
 /**
@@ -120,30 +120,30 @@ std::size_t rfind(haystack_type_ const &haystack, needle_type_ const &needle, st
 }
 
 /**
- *  @brief Finds the last @p character in @p haystack.
+ *  @brief Finds the last @p needle in @p haystack.
  *  @sa sz_rfind_byte_best
  */
 template <a_string haystack_type_, sz_capability_t vendor_>
-expected<std::size_t> rfind(haystack_type_ const &haystack, char character, stream<vendor_> const &stream) noexcept {
+expected<std::size_t> rfind_byte(haystack_type_ const &haystack, char needle, stream<vendor_> const &stream) noexcept {
     string_view_t const text = view_of(haystack);
     sz_cptr_t match = nullptr;
-    sz_status_t const status = sz_rfind_byte_best(text.data(), text.size(), &character, &match, stream.capabilities(),
+    sz_status_t const status = sz_rfind_byte_best(text.data(), text.size(), &needle, &match, stream.capabilities(),
                                                   stream.get());
     return {match ? static_cast<std::size_t>(match - text.data()) : npos_of<haystack_type_>(),
             static_cast<status_t>(status)};
 }
 
-/** Finds the last @p character in @p haystack, on the default stream. */
+/** Finds the last @p needle in @p haystack, on the default stream. */
 template <a_string haystack_type_>
-std::size_t rfind(haystack_type_ const &haystack, char character) noexcept {
-    return default_mask_value_(rfind(haystack, character, cpu_stream_t {}));
+std::size_t rfind_byte(haystack_type_ const &haystack, char needle) noexcept {
+    return default_mask_value_(rfind_byte(haystack, needle, cpu_stream_t {}));
 }
 
-/** Finds the last @p character at or before @p until. */
+/** Finds the last @p needle at or before @p until. */
 template <a_string haystack_type_>
-std::size_t rfind(haystack_type_ const &haystack, char character, std::size_t until) noexcept {
+std::size_t rfind_byte(haystack_type_ const &haystack, char needle, std::size_t until) noexcept {
     string_view_t const text = view_of(haystack);
-    std::size_t const found = rfind(until < text.size() ? text.substr(0, until + 1) : text, character);
+    std::size_t const found = rfind_byte(until < text.size() ? text.substr(0, until + 1) : text, needle);
     return found == string_view_t::npos ? npos_of<haystack_type_>() : found;
 }
 
@@ -159,18 +159,18 @@ bool contains(haystack_type_ const &haystack, needle_type_ const &needle) noexce
 /** Whether @p character occurs in @p haystack. */
 template <a_string haystack_type_>
 bool contains(haystack_type_ const &haystack, char character) noexcept {
-    return find(view_of(haystack), character) != string_view_t::npos;
+    return find_byte(view_of(haystack), character) != string_view_t::npos;
 }
 
 #pragma endregion Search
 
 #pragma region Byte Sets
 
-/** The set of the bytes of @p characters, or @p characters itself when it is already a set. */
-template <typename characters_type_>
-byteset_t byteset_of_(characters_type_ const &characters) noexcept {
-    if constexpr (std::is_same_v<characters_type_, byteset_t>) return characters;
-    else return view_of(characters).as_set();
+/** The set of the bytes of the string @p byteset, or @p byteset itself when it is already a set. */
+template <typename byteset_type_>
+byteset_t byteset_of_(byteset_type_ const &byteset) noexcept {
+    if constexpr (std::is_same_v<byteset_type_, byteset_t>) return byteset;
+    else return view_of(byteset).as_set();
 }
 
 /**
@@ -178,8 +178,8 @@ byteset_t byteset_of_(characters_type_ const &characters) noexcept {
  *  @sa sz_find_byteset_best
  */
 template <a_string haystack_type_, sz_capability_t vendor_>
-expected<std::size_t> find_first_of(haystack_type_ const &haystack, byteset_t const &set, std::size_t skip,
-                                    stream<vendor_> const &stream) noexcept {
+expected<std::size_t> find_byteset(haystack_type_ const &haystack, byteset_t const &set, std::size_t skip,
+                                   stream<vendor_> const &stream) noexcept {
     string_view_t const text = view_of(haystack);
     if (skip > text.size()) return {npos_of<haystack_type_>(), status_t::success_k};
     sz_cptr_t match = nullptr;
@@ -189,18 +189,17 @@ expected<std::size_t> find_first_of(haystack_type_ const &haystack, byteset_t co
             static_cast<status_t>(status)};
 }
 
-/** Finds the first byte of @p characters, a set or a string of them, past the first @p skip. */
-template <a_string haystack_type_, typename characters_type_>
-std::size_t find_first_of(haystack_type_ const &haystack, characters_type_ const &characters,
-                          std::size_t skip = 0) noexcept {
-    return default_mask_value_(find_first_of(haystack, byteset_of_(characters), skip, cpu_stream_t {}));
+/** Finds the first byte of @p byteset, a set or a string of bytes, past the first @p skip. */
+template <a_string haystack_type_, typename byteset_type_>
+std::size_t find_byteset(haystack_type_ const &haystack, byteset_type_ const &byteset, std::size_t skip = 0) noexcept {
+    return default_mask_value_(find_byteset(haystack, byteset_of_(byteset), skip, cpu_stream_t {}));
 }
 
-/** Finds the first byte outside @p characters, a set or a string of them, past @p skip bytes. */
-template <a_string haystack_type_, typename characters_type_>
-std::size_t find_first_not_of(haystack_type_ const &haystack, characters_type_ const &characters,
-                              std::size_t skip = 0) noexcept {
-    return find_first_of(haystack, byteset_of_(characters).inverted(), skip);
+/** Finds the first byte outside @p byteset, a set or a string of bytes, past @p skip bytes. */
+template <a_string haystack_type_, typename byteset_type_>
+std::size_t find_not_byteset(haystack_type_ const &haystack, byteset_type_ const &byteset,
+                             std::size_t skip = 0) noexcept {
+    return find_byteset(haystack, byteset_of_(byteset).inverted(), skip);
 }
 
 /**
@@ -208,8 +207,8 @@ std::size_t find_first_not_of(haystack_type_ const &haystack, characters_type_ c
  *  @sa sz_rfind_byteset_best
  */
 template <a_string haystack_type_, sz_capability_t vendor_>
-expected<std::size_t> find_last_of(haystack_type_ const &haystack, byteset_t const &set, std::size_t until,
-                                   stream<vendor_> const &stream) noexcept {
+expected<std::size_t> rfind_byteset(haystack_type_ const &haystack, byteset_t const &set, std::size_t until,
+                                    stream<vendor_> const &stream) noexcept {
     string_view_t const text = view_of(haystack);
     std::size_t const length = until < text.size() ? until + 1 : text.size();
     sz_cptr_t match = nullptr;
@@ -219,36 +218,24 @@ expected<std::size_t> find_last_of(haystack_type_ const &haystack, byteset_t con
             static_cast<status_t>(status)};
 }
 
-/** Finds the last byte of @p characters, a set or a string of them, at or before @p until. */
-template <a_string haystack_type_, typename characters_type_>
-std::size_t find_last_of(haystack_type_ const &haystack, characters_type_ const &characters,
-                         std::size_t until = string_view_t::npos) noexcept {
-    return default_mask_value_(find_last_of(haystack, byteset_of_(characters), until, cpu_stream_t {}));
+/** Finds the last byte of @p byteset, a set or a string of bytes, at or before @p until. */
+template <a_string haystack_type_, typename byteset_type_>
+std::size_t rfind_byteset(haystack_type_ const &haystack, byteset_type_ const &byteset,
+                          std::size_t until = string_view_t::npos) noexcept {
+    return default_mask_value_(rfind_byteset(haystack, byteset_of_(byteset), until, cpu_stream_t {}));
 }
 
-/** Finds the last byte outside @p characters, a set or a string of them, at or before @p until. */
-template <a_string haystack_type_, typename characters_type_>
-std::size_t find_last_not_of(haystack_type_ const &haystack, characters_type_ const &characters,
-                             std::size_t until = string_view_t::npos) noexcept {
-    return find_last_of(haystack, byteset_of_(characters).inverted(), until);
-}
-
-/** Finds the first byte of @p set, like @ref find_first_of. */
-template <a_string haystack_type_>
-std::size_t find(haystack_type_ const &haystack, byteset_t const &set) noexcept {
-    return find_first_of(haystack, set);
-}
-
-/** Finds the last byte of @p set, like @ref find_last_of. */
-template <a_string haystack_type_>
-std::size_t rfind(haystack_type_ const &haystack, byteset_t const &set) noexcept {
-    return find_last_of(haystack, set);
+/** Finds the last byte outside @p byteset, a set or a string of bytes, at or before @p until. */
+template <a_string haystack_type_, typename byteset_type_>
+std::size_t rfind_not_byteset(haystack_type_ const &haystack, byteset_type_ const &byteset,
+                              std::size_t until = string_view_t::npos) noexcept {
+    return rfind_byteset(haystack, byteset_of_(byteset).inverted(), until);
 }
 
 /** Whether every byte of @p haystack belongs to @p set, @c true for an empty one. */
 template <a_string haystack_type_>
 bool contains_only(haystack_type_ const &haystack, byteset_t const &set) noexcept {
-    return find_first_not_of(view_of(haystack), set) == string_view_t::npos;
+    return find_not_byteset(view_of(haystack), set) == string_view_t::npos;
 }
 
 /** Whether @p text is non-empty and all ASCII letters. */
@@ -306,7 +293,7 @@ bool is_printable(text_type_ const &text) noexcept {
 template <a_string text_type_>
 string_view_t lstrip(text_type_ const &text, byteset_t const &set) noexcept {
     string_view_t const view = view_of(text);
-    std::size_t const start = find_first_not_of(view, set);
+    std::size_t const start = find_not_byteset(view, set);
     return start == string_view_t::npos ? string_view_t() : view.substr(start);
 }
 
@@ -317,7 +304,7 @@ string_view_t lstrip(text_type_ const &text, byteset_t const &set) noexcept {
 template <a_string text_type_>
 string_view_t rstrip(text_type_ const &text, byteset_t const &set) noexcept {
     string_view_t const view = view_of(text);
-    std::size_t const last = find_last_not_of(view, set);
+    std::size_t const last = rfind_not_byteset(view, set);
     return last == string_view_t::npos ? string_view_t() : view.substr(0, last + 1);
 }
 
@@ -356,8 +343,8 @@ inline string_partition_result<string_view_t> partition_at_(string_view_t text, 
 template <a_string text_type_, typename pattern_type_>
 string_partition_result<string_view_t> partition(text_type_ const &text, pattern_type_ const &pattern) noexcept {
     string_view_t const view = view_of(text);
-    if constexpr (std::is_same_v<pattern_type_, byteset_t>) return partition_at_(view, find_first_of(view, pattern), 1);
-    else if constexpr (std::is_same_v<pattern_type_, char>) return partition_at_(view, find(view, pattern), 1);
+    if constexpr (std::is_same_v<pattern_type_, byteset_t>) return partition_at_(view, find_byteset(view, pattern), 1);
+    else if constexpr (std::is_same_v<pattern_type_, char>) return partition_at_(view, find_byte(view, pattern), 1);
     else return partition_at_(view, find(view, pattern), view_of(pattern).size());
 }
 
@@ -366,8 +353,8 @@ template <a_string text_type_, typename pattern_type_>
 string_partition_result<string_view_t> rpartition(text_type_ const &text, pattern_type_ const &pattern) noexcept {
     string_view_t const view = view_of(text);
     std::size_t position = string_view_t::npos, length = 1;
-    if constexpr (std::is_same_v<pattern_type_, byteset_t>) position = find_last_of(view, pattern);
-    else if constexpr (std::is_same_v<pattern_type_, char>) position = rfind(view, pattern);
+    if constexpr (std::is_same_v<pattern_type_, byteset_t>) position = rfind_byteset(view, pattern);
+    else if constexpr (std::is_same_v<pattern_type_, char>) position = rfind_byte(view, pattern);
     else position = rfind(view, pattern), length = view_of(pattern).size();
     if (!length || position == string_view_t::npos) return {string_view_t(), string_view_t(), view};
     return partition_at_(view, position, length);
@@ -415,24 +402,24 @@ struct matcher_rfind {
     }
 };
 
-/** Finds the first byte of a set, over @ref sz::find_first_of. */
+/** Finds the first byte of a set, over @ref sz::find_byteset. */
 template <a_string haystack_type_>
-struct matcher_find_first_of {
+struct matcher_find_byteset {
     using size_type = typename haystack_type_::size_type;
     byteset_t set_;
     constexpr size_type needle_length() const noexcept { return 1; }
     constexpr size_type skip_length() const noexcept { return 1; }
-    size_type operator()(haystack_type_ haystack) const noexcept { return stringzilla::find_first_of(haystack, set_); }
+    size_type operator()(haystack_type_ haystack) const noexcept { return stringzilla::find_byteset(haystack, set_); }
 };
 
-/** Finds the last byte of a set, over @ref sz::find_last_of. */
+/** Finds the last byte of a set, over @ref sz::rfind_byteset. */
 template <a_string haystack_type_>
-struct matcher_find_last_of {
+struct matcher_rfind_byteset {
     using size_type = typename haystack_type_::size_type;
     byteset_t set_;
     constexpr size_type needle_length() const noexcept { return 1; }
     constexpr size_type skip_length() const noexcept { return 1; }
-    size_type operator()(haystack_type_ haystack) const noexcept { return stringzilla::find_last_of(haystack, set_); }
+    size_type operator()(haystack_type_ haystack) const noexcept { return stringzilla::rfind_byteset(haystack, set_); }
 };
 
 /** Whether a type carries a nested @c ::string_view_t typedef. */
@@ -957,36 +944,36 @@ rfind_all(haystack_type_ &&haystack, needle_type_ &&needle, exclude_overlaps_t) 
     return {view_type(haystack), {view_type(needle)}};
 }
 
-/** Finds every byte of @p characters, a set or a string of them. */
-template <typename haystack_type_, typename characters_type_>
+/** Finds every byte of @p byteset, a set or a string of its bytes. */
+template <typename haystack_type_, typename byteset_type_>
     requires a_borrowed_string<haystack_type_ &&>
-find_matches_view<range_view_type<haystack_type_>, matcher_find_first_of<range_view_type<haystack_type_>>>
-find_all_characters(haystack_type_ &&haystack, characters_type_ const &characters) noexcept {
-    return {range_view_type<haystack_type_>(haystack), {byteset_of_(characters)}};
+find_matches_view<range_view_type<haystack_type_>, matcher_find_byteset<range_view_type<haystack_type_>>>
+find_all_byteset(haystack_type_ &&haystack, byteset_type_ const &byteset) noexcept {
+    return {range_view_type<haystack_type_>(haystack), {byteset_of_(byteset)}};
 }
 
-/** Finds every byte of @p characters, in @b reverse order. */
-template <typename haystack_type_, typename characters_type_>
+/** Finds every byte of @p byteset, in @b reverse order. */
+template <typename haystack_type_, typename byteset_type_>
     requires a_borrowed_string<haystack_type_ &&>
-rfind_matches_view<range_view_type<haystack_type_>, matcher_find_last_of<range_view_type<haystack_type_>>>
-rfind_all_characters(haystack_type_ &&haystack, characters_type_ const &characters) noexcept {
-    return {range_view_type<haystack_type_>(haystack), {byteset_of_(characters)}};
+rfind_matches_view<range_view_type<haystack_type_>, matcher_rfind_byteset<range_view_type<haystack_type_>>>
+rfind_all_byteset(haystack_type_ &&haystack, byteset_type_ const &byteset) noexcept {
+    return {range_view_type<haystack_type_>(haystack), {byteset_of_(byteset)}};
 }
 
-/** Finds every byte outside @p characters. */
-template <typename haystack_type_, typename characters_type_>
+/** Finds every byte outside @p byteset. */
+template <typename haystack_type_, typename byteset_type_>
     requires a_borrowed_string<haystack_type_ &&>
-find_matches_view<range_view_type<haystack_type_>, matcher_find_first_of<range_view_type<haystack_type_>>>
-find_all_other_characters(haystack_type_ &&haystack, characters_type_ const &characters) noexcept {
-    return {range_view_type<haystack_type_>(haystack), {byteset_of_(characters).inverted()}};
+find_matches_view<range_view_type<haystack_type_>, matcher_find_byteset<range_view_type<haystack_type_>>>
+find_all_not_byteset(haystack_type_ &&haystack, byteset_type_ const &byteset) noexcept {
+    return {range_view_type<haystack_type_>(haystack), {byteset_of_(byteset).inverted()}};
 }
 
-/** Finds every byte outside @p characters, in @b reverse order. */
-template <typename haystack_type_, typename characters_type_>
+/** Finds every byte outside @p byteset, in @b reverse order. */
+template <typename haystack_type_, typename byteset_type_>
     requires a_borrowed_string<haystack_type_ &&>
-rfind_matches_view<range_view_type<haystack_type_>, matcher_find_last_of<range_view_type<haystack_type_>>>
-rfind_all_other_characters(haystack_type_ &&haystack, characters_type_ const &characters) noexcept {
-    return {range_view_type<haystack_type_>(haystack), {byteset_of_(characters).inverted()}};
+rfind_matches_view<range_view_type<haystack_type_>, matcher_rfind_byteset<range_view_type<haystack_type_>>>
+rfind_all_not_byteset(haystack_type_ &&haystack, byteset_type_ const &byteset) noexcept {
+    return {range_view_type<haystack_type_>(haystack), {byteset_of_(byteset).inverted()}};
 }
 
 /**
@@ -1010,36 +997,36 @@ rsplit(haystack_type_ &&haystack, needle_type_ &&needle) noexcept {
     return {view_type(haystack), {view_type(needle)}};
 }
 
-/** Splits around every byte of @p characters, like <tt>split_characters(text, whitespaces_set())</tt>. */
-template <typename haystack_type_, typename characters_type_>
+/** Splits around every byte of @p byteset, like <tt>split_byteset(text, whitespaces_set())</tt>. */
+template <typename haystack_type_, typename byteset_type_>
     requires a_borrowed_string<haystack_type_ &&>
-find_splits_view<range_view_type<haystack_type_>, matcher_find_first_of<range_view_type<haystack_type_>>>
-split_characters(haystack_type_ &&haystack, characters_type_ const &characters) noexcept {
-    return {range_view_type<haystack_type_>(haystack), {byteset_of_(characters)}};
+find_splits_view<range_view_type<haystack_type_>, matcher_find_byteset<range_view_type<haystack_type_>>> split_byteset(
+    haystack_type_ &&haystack, byteset_type_ const &byteset) noexcept {
+    return {range_view_type<haystack_type_>(haystack), {byteset_of_(byteset)}};
 }
 
-/** Splits around every byte of @p characters, in @b reverse order. */
-template <typename haystack_type_, typename characters_type_>
+/** Splits around every byte of @p byteset, in @b reverse order. */
+template <typename haystack_type_, typename byteset_type_>
     requires a_borrowed_string<haystack_type_ &&>
-rfind_splits_view<range_view_type<haystack_type_>, matcher_find_last_of<range_view_type<haystack_type_>>>
-rsplit_characters(haystack_type_ &&haystack, characters_type_ const &characters) noexcept {
-    return {range_view_type<haystack_type_>(haystack), {byteset_of_(characters)}};
+rfind_splits_view<range_view_type<haystack_type_>, matcher_rfind_byteset<range_view_type<haystack_type_>>>
+rsplit_byteset(haystack_type_ &&haystack, byteset_type_ const &byteset) noexcept {
+    return {range_view_type<haystack_type_>(haystack), {byteset_of_(byteset)}};
 }
 
-/** Splits around every byte outside @p characters. */
-template <typename haystack_type_, typename characters_type_>
+/** Splits around every byte outside @p byteset. */
+template <typename haystack_type_, typename byteset_type_>
     requires a_borrowed_string<haystack_type_ &&>
-find_splits_view<range_view_type<haystack_type_>, matcher_find_first_of<range_view_type<haystack_type_>>>
-split_other_characters(haystack_type_ &&haystack, characters_type_ const &characters) noexcept {
-    return {range_view_type<haystack_type_>(haystack), {byteset_of_(characters).inverted()}};
+find_splits_view<range_view_type<haystack_type_>, matcher_find_byteset<range_view_type<haystack_type_>>>
+split_not_byteset(haystack_type_ &&haystack, byteset_type_ const &byteset) noexcept {
+    return {range_view_type<haystack_type_>(haystack), {byteset_of_(byteset).inverted()}};
 }
 
-/** Splits around every byte outside @p characters, in @b reverse order. */
-template <typename haystack_type_, typename characters_type_>
+/** Splits around every byte outside @p byteset, in @b reverse order. */
+template <typename haystack_type_, typename byteset_type_>
     requires a_borrowed_string<haystack_type_ &&>
-rfind_splits_view<range_view_type<haystack_type_>, matcher_find_last_of<range_view_type<haystack_type_>>>
-rsplit_other_characters(haystack_type_ &&haystack, characters_type_ const &characters) noexcept {
-    return {range_view_type<haystack_type_>(haystack), {byteset_of_(characters).inverted()}};
+rfind_splits_view<range_view_type<haystack_type_>, matcher_rfind_byteset<range_view_type<haystack_type_>>>
+rsplit_not_byteset(haystack_type_ &&haystack, byteset_type_ const &byteset) noexcept {
+    return {range_view_type<haystack_type_>(haystack), {byteset_of_(byteset).inverted()}};
 }
 
 /** Counts the potentially @b overlapping inclusions of @p needle, @c size()+1 for an empty one. */
@@ -1065,7 +1052,7 @@ status_t replace_all_(string<allocator_type_> &text, pattern_type_ pattern, stri
     // 2. The pattern is longer than the replacement. We need to compact the strings.
     // 3. The pattern is shorter than the replacement. We may have to allocate more memory.
     using matcher_type =
-        typename std::conditional<std::is_same_v<pattern_type_, byteset_t>, matcher_find_first_of<string_view_t>,
+        typename std::conditional<std::is_same_v<pattern_type_, byteset_t>, matcher_find_byteset<string_view_t>,
                                   matcher_find<string_view_t, exclude_overlaps_t>>::type;
     matcher_type matcher {pattern};
     string_view_t this_view = text.view();

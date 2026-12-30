@@ -29,7 +29,7 @@
  *  - @ref sz_regex_workspace → the scratch bytes any verb below needs, from sizes alone;
  *  - @ref sz_regex_contains → which haystacks hold any match, one bit each;
  *  - @ref sz_regex_counts → how many matches each haystack holds;
- *  - @ref sz_regex_find → every match, located by haystack, pattern and byte span;
+ *  - @ref sz_regex_search → every match, located by haystack, pattern and byte span;
  *  - @ref sz_regex_replace → the haystacks rewritten with a replacement per pattern, naming groups;
  *  - @ref sz_regex_extract → the groups of each haystack's first match of one pattern, as matches;
  *  - @ref sz_regex_find_kernel → the kernel any of them would run, for a caller that keeps it.
@@ -266,10 +266,10 @@ STRINGZILLA_API sz_status_t sz_regex_counts(sz_regex_engine_t const *engine, sz_
  *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
  *    an argument it cannot address, a haystacks accessor included.
  */
-STRINGZILLA_API sz_status_t sz_regex_find(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                          sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                          sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
-                                          sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_regex_search(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                            sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                            sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                            sz_stream_t stream);
 
 /**
  *  @brief Rewrites every haystack, substituting each match with its pattern's replacement,
@@ -362,11 +362,11 @@ STRINGZILLA_API sz_status_t sz_regex_contains_serial(sz_regex_engine_t const *en
 STRINGZILLA_API sz_status_t sz_regex_counts_serial(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                    sz_size_t *counts, sz_size_t counts_stride, sz_size_t *overflow,
                                                    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_regex_find */
-STRINGZILLA_API sz_status_t sz_regex_find_serial(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                                 sz_match_t *matches, sz_size_t matches_capacity,
-                                                 sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
-                                                 sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_regex_search */
+STRINGZILLA_API sz_status_t sz_regex_search_serial(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                   sz_match_t *matches, sz_size_t matches_capacity,
+                                                   sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_regex_replace */
 STRINGZILLA_API sz_status_t sz_regex_replace_serial(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                     sz_strings_view_t const *replacements, sz_ptr_t target,
@@ -398,11 +398,11 @@ STRINGZILLA_API sz_status_t sz_regex_contains_haswell(sz_regex_engine_t const *e
 STRINGZILLA_API sz_status_t sz_regex_counts_haswell(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                     sz_size_t *counts, sz_size_t counts_stride, sz_size_t *overflow,
                                                     void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_regex_find */
-STRINGZILLA_API sz_status_t sz_regex_find_haswell(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                                  sz_match_t *matches, sz_size_t matches_capacity,
-                                                  sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
-                                                  sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_regex_search */
+STRINGZILLA_API sz_status_t sz_regex_search_haswell(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                    sz_match_t *matches, sz_size_t matches_capacity,
+                                                    sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_regex_replace */
 STRINGZILLA_API sz_status_t sz_regex_replace_haswell(sz_regex_engine_t const *engine,
                                                      sz_strings_view_t const *haystacks,
@@ -436,11 +436,11 @@ STRINGZILLA_API sz_status_t sz_regex_contains_icelake(sz_regex_engine_t const *e
 STRINGZILLA_API sz_status_t sz_regex_counts_icelake(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                     sz_size_t *counts, sz_size_t counts_stride, sz_size_t *overflow,
                                                     void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_regex_find */
-STRINGZILLA_API sz_status_t sz_regex_find_icelake(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                                  sz_match_t *matches, sz_size_t matches_capacity,
-                                                  sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
-                                                  sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_regex_search */
+STRINGZILLA_API sz_status_t sz_regex_search_icelake(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                    sz_match_t *matches, sz_size_t matches_capacity,
+                                                    sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_regex_replace */
 STRINGZILLA_API sz_status_t sz_regex_replace_icelake(sz_regex_engine_t const *engine,
                                                      sz_strings_view_t const *haystacks,
@@ -473,11 +473,11 @@ STRINGZILLA_API sz_status_t sz_regex_contains_neon(sz_regex_engine_t const *engi
 STRINGZILLA_API sz_status_t sz_regex_counts_neon(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                  sz_size_t *counts, sz_size_t counts_stride, sz_size_t *overflow,
                                                  void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_regex_find */
-STRINGZILLA_API sz_status_t sz_regex_find_neon(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                               sz_match_t *matches, sz_size_t matches_capacity,
-                                               sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
-                                               sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_regex_search */
+STRINGZILLA_API sz_status_t sz_regex_search_neon(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                 sz_match_t *matches, sz_size_t matches_capacity,
+                                                 sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+                                                 sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_regex_replace */
 STRINGZILLA_API sz_status_t sz_regex_replace_neon(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                   sz_strings_view_t const *replacements, sz_ptr_t target,
@@ -511,11 +511,12 @@ STRINGZILLA_API sz_status_t sz_regex_counts_powervsx(sz_regex_engine_t const *en
                                                      sz_strings_view_t const *haystacks, sz_size_t *counts,
                                                      sz_size_t counts_stride, sz_size_t *overflow, void *workspace,
                                                      sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_regex_find */
-STRINGZILLA_API sz_status_t sz_regex_find_powervsx(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                                   sz_match_t *matches, sz_size_t matches_capacity,
-                                                   sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
-                                                   sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_regex_search */
+STRINGZILLA_API sz_status_t sz_regex_search_powervsx(sz_regex_engine_t const *engine,
+                                                     sz_strings_view_t const *haystacks, sz_match_t *matches,
+                                                     sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                     sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                                     sz_stream_t stream);
 /** @copydoc sz_regex_replace */
 STRINGZILLA_API sz_status_t sz_regex_replace_powervsx(sz_regex_engine_t const *engine,
                                                       sz_strings_view_t const *haystacks,
@@ -549,11 +550,11 @@ STRINGZILLA_API sz_status_t sz_regex_contains_cuda(sz_regex_engine_t const *engi
 STRINGZILLA_API sz_status_t sz_regex_counts_cuda(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                  sz_size_t *counts, sz_size_t counts_stride, sz_size_t *overflow,
                                                  void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_regex_find */
-STRINGZILLA_API sz_status_t sz_regex_find_cuda(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                               sz_match_t *matches, sz_size_t matches_capacity,
-                                               sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
-                                               sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_regex_search */
+STRINGZILLA_API sz_status_t sz_regex_search_cuda(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                 sz_match_t *matches, sz_size_t matches_capacity,
+                                                 sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+                                                 sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_regex_replace */
 STRINGZILLA_API sz_status_t sz_regex_replace_cuda(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                   sz_strings_view_t const *replacements, sz_ptr_t target,
@@ -586,11 +587,11 @@ STRINGZILLA_API sz_status_t sz_regex_contains_ampere(sz_regex_engine_t const *en
 STRINGZILLA_API sz_status_t sz_regex_counts_ampere(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                    sz_size_t *counts, sz_size_t counts_stride, sz_size_t *overflow,
                                                    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_regex_find */
-STRINGZILLA_API sz_status_t sz_regex_find_ampere(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                                 sz_match_t *matches, sz_size_t matches_capacity,
-                                                 sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
-                                                 sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_regex_search */
+STRINGZILLA_API sz_status_t sz_regex_search_ampere(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                   sz_match_t *matches, sz_size_t matches_capacity,
+                                                   sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_regex_replace */
 STRINGZILLA_API sz_status_t sz_regex_replace_ampere(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                     sz_strings_view_t const *replacements, sz_ptr_t target,
@@ -623,11 +624,11 @@ STRINGZILLA_API sz_status_t sz_regex_contains_hopper(sz_regex_engine_t const *en
 STRINGZILLA_API sz_status_t sz_regex_counts_hopper(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                    sz_size_t *counts, sz_size_t counts_stride, sz_size_t *overflow,
                                                    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_regex_find */
-STRINGZILLA_API sz_status_t sz_regex_find_hopper(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                                 sz_match_t *matches, sz_size_t matches_capacity,
-                                                 sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
-                                                 sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_regex_search */
+STRINGZILLA_API sz_status_t sz_regex_search_hopper(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                   sz_match_t *matches, sz_size_t matches_capacity,
+                                                   sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_regex_replace */
 STRINGZILLA_API sz_status_t sz_regex_replace_hopper(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                     sz_strings_view_t const *replacements, sz_ptr_t target,
@@ -659,11 +660,11 @@ STRINGZILLA_API sz_status_t sz_regex_contains_rocm(sz_regex_engine_t const *engi
 STRINGZILLA_API sz_status_t sz_regex_counts_rocm(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                  sz_size_t *counts, sz_size_t counts_stride, sz_size_t *overflow,
                                                  void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_regex_find */
-STRINGZILLA_API sz_status_t sz_regex_find_rocm(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                               sz_match_t *matches, sz_size_t matches_capacity,
-                                               sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
-                                               sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_regex_search */
+STRINGZILLA_API sz_status_t sz_regex_search_rocm(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                 sz_match_t *matches, sz_size_t matches_capacity,
+                                                 sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+                                                 sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_regex_replace */
 STRINGZILLA_API sz_status_t sz_regex_replace_rocm(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                   sz_strings_view_t const *replacements, sz_ptr_t target,
@@ -695,11 +696,11 @@ STRINGZILLA_API sz_status_t sz_regex_contains_metal(sz_regex_engine_t const *eng
 STRINGZILLA_API sz_status_t sz_regex_counts_metal(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                   sz_size_t *counts, sz_size_t counts_stride, sz_size_t *overflow,
                                                   void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
-/** @copydoc sz_regex_find */
-STRINGZILLA_API sz_status_t sz_regex_find_metal(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                                sz_match_t *matches, sz_size_t matches_capacity,
-                                                sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
-                                                sz_size_t workspace_bytes, sz_stream_t stream);
+/** @copydoc sz_regex_search */
+STRINGZILLA_API sz_status_t sz_regex_search_metal(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                  sz_match_t *matches, sz_size_t matches_capacity,
+                                                  sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+                                                  sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_regex_replace */
 STRINGZILLA_API sz_status_t sz_regex_replace_metal(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                    sz_strings_view_t const *replacements, sz_ptr_t target,
@@ -780,10 +781,10 @@ STRINGZILLA_API sz_status_t sz_regex_counts(sz_regex_engine_t const *engine, sz_
     return sz_missing_library_k;
 }
 
-STRINGZILLA_API sz_status_t sz_regex_find(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                          sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                          sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
-                                          sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_regex_search(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                            sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                            sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                            sz_stream_t stream) {
     sz_unused_(engine), sz_unused_(haystacks), sz_unused_(matches), sz_unused_(matches_capacity),
         sz_unused_(matches_offsets), sz_unused_(overflow), sz_unused_(workspace), sz_unused_(workspace_bytes),
         sz_unused_(stream);

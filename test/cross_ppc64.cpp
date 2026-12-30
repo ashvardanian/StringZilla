@@ -127,7 +127,7 @@ void test_cross_ppc64() {
     constexpr substrings_tier_t substrings_powervsx {
         .init = sz_substrings_engine_init_powervsx,
         .counts = sz_substrings_counts_powervsx,
-        .find = sz_substrings_find_powervsx,
+        .search = sz_substrings_search_powervsx,
         .replace = sz_substrings_replace_powervsx,
         .bm25_scores = sz_substrings_bm25_scores_powervsx,
         .workspace = sz_substrings_workspace_powervsx,
@@ -142,7 +142,7 @@ void test_cross_ppc64() {
         .init = sz_regex_engine_init_powervsx,
         .workspace = sz_regex_workspace_powervsx,
         .counts = sz_regex_counts_powervsx,
-        .find = sz_regex_find_powervsx,
+        .search = sz_regex_search_powervsx,
         .contains = sz_regex_contains_powervsx,
     };
     constexpr regex_rewriting_t regex_rewriting_powervsx {sz_regex_replace_powervsx, sz_regex_extract_powervsx};
@@ -157,7 +157,7 @@ void test_cross_ppc64() {
         .init = sz_subdocuments_engine_init_powervsx,
         .workspace = sz_subdocuments_workspace_powervsx,
         .counts = sz_subdocuments_counts_powervsx,
-        .find = sz_subdocuments_find_powervsx,
+        .search = sz_subdocuments_search_powervsx,
         .contains = sz_subdocuments_contains_powervsx,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_powervsx)", powervsx,

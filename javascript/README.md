@@ -47,13 +47,13 @@ The enabled set always keeps the `serial` fallback.
 A `Device` is the host CPU or one GPU of a runtime, named by that runtime's own ordinal:
 
 ```js
-sz.Device.count("cpu");            // 1
+sz.Device.countDevices("cpu");     // 1
 const gpu = new sz.Device("cuda"); // throws without a CUDA device, or past the last one
 gpu.capabilitiesEnabled;         // what that GPU runs, like `Capability.cuda`
 ```
 
 - `Device.cpu` is the host CPU, which every build has.
-- `Device.count(kind)` counts the devices of `"cpu"`, `"cuda"`, `"rocm"` or `"metal"`, zero without a GPU of that kind.
+- `Device.countDevices(kind)` counts the devices of `"cpu"`, `"cuda"`, `"rocm"` or `"metal"`, zero without a GPU of that kind.
 - `new Device(kind, ordinal)` throws a `RangeError` past the last device.
 
 `Capability` maps each lowercase capability name, like `haswell`, `neon` or `cuda`, to its bit, and the `cpus`, `gpus` and `any` groups to theirs.
@@ -132,8 +132,8 @@ for (const text of column) text; // views of "hello" and "world"
 
 ## Searching and Counting
 
-`find` and `findLast` locate a needle inside a haystack, returning the byte offset, or `-1` when absent.
-An empty needle matches at `0` for `find` and at the haystack length for `findLast`.
+`find` and `rfind` locate a needle inside a haystack, returning the byte offset, or `-1` when absent.
+An empty needle matches at `0` for `find` and at the haystack length for `rfind`.
 
 ```js
 import assert from "node:assert";
@@ -142,23 +142,23 @@ const haystack = Buffer.from("hello world, hello node");
 const needle = Buffer.from("hello");
 
 assert.strictEqual(sz.find(haystack, needle), 0);
-assert.strictEqual(sz.findLast(haystack, needle), 13);
+assert.strictEqual(sz.rfind(haystack, needle), 13);
 ```
 
-`findByte` and `findLastByte` search for a single byte value, a number in `0`–`255`, returning the first or last offset, or `-1`.
+`findByte` and `rfindByte` search for a single byte value, a number in `0`–`255`, returning the first or last offset, or `-1`.
 
 ```js
 assert.strictEqual(sz.findByte(haystack, 0x6f), 4);      // first 'o'
-assert.strictEqual(sz.findLastByte(haystack, 0x6f), 20); // last 'o'
+assert.strictEqual(sz.rfindByte(haystack, 0x6f), 20); // last 'o'
 ```
 
-`findByteFrom` and `findLastByteFrom` search for the first or last byte that belongs to a set.
+`findByteset` and `rfindByteset` search for the first or last byte that belongs to a set.
 The set is passed as the allowed byte values, one after another.
 
 ```js
 const vowels = Buffer.from("aeiou");
-assert.strictEqual(sz.findByteFrom(haystack, vowels), 1);      // first 'e'
-assert.strictEqual(sz.findLastByteFrom(haystack, vowels), 22); // last 'e' in "node"
+assert.strictEqual(sz.findByteset(haystack, vowels), 1);      // first 'e'
+assert.strictEqual(sz.rfindByteset(haystack, vowels), 22); // last 'e' in "node"
 ```
 
 `count` returns how many times a needle occurs in a haystack.
@@ -173,11 +173,11 @@ assert.strictEqual(sz.count(Buffer.from("aaaa"), Buffer.from("aa"), true), 3); /
 ## Comparison and Equality
 
 `equal` reports whether two buffers hold identical bytes, returning a JavaScript boolean.
-`compare` orders two buffers lexicographically, returning `-1`, `0`, or `1` as a plain number.
+`order` orders two buffers lexicographically, returning `-1`, `0`, or `1` as a plain number.
 
 ```js
 assert.strictEqual(sz.equal(Buffer.from("abc"), Buffer.from("abc")), true);
-assert.strictEqual(sz.compare(Buffer.from("abc"), Buffer.from("abd")), -1);
+assert.strictEqual(sz.order(Buffer.from("abc"), Buffer.from("abd")), -1);
 ```
 
 ## Hashing and Checksums
@@ -191,10 +191,10 @@ sz.hash(Buffer.from("hello"));        // => 64-bit BigInt
 sz.hash(Buffer.from("hello"), 42n);   // seeded
 ```
 
-`byteSum` returns the arithmetic sum of all byte values in a buffer, a cheap checksum.
+`bytesum` returns the arithmetic sum of all byte values in a buffer, a cheap checksum.
 
 ```js
-assert.strictEqual(sz.byteSum(Buffer.from([1, 2, 3])), 6);
+assert.strictEqual(sz.bytesum(Buffer.from([1, 2, 3])), 6);
 ```
 
 The `Hasher` class computes the same fast hash incrementally over chunks.
@@ -214,11 +214,11 @@ h.reset();                                                          // back to t
 sz.sha256(Buffer.from("hello")).toString("hex");
 ```
 
-The `Sha256` class streams the same digest over chunks.
+The `SHA256` class streams the same digest over chunks.
 Use `update` to add data, then `digest` for a 32-byte `Buffer`, `hexdigest` for the 64-character lowercase hex string, or `reset` to start over.
 
 ```js
-const s = new sz.Sha256();
+const s = new sz.SHA256();
 s.update(Buffer.from("hel")).update(Buffer.from("lo"));
 assert.strictEqual(s.hexdigest(), "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
 ```
@@ -236,50 +236,50 @@ assert.strictEqual(sz.utf8UncasedFold(Buffer.from("Straße")).toString(), "stras
 ```
 
 `utf8UncasedSearch` performs a case-insensitive substring search.
-It returns an object `{ index, length }`, where `index` is the matched byte offset, or `-1` if not found, and `length` is the matched byte length, which can differ from the needle's length under folding.
+It returns an object `{ offset, length }`, where `offset` is the matched byte offset, or `-1` if not found, and `length` is the matched byte length, which can differ from the needle's length under folding.
 
 ```js
-const { index, length } = sz.utf8UncasedSearch(Buffer.from("Hello WÖRLD"), Buffer.from("wörld"));
+const { offset, length } = sz.utf8UncasedSearch(Buffer.from("Hello WÖRLD"), Buffer.from("wörld"));
 ```
 
-The `Utf8UncasedNeedle` class prepares a needle once for repeated searches, amortizing the folding setup.
+The `UTF8UncasedNeedle` class prepares a needle once for repeated searches, amortizing the folding setup.
 It keeps its own copy of the needle bytes, so later writes to the source buffer do not affect it.
-An empty needle matches at index `0` with length `0`, in both forms.
-Construct it with the needle buffer and an optional `validate` flag, then call `findIn(haystack, validate?)`, which returns the same `{ index, length }` object.
+An empty needle matches at offset `0` with length `0`, in both forms.
+Construct it with the needle buffer and an optional `validate` flag, then call `searchIn(haystack, validate?)`, which returns the same `{ offset, length }` object.
 
 ```js
-const needle = new sz.Utf8UncasedNeedle(Buffer.from("wörld"));
-needle.findIn(Buffer.from("Hello WÖRLD")); // => { index, length }
+const needle = new sz.UTF8UncasedNeedle(Buffer.from("wörld"));
+needle.searchIn(Buffer.from("Hello WÖRLD")); // => { offset, length }
 ```
 
 ## Unicode Normalization
 
-`utf8Normalize` converts a UTF-8 buffer into one of the four Unicode normal forms, passed as a `Utf8NormalForm` constant: `NFD`, `NFC`, `NFKD`, or `NFKC`.
+`utf8Normalize` converts a UTF-8 buffer into one of the four Unicode normal forms, passed as a `NormalForm` constant: `NFD`, `NFC`, `NFKD`, or `NFKC`.
 It returns a new `Buffer` and accepts the same optional trailing `validate` boolean as the case-folding functions.
 
 ```js
 const decomposed = Buffer.from("café"); // "e" followed by a combining acute
-assert.strictEqual(sz.utf8Normalize(decomposed, sz.Utf8NormalForm.NFC).toString(), "café");
+assert.strictEqual(sz.utf8Normalize(decomposed, sz.NormalForm.NFC).toString(), "café");
 ```
 
 `utf8FindDenormalized` checks a buffer against a normal form without rewriting it.
 It returns the byte offset of the first violation, or `-1` when the input is already normalized.
 
 ```js
-assert.strictEqual(sz.utf8FindDenormalized(Buffer.from("café"), sz.Utf8NormalForm.NFC), -1);
-assert.strictEqual(sz.utf8FindDenormalized(decomposed, sz.Utf8NormalForm.NFC), 4);
+assert.strictEqual(sz.utf8FindDenormalized(Buffer.from("café"), sz.NormalForm.NFC), -1);
+assert.strictEqual(sz.utf8FindDenormalized(decomposed, sz.NormalForm.NFC), 4);
 ```
 
 ## Unicode Segmentation
 
-Four iterable classes lazily split a UTF-8 buffer into TR29 and UAX14 segments: `Utf8Wordbreaks` for words, `Utf8Graphemes` for grapheme clusters, `Utf8Sentences` for sentences, and `Utf8Linebreaks` for line-break opportunities.
+Four iterable classes lazily split a UTF-8 buffer into TR29 and UAX14 segments: `UTF8Wordbreaks` for words, `UTF8Graphemes` for grapheme clusters, `UTF8Sentences` for sentences, and `UTF8Linebreaks` for line-break opportunities.
 Each is constructed with the source buffer and an optional `validate` flag, and is its own iterator, yielding zero-copy `subarray` views into the buffer it keeps alive.
 
 ```js
-const words = [...new sz.Utf8Wordbreaks(Buffer.from("Hello world!"))].map((b) => b.toString());
+const words = [...new sz.UTF8Wordbreaks(Buffer.from("Hello world!"))].map((b) => b.toString());
 assert.deepStrictEqual(words, ["Hello", " ", "world", "!"]);
 
-const graphemes = [...new sz.Utf8Graphemes(Buffer.from("a👩‍👩‍👧‍👦b"))].map((b) => b.toString());
+const graphemes = [...new sz.UTF8Graphemes(Buffer.from("a👩‍👩‍👧‍👦b"))].map((b) => b.toString());
 assert.deepStrictEqual(graphemes, ["a", "👩‍👩‍👧‍👦", "b"]); // the ZWJ family is one cluster
 ```
 
@@ -295,13 +295,13 @@ assert.strictEqual(sz.utf8Seek(Buffer.from("héllo"), 2), 3);
 Five engines prepare a batch of queries or a vocabulary once, and then run over whole `Strings` in one call.
 Outputs with one integer per item are a `SizeArray`, which is a `BigUint64Array`, except in the 32-bit WebAssembly modules, where it is a `Uint32Array`.
 
-| Engine               | Prepares                      | Verbs                                                 |
-| :------------------- | :---------------------------- | :---------------------------------------------------- |
-| `LevenshteinEngine`  | queries                       | `distances`                                           |
-| `NgramsEngine`       | queries and N-gram widths     | `overlaps`, `sketches`                                |
-| `SubstringsEngine`   | needles                       | `contains`, `counts`, `find`, `replace`, `bm25Scores` |
-| `RegexEngine`        | RE2 patterns                  | `contains`, `counts`, `find`, `replace`, `extract`    |
-| `SubdocumentsEngine` | JSONPath or XPath expressions | `contains`, `counts`, `find`                          |
+| Engine               | Prepares                      | Verbs                                                   |
+| :------------------- | :---------------------------- | :------------------------------------------------------ |
+| `LevenshteinEngine`  | queries                       | `distances`                                             |
+| `NgramsEngine`       | queries and N-gram widths     | `overlaps`, `sketches`                                  |
+| `SubstringsEngine`   | needles                       | `contains`, `counts`, `search`, `replace`, `bm25Scores` |
+| `RegexEngine`        | RE2 patterns                  | `contains`, `counts`, `search`, `replace`, `extract`    |
+| `SubdocumentsEngine` | JSONPath or XPath expressions | `contains`, `counts`, `search`                          |
 
 ```js
 const engine = new sz.LevenshteinEngine(sz.Strings.from(["kitten"]));
@@ -313,7 +313,7 @@ The rows of text `i` start at row `offsets[i]`:
 
 ```js
 const digits = new sz.RegexEngine(sz.Strings.from(["[0-9]+"]));
-const { matches, offsets } = digits.find(sz.Strings.from(["a 12 b 345", "none"]));
+const { matches, offsets } = digits.search(sz.Strings.from(["a 12 b 345", "none"]));
 // matches: [0n, 0n, 2n, 2n, 0n, 0n, 7n, 3n], offsets: [0n, 2n, 2n]
 ```
 

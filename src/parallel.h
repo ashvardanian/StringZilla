@@ -130,11 +130,11 @@ sz_status_t sz_parallel_substrings_counts(sz_substrings_engine_t const *engine, 
                                           sz_size_t *counts, sz_size_t counts_stride, sz_size_t *overflow,
                                           void *workspace, sz_size_t workspace_bytes, sz_stream_or_threads_t stream);
 
-/** @copydoc sz_substrings_find */
-sz_status_t sz_parallel_substrings_find(sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                        sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                        sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
-                                        sz_stream_or_threads_t stream);
+/** @copydoc sz_substrings_search */
+sz_status_t sz_parallel_substrings_search(sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                          sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                          sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                          sz_stream_or_threads_t stream);
 
 /** @copydoc sz_substrings_replace */
 sz_status_t sz_parallel_substrings_replace(sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks,
@@ -159,11 +159,11 @@ sz_status_t sz_parallel_regex_counts(sz_regex_engine_t const *engine, sz_strings
                                      sz_size_t *counts, sz_size_t counts_stride, sz_size_t *overflow, void *workspace,
                                      sz_size_t workspace_bytes, sz_stream_or_threads_t stream);
 
-/** @copydoc sz_regex_find */
-sz_status_t sz_parallel_regex_find(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                   sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                   sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
-                                   sz_stream_or_threads_t stream);
+/** @copydoc sz_regex_search */
+sz_status_t sz_parallel_regex_search(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                     sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                     sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                     sz_stream_or_threads_t stream);
 
 /** @copydoc sz_regex_replace */
 sz_status_t sz_parallel_regex_replace(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
@@ -189,11 +189,11 @@ sz_status_t sz_parallel_subdocuments_counts(sz_subdocuments_engine_t const *engi
                                             sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                             sz_stream_or_threads_t stream);
 
-/** @copydoc sz_subdocuments_find */
-sz_status_t sz_parallel_subdocuments_find(sz_subdocuments_engine_t const *engine, sz_strings_view_t const *documents,
-                                          sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                          sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
-                                          sz_size_t workspace_bytes, sz_stream_or_threads_t stream);
+/** @copydoc sz_subdocuments_search */
+sz_status_t sz_parallel_subdocuments_search(sz_subdocuments_engine_t const *engine, sz_strings_view_t const *documents,
+                                            sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                            sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
+                                            sz_size_t workspace_bytes, sz_stream_or_threads_t stream);
 
 #pragma endregion Batch Verbs
 

@@ -3294,16 +3294,16 @@ inline void check_cipher_equivalence_(split_mix_generator_t &generator, ctr_back
 /** One backend's byte and uncased arg-sort kernels. */
 struct sort_backend_t {
     char const *name;
-    sz_kernel_sort_order_t argsort;
-    sz_kernel_sort_order_t argsort_uncased;
+    sz_kernel_sort_order_t sort_order;
+    sz_kernel_sort_order_t sort_uncased_order;
 };
 
 /** Runs one arg-sort kernel over @c strings, asserting the permutation matches @c expected. */
-inline void check_argsort_order_(sz_kernel_sort_order_t argsort, sz_strings_view_t const *strings,
-                                 std::vector<sz_size_t> const &expected) {
+inline void check_sort_order_(sz_kernel_sort_order_t sort_order, sz_strings_view_t const *strings,
+                              std::vector<sz_size_t> const &expected) {
     std::vector<sz_size_t> order(expected.size());
     handle_checked_heap_t heap;
-    expect_equal(argsort(strings, 0, sz_false_k, order.data(), &heap.allocator, nullptr), sz_success_k,
+    expect_equal(sort_order(strings, 0, sz_false_k, order.data(), &heap.allocator, nullptr), sz_success_k,
                  "Kernel call failed");
     expect_equal(heap.live_allocations, 0);
     expect_equal(order, expected);
@@ -3314,15 +3314,15 @@ inline void check_argsort_order_(sz_kernel_sort_order_t argsort, sz_strings_view
 inline void check_sort_unit_(sort_backend_t const &backend) {
     std::vector<std::string> const fruits = {"banana", "apple", "cherry"};
     sz_strings_view_t const fruits_strings = strings_from_(fruits);
-    check_argsort_order_(backend.argsort, &fruits_strings, {1u, 0u, 2u});
+    check_sort_order_(backend.sort_order, &fruits_strings, {1u, 0u, 2u});
     std::string payload;
     std::vector<sz_u32_t> offsets;
     sz_strings_view_t const fruits_tape = strings_tape_from_(fruits, payload, offsets);
-    check_argsort_order_(backend.argsort, &fruits_tape, {1u, 0u, 2u});
+    check_sort_order_(backend.sort_order, &fruits_tape, {1u, 0u, 2u});
 
     std::vector<std::string> const words = {"Banana", "apple"};
     sz_strings_view_t const words_strings = strings_from_(words);
-    check_argsort_order_(backend.argsort_uncased, &words_strings, {1u, 0u});
+    check_sort_order_(backend.sort_uncased_order, &words_strings, {1u, 0u});
 }
 
 /**
@@ -3335,17 +3335,17 @@ inline void check_sort_unit_(sort_backend_t const &backend) {
  *  report a tie, since any ordering of it looks sorted and only the permutation property fails.
  */
 inline void check_sort_safety_(sort_backend_t const &backend) {
-    auto check_is_permutation_ = [&](sz_kernel_sort_order_t argsort, std::vector<std::string> const &input) {
+    auto check_is_permutation_ = [&](sz_kernel_sort_order_t sort_order, std::vector<std::string> const &input) {
         sz_strings_view_t const strings = strings_from_(input);
         std::vector<sz_size_t> order(input.size());
         handle_checked_heap_t heap;
-        expect_equal(argsort(&strings, 0, sz_false_k, order.data(), &heap.allocator, nullptr), sz_success_k,
+        expect_equal(sort_order(&strings, 0, sz_false_k, order.data(), &heap.allocator, nullptr), sz_success_k,
                      "Kernel call failed");
         expect_equal(heap.live_allocations, 0);
         std::vector<bool> seen(input.size(), false);
         for (sz_size_t const index : order) {
             if ((std::size_t)index >= input.size() || seen[(std::size_t)index]) {
-                fmt::println(stderr, "{}: argsort produced {} for a {}-element input", backend.name,
+                fmt::println(stderr, "{}: sort_order produced {} for a {}-element input", backend.name,
                              (std::size_t)index >= input.size() ? "an out-of-range index" : "a repeated index",
                              input.size());
                 expect_true(false, "A sort's output must be a permutation of the input indices");
@@ -3366,10 +3366,10 @@ inline void check_sort_safety_(sort_backend_t const &backend) {
     embedded.push_back(std::string("a\0b", 3));
     embedded.push_back(std::string("a\0a", 3));
 
-    for (sz_kernel_sort_order_t argsort : {backend.argsort, backend.argsort_uncased}) {
+    for (sz_kernel_sort_order_t sort_order : {backend.sort_order, backend.sort_uncased_order}) {
         for (std::vector<std::string> const &input : span_over(degenerate_inputs))
-            check_is_permutation_(argsort, input);
-        check_is_permutation_(argsort, embedded);
+            check_is_permutation_(sort_order, input);
+        check_is_permutation_(sort_order, embedded);
     }
 }
 
@@ -3438,21 +3438,21 @@ inline void check_sort_equivalence_(split_mix_generator_t &generator, sort_backe
 
                 // Byte arg-sort is stable, so the permutations must match exactly over the prefix.
                 expect_equal(
-                    reference.argsort(&accessed, top, reverse, order_reference.data(), &heap.allocator, nullptr),
+                    reference.sort_order(&accessed, top, reverse, order_reference.data(), &heap.allocator, nullptr),
                     sz_success_k);
                 expect_equal(
-                    candidate.argsort(&strings, top, reverse, order_candidate.data(), &heap.allocator, nullptr),
+                    candidate.sort_order(&strings, top, reverse, order_candidate.data(), &heap.allocator, nullptr),
                     sz_success_k);
                 for (std::size_t i = 0; i < head; ++i)
                     expect_equal(order_reference[i], order_candidate[i], "SIMD byte arg-sort disagrees with serial");
 
                 // Uncased arg-sort: also stable, same exact-match requirement.
-                expect_equal(reference.argsort_uncased(&accessed, top, reverse, order_reference.data(), &heap.allocator,
-                                                       nullptr),
+                expect_equal(reference.sort_uncased_order(&accessed, top, reverse, order_reference.data(),
+                                                          &heap.allocator, nullptr),
                              sz_success_k);
-                expect_equal(
-                    candidate.argsort_uncased(&strings, top, reverse, order_candidate.data(), &heap.allocator, nullptr),
-                    sz_success_k);
+                expect_equal(candidate.sort_uncased_order(&strings, top, reverse, order_candidate.data(),
+                                                          &heap.allocator, nullptr),
+                             sz_success_k);
                 for (std::size_t i = 0; i < head; ++i)
                     expect_equal(order_reference[i], order_candidate[i], "SIMD uncased arg-sort disagrees with serial");
             }
@@ -4618,7 +4618,7 @@ using expected_matches_t = std::vector<substrings_case_t>;
 struct substrings_tier_t {
     sz_kernel_substrings_engine_init_t init;
     sz_kernel_substrings_counts_t counts;
-    sz_kernel_substrings_find_t find;
+    sz_kernel_substrings_search_t search;
     sz_kernel_substrings_replace_t replace;
     sz_kernel_substrings_bm25_scores_t bm25_scores;
     sz_kernel_substrings_workspace_t workspace;
@@ -4628,7 +4628,7 @@ struct substrings_tier_t {
 inline constexpr substrings_tier_t substrings_serial {
     .init = sz_substrings_engine_init_serial,
     .counts = sz_substrings_counts_serial,
-    .find = sz_substrings_find_serial,
+    .search = sz_substrings_search_serial,
     .replace = sz_substrings_replace_serial,
     .bm25_scores = sz_substrings_bm25_scores_serial,
     .workspace = sz_substrings_workspace_serial,
@@ -4861,15 +4861,15 @@ inline std::vector<substrings_case_t> backend_find_(substrings_tier_t const &tie
                                                     sz_strings_view_t const *haystacks,
                                                     substrings_workspace_t &workspace) {
     std::vector<sz_size_t> offsets(haystacks->count + 1, 0);
-    expect_equal(tier.find(engine, haystacks, nullptr, 0, offsets.data(), &workspace.overflow, workspace.data(),
-                           workspace.bytes(), nullptr),
+    expect_equal(tier.search(engine, haystacks, nullptr, 0, offsets.data(), &workspace.overflow, workspace.data(),
+                             workspace.bytes(), nullptr),
                  sz_success_k);
     sz_size_t const total = offsets[haystacks->count];
     expect_equal(workspace.overflow, 0);
 
     std::vector<sz_match_t> matches(total);
-    expect_equal(tier.find(engine, haystacks, matches.data(), matches.size(), offsets.data(), &workspace.overflow,
-                           workspace.data(), workspace.bytes(), nullptr),
+    expect_equal(tier.search(engine, haystacks, matches.data(), matches.size(), offsets.data(), &workspace.overflow,
+                             workspace.data(), workspace.bytes(), nullptr),
                  sz_success_k);
     expect_true(offsets[haystacks->count] == total && workspace.overflow == 0);
 
@@ -4878,8 +4878,8 @@ inline std::vector<substrings_case_t> backend_find_(substrings_tier_t const &tie
                                    STRINGZILLA_SIZE_MAX};
         std::vector<sz_match_t> leading(total, sentinel);
         sz_size_t const partial = total / 2;
-        expect_equal(tier.find(engine, haystacks, leading.data(), partial, offsets.data(), &workspace.overflow,
-                               workspace.data(), workspace.bytes(), nullptr),
+        expect_equal(tier.search(engine, haystacks, leading.data(), partial, offsets.data(), &workspace.overflow,
+                                 workspace.data(), workspace.bytes(), nullptr),
                      sz_success_k);
         expect_equal(offsets[haystacks->count], total, "A partial capacity still names the whole total");
         for (std::size_t index = 0; index != total; ++index)
@@ -5212,7 +5212,7 @@ struct regex_tier_t {
     sz_kernel_regex_engine_init_t init;
     sz_kernel_regex_workspace_t workspace;
     sz_kernel_regex_counts_t counts;
-    sz_kernel_regex_find_t find;
+    sz_kernel_regex_search_t search;
     sz_kernel_regex_contains_t contains;
 };
 
@@ -5243,7 +5243,7 @@ struct regex_rewriting_t {
 
 /** The serial tier and its rewriting verbs, which every other tier is held to. */
 inline regex_tier_t const regex_serial_ {sz_regex_engine_init_serial, sz_regex_workspace_serial, sz_regex_counts_serial,
-                                         sz_regex_find_serial, sz_regex_contains_serial};
+                                         sz_regex_search_serial, sz_regex_contains_serial};
 inline regex_rewriting_t const regex_serial_rewriting_ {sz_regex_replace_serial, sz_regex_extract_serial};
 
 /** A pattern no haystack matches whose start-finding automaton outgrows any budget, tracking every
@@ -5273,13 +5273,13 @@ inline std::vector<substrings_case_t> regex_matches_(regex_tier_t const &tier, s
     sz_strings_view_t const strings = strings_over_(haystacks, views);
     regex_workspace_t workspace(tier.workspace, engine, views);
     std::vector<sz_size_t> offsets(haystacks.size() + 1, STRINGZILLA_SIZE_MAX);
-    expect_equal(tier.find(engine, &strings, nullptr, 0, offsets.data(), &workspace.overflow, workspace.data(),
-                           workspace.bytes(), nullptr),
+    expect_equal(tier.search(engine, &strings, nullptr, 0, offsets.data(), &workspace.overflow, workspace.data(),
+                             workspace.bytes(), nullptr),
                  sz_success_k);
     expect_equal(workspace.overflow, 0);
     std::vector<sz_match_t> matches(offsets.back());
-    expect_equal(tier.find(engine, &strings, matches.data(), matches.size(), offsets.data(), &workspace.overflow,
-                           workspace.data(), workspace.bytes(), nullptr),
+    expect_equal(tier.search(engine, &strings, matches.data(), matches.size(), offsets.data(), &workspace.overflow,
+                             workspace.data(), workspace.bytes(), nullptr),
                  sz_success_k);
     expect_equal(offsets.back(), matches.size());
 
@@ -5808,8 +5808,8 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
             std::vector<sz_match_t> output(capacity + 1);
             for (sz_match_t &match : output) match.haystack_index = 12345;
             std::vector<sz_size_t> offsets(haystacks.size() + 1, 777);
-            expect_equal(tier.find(&engine, &haystack_strings, capacity ? output.data() : nullptr, capacity,
-                                   offsets.data(), &workspace.overflow, workspace.data(), workspace.bytes(), nullptr),
+            expect_equal(tier.search(&engine, &haystack_strings, capacity ? output.data() : nullptr, capacity,
+                                     offsets.data(), &workspace.overflow, workspace.data(), workspace.bytes(), nullptr),
                          sz_success_k);
             expect_equal(offsets, std::vector<sz_size_t>({0, 50, 50, 51, 82}));
             for (std::size_t index = 0; index != min_of(capacity, all.size()); ++index)
@@ -5998,14 +5998,14 @@ struct subdocuments_tier_t {
     sz_kernel_subdocuments_engine_init_t init;
     sz_kernel_subdocuments_workspace_t workspace;
     sz_kernel_subdocuments_counts_t counts;
-    sz_kernel_subdocuments_find_t find;
+    sz_kernel_subdocuments_search_t search;
     sz_kernel_subdocuments_contains_t contains;
 };
 
 /** The serial tier, which every other tier is held to. */
 inline subdocuments_tier_t const subdocuments_serial_ {sz_subdocuments_engine_init_serial,
                                                        sz_subdocuments_workspace_serial, sz_subdocuments_counts_serial,
-                                                       sz_subdocuments_find_serial, sz_subdocuments_contains_serial};
+                                                       sz_subdocuments_search_serial, sz_subdocuments_contains_serial};
 
 /** The fastest workspace @p sizing reports for @p documents, which walks every one whole, and the
  *  two words every verb writes. */
@@ -6047,8 +6047,9 @@ inline sz_status_t subdocuments_compile_(subdocuments_tier_t const &tier, sz_sub
  *  counts. Null verdict words, a workspace 8 bytes off the default alignment, and a null or, for at
  *  most one document, one byte short workspace are refused first. A malformed batch of documents
  *  stops after the sizing call. */
-inline subdocuments_found_t subdocuments_find_(subdocuments_tier_t const &tier, sz_subdocuments_engine_t const *engine,
-                                               std::vector<std::string> const &documents) {
+inline subdocuments_found_t subdocuments_search_(subdocuments_tier_t const &tier,
+                                                 sz_subdocuments_engine_t const *engine,
+                                                 std::vector<std::string> const &documents) {
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const document_strings = strings_over_(documents, views);
     subdocuments_workspace_t workspace(tier.workspace, engine, &document_strings);
@@ -6059,17 +6060,17 @@ inline subdocuments_found_t subdocuments_find_(subdocuments_tier_t const &tier, 
          {std::pair<void *, sz_size_t> {workspace.data(),
                                         documents.size() <= 1 ? workspace.needed.device.smallest_bytes - 1 : 0},
           std::pair<void *, sz_size_t> {nullptr, workspace.bytes}})
-        expect_equal(tier.find(engine, &document_strings, nullptr, 0, found.offsets.data(), &found.malformed_index,
-                               &workspace.overflow, pointer, bytes, nullptr),
+        expect_equal(tier.search(engine, &document_strings, nullptr, 0, found.offsets.data(), &found.malformed_index,
+                                 &workspace.overflow, pointer, bytes, nullptr),
                      sz_unexpected_dimensions_k);
-    expect_equal(tier.find(engine, &document_strings, nullptr, 0, found.offsets.data(), &found.malformed_index,
-                           &workspace.overflow, misaligned, workspace.bytes, nullptr),
+    expect_equal(tier.search(engine, &document_strings, nullptr, 0, found.offsets.data(), &found.malformed_index,
+                             &workspace.overflow, misaligned, workspace.bytes, nullptr),
                  sz_misaligned_k);
-    expect_equal(tier.find(engine, &document_strings, nullptr, 0, found.offsets.data(), nullptr, &workspace.overflow,
-                           workspace.data(), workspace.bytes, nullptr),
+    expect_equal(tier.search(engine, &document_strings, nullptr, 0, found.offsets.data(), nullptr, &workspace.overflow,
+                             workspace.data(), workspace.bytes, nullptr),
                  sz_unexpected_dimensions_k);
-    found.status = tier.find(engine, &document_strings, nullptr, 0, found.offsets.data(), &found.malformed_index,
-                             &workspace.overflow, workspace.data(), workspace.bytes, nullptr);
+    found.status = tier.search(engine, &document_strings, nullptr, 0, found.offsets.data(), &found.malformed_index,
+                               &workspace.overflow, workspace.data(), workspace.bytes, nullptr);
     if (found.status != sz_success_k) return found;
     expect_equal(found.malformed_index, documents.size());
     expect_equal(workspace.overflow, 0);
@@ -6077,9 +6078,10 @@ inline subdocuments_found_t subdocuments_find_(subdocuments_tier_t const &tier, 
     std::vector<sz_size_t> const sized = found.offsets;
     std::vector<sz_size_t> counts(documents.size(), 0);
     found.matches.resize(sized.back());
-    expect_equal(tier.find(engine, &document_strings, found.matches.data(), found.matches.size(), found.offsets.data(),
-                           &found.malformed_index, &workspace.overflow, workspace.data(), workspace.bytes, nullptr),
-                 sz_success_k);
+    expect_equal(
+        tier.search(engine, &document_strings, found.matches.data(), found.matches.size(), found.offsets.data(),
+                    &found.malformed_index, &workspace.overflow, workspace.data(), workspace.bytes, nullptr),
+        sz_success_k);
     expect_equal(found.offsets, sized);
     expect_equal(tier.counts(engine, &document_strings, counts.data(), sizeof(sz_size_t), &found.malformed_index,
                              &workspace.overflow, workspace.data(), workspace.bytes, nullptr),
@@ -6108,7 +6110,7 @@ inline sz_status_t subdocuments_walk_status_(subdocuments_tier_t const &tier, st
                                              sz_size_t &malformed_index) {
     sz_subdocuments_engine_t engine;
     expect_equal(subdocuments_compile_(tier, &engine, {path}, format, &malformed_index, nullptr), sz_success_k);
-    subdocuments_found_t const found = subdocuments_find_(tier, &engine, documents);
+    subdocuments_found_t const found = subdocuments_search_(tier, &engine, documents);
     sz_subdocuments_engine_free(&engine, nullptr);
     malformed_index = found.malformed_index;
     return found.status;
@@ -6123,7 +6125,7 @@ inline void check_subdocuments_values_(subdocuments_tier_t const &tier, std::str
     sz_size_t malformed_index = 0;
     sz_status_t const status = subdocuments_compile_(tier, &engine, paths, format, &malformed_index, &heap.allocator);
     if (!expect_equal(status, sz_success_k)) return;
-    subdocuments_found_t const found = subdocuments_find_(tier, &engine, {document});
+    subdocuments_found_t const found = subdocuments_search_(tier, &engine, {document});
     expect_equal(found.status, sz_success_k);
     std::vector<std::string> values;
     for (sz_match_t const &match : found.matches)
@@ -6303,17 +6305,17 @@ inline void check_subdocuments_unit_(subdocuments_tier_t const &tier) {
         sz_strings_view_t const document_strings = strings_over_(documents, views);
         sz_subdocuments_engine_t engine;
         expect_equal(subdocuments_compile_(tier, &engine, paths, format, &malformed_index, nullptr), sz_success_k);
-        subdocuments_found_t const full = subdocuments_find_(tier, &engine, documents);
+        subdocuments_found_t const full = subdocuments_search_(tier, &engine, documents);
         subdocuments_workspace_t workspace(tier.workspace, &engine, &document_strings);
         sz_size_t const total = full.offsets.back();
         for (sz_size_t capacity : {sz_size_t(1), sz_size_t(63), sz_size_t(65), total - 1, total}) {
             sz_match_t const sentinel {111, 222, 333, 444};
             std::vector<sz_match_t> matches(capacity + 1, sentinel);
             std::vector<sz_size_t> offsets(documents.size() + 1, 999);
-            expect_equal(
-                tier.find(&engine, &document_strings, matches.data(), capacity, offsets.data(),
-                          &workspace.malformed_index, &workspace.overflow, workspace.data(), workspace.bytes, nullptr),
-                sz_success_k);
+            expect_equal(tier.search(&engine, &document_strings, matches.data(), capacity, offsets.data(),
+                                     &workspace.malformed_index, &workspace.overflow, workspace.data(), workspace.bytes,
+                                     nullptr),
+                         sz_success_k);
             expect_equal(offsets, full.offsets);
             expect_equal(std::memcmp(matches.data(), full.matches.data(), capacity * sizeof(sz_match_t)), 0);
             expect_equal(std::memcmp(&matches[capacity], &sentinel, sizeof(sz_match_t)), 0);
@@ -6442,7 +6444,7 @@ inline void check_subdocuments_safety_(subdocuments_tier_t const &tier) {
             sz_subdocuments_engine_t engine;
             sz_status_t status = subdocuments_compile_(tier, &engine, paths, format, &malformed_index, &heap.allocator);
             if (status == sz_success_k) {
-                status = subdocuments_find_(tier, &engine, documents).status;
+                status = subdocuments_search_(tier, &engine, documents).status;
                 sz_subdocuments_engine_free(&engine, nullptr);
             }
             expect_true(heap.blocks.empty());
@@ -6464,8 +6466,8 @@ inline void check_subdocuments_safety_(subdocuments_tier_t const &tier) {
     expect_equal(subdocuments_compile_(tier, &engine, {"$..*", "$[0][0][0][0][0]..[0]", "$..[-1]", "$..[?@]"}, json,
                                        &malformed_index, nullptr),
                  sz_success_k);
-    subdocuments_found_t const nested = subdocuments_find_(tier, &engine,
-                                                           {std::string(levels, '[') + "7" + std::string(levels, ']')});
+    subdocuments_found_t const nested = subdocuments_search_(
+        tier, &engine, {std::string(levels, '[') + "7" + std::string(levels, ']')});
     expect_equal(nested.status, sz_success_k);
     expect_equal(nested.offsets.back(), levels + (levels - 5) + levels + levels);
     sz_subdocuments_engine_free(&engine, nullptr);
@@ -6478,7 +6480,7 @@ inline void check_subdocuments_safety_(subdocuments_tier_t const &tier) {
     for (std::size_t level = 0; level != levels; ++level) deep_markup += "</a>";
     expect_equal(subdocuments_compile_(tier, &engine, {"//a", "/a/a/a//a[1]", "/z"}, xml, &malformed_index, nullptr),
                  sz_success_k);
-    subdocuments_found_t const nested_markup = subdocuments_find_(tier, &engine, {deep_markup});
+    subdocuments_found_t const nested_markup = subdocuments_search_(tier, &engine, {deep_markup});
     expect_equal(nested_markup.status, sz_success_k);
     expect_equal(nested_markup.offsets.back(), levels + (levels - 3));
     sz_subdocuments_engine_free(&engine, nullptr);
@@ -6491,7 +6493,7 @@ inline void check_subdocuments_safety_(subdocuments_tier_t const &tier) {
     sz_strings_view_t const document_strings = strings_over_(shallow_and_deep, views);
     expect_equal(subdocuments_compile_(tier, &engine, {"$..[?@ == 1]"}, json, &malformed_index, nullptr), sz_success_k);
     subdocuments_workspace_t workspace(tier.workspace, &engine, &document_strings);
-    subdocuments_found_t const whole = subdocuments_find_(tier, &engine, shallow_and_deep);
+    subdocuments_found_t const whole = subdocuments_search_(tier, &engine, shallow_and_deep);
     std::vector<sz_size_t> counts(shallow_and_deep.size(), STRINGZILLA_SIZE_MAX);
     expect_equal(tier.counts(&engine, &document_strings, counts.data(), sizeof(sz_size_t), &workspace.malformed_index,
                              &workspace.overflow, workspace.data(), workspace.needed.device.smallest_bytes, nullptr),
@@ -6501,9 +6503,9 @@ inline void check_subdocuments_safety_(subdocuments_tier_t const &tier) {
     expect_equal(counts[1], whole.offsets[2] - whole.offsets[1]);
     std::vector<sz_size_t> offsets(shallow_and_deep.size() + 1, STRINGZILLA_SIZE_MAX);
     std::vector<sz_match_t> matches(whole.matches.size());
-    expect_equal(tier.find(&engine, &document_strings, matches.data(), matches.size(), offsets.data(),
-                           &workspace.malformed_index, &workspace.overflow, workspace.data(),
-                           workspace.needed.device.smallest_bytes, nullptr),
+    expect_equal(tier.search(&engine, &document_strings, matches.data(), matches.size(), offsets.data(),
+                             &workspace.malformed_index, &workspace.overflow, workspace.data(),
+                             workspace.needed.device.smallest_bytes, nullptr),
                  sz_success_k);
     expect_equal(workspace.overflow, 2);
     expect_equal(offsets[1], 0);
@@ -6616,8 +6618,8 @@ inline void check_subdocuments_equivalence_(split_mix_generator_t &generator, su
         expect_equal(subdocuments_compile_(serial, &expected_engine, paths, format, &malformed_index, nullptr),
                      sz_success_k);
         expect_equal(subdocuments_compile_(tier, &engine, paths, format, &malformed_index, nullptr), sz_success_k);
-        subdocuments_found_t const expected = subdocuments_find_(serial, &expected_engine, documents);
-        subdocuments_found_t const found = subdocuments_find_(tier, &engine, documents);
+        subdocuments_found_t const expected = subdocuments_search_(serial, &expected_engine, documents);
+        subdocuments_found_t const found = subdocuments_search_(tier, &engine, documents);
         expect_equal(expected.status, sz_success_k);
         expect_equal(found.status, sz_success_k);
         expect_equal(found.offsets, expected.offsets);
@@ -8655,7 +8657,7 @@ inline sz_utf8_uncased_needle_t uncased_needle_(char const *needle, sz_size_t ne
 }
 
 /** Runs one uncased-find backend over a known case and asserts the match offset and length. */
-inline void check_uncased_find_unit_(                                                      //
+inline void check_uncased_search_unit_(                                                    //
     sz_kernel_utf8_uncased_search_t find, char const *haystack, sz_size_t haystack_length, //
     char const *needle, sz_size_t needle_length,                                           //
     sz_size_t expected_offset, sz_size_t expected_length) {
@@ -8702,8 +8704,8 @@ inline sz_size_t uncased_fold_rune_(sz_rune_t rune, sz_rune_t *folded) {
  *  those where every backend agrees yet all of them are wrong. Mirrors the Python reference,
  *  @c _reference_case_insensitive_find.
  */
-inline sz_cptr_t reference_uncased_find_(char const *haystack, std::size_t haystack_length, //
-                                         char const *needle, std::size_t needle_length, std::size_t *match_length) {
+inline sz_cptr_t reference_uncased_search_(char const *haystack, std::size_t haystack_length, //
+                                           char const *needle, std::size_t needle_length, std::size_t *match_length) {
 
     // The adversarial harnesses below cap haystacks at 128 bytes and needles at 32; folding can
     // triple the rune count, so these fixed windows stay comfortably ahead of the longest input.
@@ -8782,7 +8784,7 @@ inline sz_cptr_t reference_uncased_find_(char const *haystack, std::size_t hayst
  *  to a bug both share; the reference leg closes that gap. On mismatch prints the needle and
  *  haystack as hex.
  */
-inline void check_uncased_find_three_way_(                                                //
+inline void check_uncased_search_three_way_(                                              //
     sz_kernel_utf8_uncased_search_t find_base, sz_kernel_utf8_uncased_search_t find_simd, //
     char const *haystack, std::size_t haystack_length,                                    //
     char const *needle, std::size_t needle_length, char const *test_name) {
@@ -8794,8 +8796,8 @@ inline void check_uncased_find_three_way_(                                      
     expect_equal(find_simd(haystack, haystack_length, &prepared, &simd_result, &simd_matched, nullptr), sz_success_k);
 
     std::size_t reference_matched = 0;
-    sz_cptr_t reference_result = reference_uncased_find_(haystack, haystack_length, needle, needle_length,
-                                                         &reference_matched);
+    sz_cptr_t reference_result = reference_uncased_search_(haystack, haystack_length, needle, needle_length,
+                                                           &reference_matched);
 
     bool const base_matches_simd = base_result == simd_result &&
                                    (base_result == STRINGZILLA_NULL_CHAR || base_matched == simd_matched);
@@ -8838,11 +8840,11 @@ inline void check_uncased_find_three_way_(                                      
  *  @param[in] max_needles_per_haystack Zero for exhaustive, or how many to sample per haystack.
  *  @param[in] total_queries Total needle searches to perform across all haystacks.
  */
-inline void check_uncased_find_fuzz_(split_mix_generator_t &generator, sz_kernel_utf8_uncased_search_t find_serial,
-                                     sz_kernel_utf8_uncased_search_t find_simd,
-                                     sz_kernel_utf8_uncased_fold_t uncased_fold, sz_kernel_utf8_seek_t utf8_seek,
-                                     sz_kernel_utf8_count_t utf8_count, std::size_t haystack_length,
-                                     std::size_t max_needles_per_haystack, std::size_t total_queries) {
+inline void check_uncased_search_fuzz_(split_mix_generator_t &generator, sz_kernel_utf8_uncased_search_t find_serial,
+                                       sz_kernel_utf8_uncased_search_t find_simd,
+                                       sz_kernel_utf8_uncased_fold_t uncased_fold, sz_kernel_utf8_seek_t utf8_seek,
+                                       sz_kernel_utf8_count_t utf8_count, std::size_t haystack_length,
+                                       std::size_t max_needles_per_haystack, std::size_t total_queries) {
 
     // Single ASCII bytes for mixing, drawn as the first entries of the pool below
     std::string_view const ascii_pool = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123 .,!?";
@@ -9167,9 +9169,9 @@ inline std::vector<uncased_fold_t> uncased_folds_() {
  *  offsets straddling the 64-byte SIMD chunk boundary. Haystacks are built both with and
  *  without the mirroring "x" context, so the not-found path meets the same adversarial shapes.
  */
-inline void check_uncased_find_preimages_(std::vector<uncased_fold_t> const &folds,
-                                          sz_kernel_utf8_uncased_search_t find_base,
-                                          sz_kernel_utf8_uncased_search_t find_simd) {
+inline void check_uncased_search_preimages_(std::vector<uncased_fold_t> const &folds,
+                                            sz_kernel_utf8_uncased_search_t find_base,
+                                            sz_kernel_utf8_uncased_search_t find_simd) {
     std::size_t const offsets[] = {0, 14, 15, 16, 17, 30, 31, 32, 33, 61, 62, 63, 64, 65};
     std::size_t const offsets_count = span_over(offsets).size();
     std::size_t const padding_length = 16;
@@ -9203,8 +9205,8 @@ inline void check_uncased_find_preimages_(std::vector<uncased_fold_t> const &fol
                     if (variant == 2 && with_context) haystack[haystack_length++] = 'x';
                     for (std::size_t i = 0; i < padding_length; ++i) haystack[haystack_length++] = 'y';
 
-                    check_uncased_find_three_way_(find_base, find_simd, haystack, haystack_length, needle,
-                                                  needle_length, "preimage find");
+                    check_uncased_search_three_way_(find_base, find_simd, haystack, haystack_length, needle,
+                                                    needle_length, "preimage find");
                 }
             }
         }
@@ -9222,9 +9224,9 @@ inline void check_uncased_find_preimages_(std::vector<uncased_fold_t> const &fol
  *  from its own. Each lands within the last @c needle_window bytes (windows 4..16) of haystacks
  *  whose filler also sweeps the 64-byte SIMD chunk boundary.
  */
-inline void check_uncased_find_tails_(std::vector<uncased_fold_t> const &folds,
-                                      sz_kernel_utf8_uncased_search_t find_base,
-                                      sz_kernel_utf8_uncased_search_t find_simd) {
+inline void check_uncased_search_tails_(std::vector<uncased_fold_t> const &folds,
+                                        sz_kernel_utf8_uncased_search_t find_base,
+                                        sz_kernel_utf8_uncased_search_t find_simd) {
     std::vector<uncased_fold_t> expanding_preimages;
     for (uncased_fold_t const &fold : folds)
         if (fold.folded_length != fold.preimage_length) // Same width → not a tail-expansion shape
@@ -9267,8 +9269,8 @@ inline void check_uncased_find_tails_(std::vector<uncased_fold_t> const &folds,
                     if (variant == 1) haystack[haystack_length++] = 'x';
                     for (std::size_t i = 0; i < tail_padding; ++i) haystack[haystack_length++] = 'y';
 
-                    check_uncased_find_three_way_(find_base, find_simd, haystack, haystack_length, needle,
-                                                  needle_length, "expanding tail find");
+                    check_uncased_search_three_way_(find_base, find_simd, haystack, haystack_length, needle,
+                                                    needle_length, "expanding tail find");
                 }
             }
         }
@@ -9288,9 +9290,9 @@ inline void check_uncased_find_tails_(std::vector<uncased_fold_t> const &folds,
  *  join, and use that sub-run (as folded bytes) as the needle - swept across the 64-byte SIMD chunk
  *  boundary - validated against the fold-subset reference.
  */
-inline void check_uncased_find_crossing_(std::vector<uncased_fold_t> const &folds,
-                                         sz_kernel_utf8_uncased_search_t find_base,
-                                         sz_kernel_utf8_uncased_search_t find_simd) {
+inline void check_uncased_search_crossing_(std::vector<uncased_fold_t> const &folds,
+                                           sz_kernel_utf8_uncased_search_t find_base,
+                                           sz_kernel_utf8_uncased_search_t find_simd) {
     // Codepoints whose fold emits more than one rune, so a needle can slice through the middle of
     // their expansion - ligatures, sharp-s, decomposed accents.
     std::vector<uncased_fold_t> expanders;
@@ -9343,8 +9345,8 @@ inline void check_uncased_find_crossing_(std::vector<uncased_fold_t> const &fold
                         haystack_length += pair_length;
                         for (std::size_t tail = 0; tail < 4; ++tail) haystack[haystack_length++] = 'y';
 
-                        check_uncased_find_three_way_(find_base, find_simd, haystack, haystack_length, needle,
-                                                      needle_length, "crossing expansion find");
+                        check_uncased_search_three_way_(find_base, find_simd, haystack, haystack_length, needle,
+                                                        needle_length, "crossing expansion find");
                     }
                 }
             }
@@ -9359,10 +9361,10 @@ inline void check_uncased_find_crossing_(std::vector<uncased_fold_t> const &fold
  *  matches that begin and end mid-expansion. A haystack of repeated expanding codepoints (e.g.
  *  "ßßßß" folds to "ssssssss") is searched for every folded sub-run of 4 or more runes - which
  *  bypasses the short helpers - swept across the 64-byte chunk boundary, each result checked
- *  against the independent fold-subset reference via @c check_uncased_find_three_way_.
+ *  against the independent fold-subset reference via @c check_uncased_search_three_way_.
  */
-inline void check_uncased_find_long_crossing_fuzz_(sz_kernel_utf8_uncased_search_t find_base,
-                                                   sz_kernel_utf8_uncased_search_t find_simd) {
+inline void check_uncased_search_long_crossing_fuzz_(sz_kernel_utf8_uncased_search_t find_base,
+                                                     sz_kernel_utf8_uncased_search_t find_simd) {
     struct folded_rune_t {
         char const *utf8;
         char const *folded;
@@ -9401,8 +9403,8 @@ inline void check_uncased_find_long_crossing_fuzz_(sz_kernel_utf8_uncased_search
                             haystack_length += utf8_length;
                         }
                         for (std::size_t tail = 0; tail != 4; ++tail) haystack[haystack_length++] = 'y';
-                        check_uncased_find_three_way_(find_base, find_simd, haystack, haystack_length, needle,
-                                                      needle_length, "long crossing expansion find");
+                        check_uncased_search_three_way_(find_base, find_simd, haystack, haystack_length, needle,
+                                                        needle_length, "long crossing expansion find");
                     }
                 }
             }
@@ -9416,7 +9418,7 @@ inline void check_uncased_find_long_crossing_fuzz_(sz_kernel_utf8_uncased_search
  *  Runs the fuzzers and the structured adversarial enumerators, fold preimages, expanding tails
  *  and cross-expansion needles, of @p find_simd against the serial baseline and the reference.
  */
-inline void check_uncased_find_battery_(split_mix_generator_t &generator, sz_kernel_utf8_uncased_search_t find_simd) {
+inline void check_uncased_search_battery_(split_mix_generator_t &generator, sz_kernel_utf8_uncased_search_t find_simd) {
     sz_kernel_utf8_uncased_search_t const find_serial = sz_utf8_uncased_search_serial;
     std::size_t const queries = scaled_iterations(8000);
 
@@ -9447,19 +9449,19 @@ inline void check_uncased_find_battery_(split_mix_generator_t &generator, sz_ker
                     match_length == 0);
     }
 
-    check_uncased_find_fuzz_(generator, find_serial, find_simd, sz_utf8_uncased_fold_serial, sz_utf8_seek_serial,
-                             sz_utf8_count_serial, 16, 0, queries);
-    check_uncased_find_fuzz_(generator, find_serial, find_simd, sz_utf8_uncased_fold_serial, sz_utf8_seek_serial,
-                             sz_utf8_count_serial, 32, 0, queries);
-    check_uncased_find_fuzz_(generator, find_serial, find_simd, sz_utf8_uncased_fold_serial, sz_utf8_seek_serial,
-                             sz_utf8_count_serial, 100, 100, queries);
-    check_uncased_find_fuzz_(generator, find_serial, find_simd, sz_utf8_uncased_fold_serial, sz_utf8_seek_serial,
-                             sz_utf8_count_serial, 200, 100, queries);
+    check_uncased_search_fuzz_(generator, find_serial, find_simd, sz_utf8_uncased_fold_serial, sz_utf8_seek_serial,
+                               sz_utf8_count_serial, 16, 0, queries);
+    check_uncased_search_fuzz_(generator, find_serial, find_simd, sz_utf8_uncased_fold_serial, sz_utf8_seek_serial,
+                               sz_utf8_count_serial, 32, 0, queries);
+    check_uncased_search_fuzz_(generator, find_serial, find_simd, sz_utf8_uncased_fold_serial, sz_utf8_seek_serial,
+                               sz_utf8_count_serial, 100, 100, queries);
+    check_uncased_search_fuzz_(generator, find_serial, find_simd, sz_utf8_uncased_fold_serial, sz_utf8_seek_serial,
+                               sz_utf8_count_serial, 200, 100, queries);
     std::vector<uncased_fold_t> const folds = uncased_folds_();
-    check_uncased_find_preimages_(folds, find_serial, find_simd);
-    check_uncased_find_tails_(folds, find_serial, find_simd);
-    check_uncased_find_crossing_(folds, find_serial, find_simd);
-    check_uncased_find_long_crossing_fuzz_(find_serial, find_simd);
+    check_uncased_search_preimages_(folds, find_serial, find_simd);
+    check_uncased_search_tails_(folds, find_serial, find_simd);
+    check_uncased_search_crossing_(folds, find_serial, find_simd);
+    check_uncased_search_long_crossing_fuzz_(find_serial, find_simd);
 
     // A long ASCII needle (well past the 32-rune ring buffer and the 3-rune short helpers) drives
     // the pure Rabin-Karp path inside a large random haystack, both where the needle was spliced in
@@ -9478,15 +9480,15 @@ inline void check_uncased_find_battery_(split_mix_generator_t &generator, sz_ker
         haystack.push_back((char)('a' + letter_distribution(random_generator)));
 
     // The lowercase haystack cannot hold the uppercase needle by chance: the not-found case.
-    check_uncased_find_three_way_(find_serial, find_simd, haystack.data(), haystack.size(), needle.data(),
-                                  needle.size(), "long ascii needle, not found");
+    check_uncased_search_three_way_(find_serial, find_simd, haystack.data(), haystack.size(), needle.data(),
+                                    needle.size(), "long ascii needle, not found");
 
     // Splice the needle near the middle of the haystack so the match exists.
     std::string spliced_haystack = haystack;
     std::size_t const splice_offset = spliced_haystack.size() / 2;
     spliced_haystack.replace(splice_offset, needle.size(), needle);
-    check_uncased_find_three_way_(find_serial, find_simd, spliced_haystack.data(), spliced_haystack.size(),
-                                  needle.data(), needle.size(), "long ascii needle, with match");
+    check_uncased_search_three_way_(find_serial, find_simd, spliced_haystack.data(), spliced_haystack.size(),
+                                    needle.data(), needle.size(), "long ascii needle, with match");
 }
 
 /** Known-answer battery for one uncased-order backend: case-insensitive equality, ASCII less and
@@ -9694,11 +9696,11 @@ inline void check_uncased_invariant_reference_() {
 inline void check_utf8_uncased_unit_(utf8_uncased_kernels_t kernels) {
     // "world" matches case-insensitively in "Hello World" at offset 6, length 5.
     char const *greeting = "Hello World";
-    check_uncased_find_unit_(kernels.search, greeting, (sz_size_t)std::strlen(greeting), "world", 5, 6, 5);
+    check_uncased_search_unit_(kernels.search, greeting, (sz_size_t)std::strlen(greeting), "world", 5, 6, 5);
 
     // 'ß' (U+00DF, C3 9F) folds to "ss", so the needle "SS" matches the whole 'ß' of "ßfox".
     char const *sharp_s = "\xC3\x9F" "fox"; // The split ends the hex escape before the 'f' of "fox"
-    check_uncased_find_unit_(kernels.search, sharp_s, (sz_size_t)std::strlen(sharp_s), "SS", 2, 0, 2);
+    check_uncased_search_unit_(kernels.search, sharp_s, (sz_size_t)std::strlen(sharp_s), "SS", 2, 0, 2);
 
     // "HeLLo" folds to "hello", and 'ß' (U+00DF) to "ss".
     check_uncased_fold_unit_(kernels.fold, "HeLLo", 5, "hello");
@@ -9729,7 +9731,7 @@ inline void check_utf8_uncased_unit_(utf8_uncased_kernels_t kernels) {
 inline void check_utf8_uncased_equivalence_(split_mix_generator_t &generator, utf8_uncased_kernels_t kernels) {
     check_uncased_fold_equivalence_(generator, sz_utf8_uncased_fold_serial, kernels.fold, 4000,
                                     scaled_iterations(1200));
-    check_uncased_find_battery_(generator, kernels.search);
+    check_uncased_search_battery_(generator, kernels.search);
 }
 
 /**

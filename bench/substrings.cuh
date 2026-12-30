@@ -72,7 +72,7 @@ inline bool substrings_selects(environment_t const &env, std::string_view kit, s
         return env.settings.regex_filter.selects(fmt::format("sz_substrings_{}{}{}{}", verb, kit, label, policy));
     };
     for (sz_substrings_overlap_policy_t const policy : substrings_policies_k)
-        if (selects("counts", substrings_policy_name(policy)) || selects("find", substrings_policy_name(policy)))
+        if (selects("counts", substrings_policy_name(policy)) || selects("search", substrings_policy_name(policy)))
             return true;
     for (sz_substrings_overlap_policy_t const policy : substrings_leftmost_policies_k)
         if (selects("replace", substrings_policy_name(policy))) return true;
@@ -325,8 +325,14 @@ struct substrings_workspace_t {
         sz_stream_t const stream = runtime ? runtime->get().stream : nullptr;
         bool const separate = runtime && runtime->get().separate();
         sz_workspace_t needed {};
+#if STRINGZILLA_HEADER_ONLY
+        // A header-only build links no dispatch point.
+        sz_unused_(corpus);
+        if (sz_substrings_workspace_cpu_(&engine.raw(), engine.raw().capability, &needed, stream) != sz_success_k)
+#else
         if (sz_substrings_workspace(&engine.raw(), corpus.views.size(), corpus.bytes(), &needed, stream) !=
             sz_success_k)
+#endif
             throw std::runtime_error("The workspace could not be sized.");
         sz_allocator_t const scratch = separate ? runtime->get().device : workspace_policy_(engine.raw().capability);
         block = device_vector<sz_byte_t>(device_policy_allocator<sz_byte_t>(scratch, stream));
@@ -388,7 +394,7 @@ struct substrings_counts_from_sz {
 
 /** Reports every match in the whole corpus, into an array its own backend sized. */
 template <typename function_type_>
-struct substrings_find_from_sz {
+struct substrings_search_from_sz {
 
     /** The compiled vocabulary this arm walks, policy included. */
     substrings_prepared_t &engine;
@@ -413,9 +419,9 @@ struct substrings_find_from_sz {
     /** What every round runs in. */
     substrings_workspace_t workspace;
 
-    substrings_find_from_sz(function_type_ kernel, substrings_prepared_t &engine, substrings_corpus_t const &corpus,
-                            sz_strings_view_t const &haystacks,
-                            std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
+    substrings_search_from_sz(function_type_ kernel, substrings_prepared_t &engine, substrings_corpus_t const &corpus,
+                              sz_strings_view_t const &haystacks,
+                              std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
         : engine(engine), find_kernel(kernel), corpus(corpus), haystacks(haystacks),
           stream(runtime ? runtime->get().stream : nullptr),
           offsets(filled_vector(corpus.views.size() + 1, {},

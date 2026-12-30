@@ -105,12 +105,12 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_icelake(sz_subdocuments_engin
                                         counts, counts_stride, malformed_index, overflow, workspace, workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_find_icelake(sz_subdocuments_engine_t const *engine,
-                                                         sz_strings_view_t const *documents, sz_match_t *matches,
-                                                         sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                         sz_size_t *malformed_index, sz_size_t *overflow,
-                                                         void *workspace, sz_size_t workspace_bytes,
-                                                         sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_subdocuments_search_icelake(sz_subdocuments_engine_t const *engine,
+                                                           sz_strings_view_t const *documents, sz_match_t *matches,
+                                                           sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                           sz_size_t *malformed_index, sz_size_t *overflow,
+                                                           void *workspace, sz_size_t workspace_bytes,
+                                                           sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_icelake_k) return sz_device_code_mismatch_k;
     return sz_subdocuments_find_with_(engine, &sz_subdocuments_classify_icelake_, &sz_subdocuments_classify_icelake_,

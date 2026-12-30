@@ -9,7 +9,7 @@ from std.ffi import c_int
 
 from stringzilla.devices import Stream
 from stringzilla.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Output,
@@ -28,43 +28,43 @@ from stringzilla.types import (
 
 # region Signatures
 
-comptime BytesumKernel = def(Input, Size, Pointer[UInt64, MutAnyOrigin], Capabilities, StreamHandle) thin abi(
+comptime BytesumKernel = def(Input, Size, Pointer[UInt64, MutAnyOrigin], Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The text, its length, and the sum."""
 
-comptime HashKernel = def(Input, Size, UInt64, Pointer[UInt64, MutAnyOrigin], Capabilities, StreamHandle) thin abi(
+comptime HashKernel = def(Input, Size, UInt64, Pointer[UInt64, MutAnyOrigin], Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The text, its length, the seed, and the hash."""
 
-comptime HashStringsKernel = def(Input, Optional[Input], Size, UInt64, Output, Capabilities, StreamHandle) thin abi(
+comptime HashStringsKernel = def(Input, Optional[Input], Size, UInt64, Output, Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The strings, their order, how many to hash, the seed, and a hash per string."""
 
-comptime HashMultiseedKernel = def(Input, Size, Input, Size, Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime HashMultiseedKernel = def(Input, Size, Input, Size, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """The text, its length, the seeds, their count, and a hash per seed."""
 
-comptime FillRandomKernel = def(Output, Size, UInt64, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime FillRandomKernel = def(Output, Size, UInt64, Capability, StreamHandle) thin abi("C") -> c_int
 """The bytes to fill, their count, and the nonce."""
 
-comptime HashStateInitKernel = def(Output, UInt64, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime HashStateInitKernel = def(Output, UInt64, Capability, StreamHandle) thin abi("C") -> c_int
 """The state and the seed."""
 
-comptime SHA256StateInitKernel = def(Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime SHA256StateInitKernel = def(Output, Capability, StreamHandle) thin abi("C") -> c_int
 """The state."""
 
-comptime StateUpdateKernel = def(Output, Input, Size, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime StateUpdateKernel = def(Output, Input, Size, Capability, StreamHandle) thin abi("C") -> c_int
 """The state, and the next bytes with their count."""
 
-comptime StateDigestKernel = def(Input, Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime StateDigestKernel = def(Input, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """The state, and where its digest lands."""
 
-comptime SHA256MultistateUpdateKernel = def(Output, Input, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime SHA256MultistateUpdateKernel = def(Output, Input, Capability, StreamHandle) thin abi("C") -> c_int
 """The states, and the next string of each."""
 
-comptime SHA256MultistateDigestKernel = def(Input, Size, Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime SHA256MultistateDigestKernel = def(Input, Size, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """The states, their count, and where their digests land."""
 
 # endregion Signatures
@@ -144,7 +144,9 @@ def hash_multiseed(
     )
 
 
-def hashes(strings: StringsView[_], hashes: Span[mut=True, UInt64, _], seed: UInt64, stream: Stream[_]) raises Error:
+def hash_strings(
+    strings: StringsView[_], hashes: Span[mut=True, UInt64, _], seed: UInt64, stream: Stream[_]
+) raises Error:
     """Hashes every string under one seed. Calls `sz_hash_strings_best`.
 
     Args:

@@ -16,16 +16,17 @@
  *
  *  The verbs, which link the library and mirror the C families, live in <tt>cpp/stringzilla/</tt>:
  *
- *  - <tt>devices.hpp</tt> - @c stream of the CPU or a GPU vendor, like @c cuda_stream_t, @c copy, and the
- *    GPU allocators, like @c cuda_device_allocator and @c hip_pinned_allocator.
+ *  - <tt>devices.hpp</tt> - @c stream of the CPU or a GPU vendor, like @c cuda_stream_t, @c memory_copy,
+ *    and the GPU allocators, like @c cuda_device_allocator and @c hip_pinned_allocator.
  *  - <tt>compare.hpp</tt> - @c starts_with, @c ends_with, @c remove_prefix and @c remove_suffix.
  *  - <tt>find.hpp</tt> - @c find, @c rfind, the byte-set searches, and the ranges of matches and splits.
  *  - <tt>hash.hpp</tt> - @c hash, @c bytesum, @c fill_random, @c hash_t and @c std::hash.
- *  - <tt>strings_verbs.hpp</tt> - @c gather, @c join, @c lookup, @c split_into and the other column verbs.
+ *  - <tt>strings_verbs.hpp</tt> - @c strings_to_tape, @c strings_join, @c strings_lookup,
+ *    @c strings_split and the other column verbs.
  *  - <tt>utf8_runes.hpp</tt>, <tt>utf8_tokens.hpp</tt>, <tt>utf8_wordbreaks.hpp</tt>, <tt>utf8_graphemes.hpp</tt>,
  *    <tt>utf8_sentences.hpp</tt>, <tt>utf8_linebreaks.hpp</tt>, <tt>utf8_normalize.hpp</tt>, <tt>utf8_uncased.hpp</tt> -
  *    the UTF-8 counts, ranges, normalization and case-insensitive verbs.
- *  - <tt>sort.hpp</tt> - @c argsort and @c argsort_utf8_uncased.
+ *  - <tt>sort.hpp</tt> - @c sort_order and @c sort_uncased_order.
  *  - <tt>intersect.hpp</tt> - @c intersect.
  *  - <tt>levenshtein.hpp</tt> - @c levenshtein_engine, edit distances of query batches.
  *  - <tt>ngrams.hpp</tt> - @c ngrams_engine, N-gram overlaps and MinHash sketches.
@@ -54,7 +55,7 @@
 #include "stringzilla/compare.hpp"         // `starts_with`, `ends_with`
 #include "stringzilla/find.hpp"            // `find`, `rfind`
 #include "stringzilla/hash.hpp"            // `hash`, `bytesum`
-#include "stringzilla/strings_verbs.hpp"   // `hashes`, `join`
+#include "stringzilla/strings_verbs.hpp"   // `hash_strings`, `strings_join`
 #include "stringzilla/utf8_runes.hpp"      // `utf8_count`, `utf8_runes_view`
 #include "stringzilla/utf8_tokens.hpp"     // `utf8_newlines`, `utf8_whitespaces`
 #include "stringzilla/utf8_wordbreaks.hpp" // `utf8_wordbreaks`
@@ -63,7 +64,7 @@
 #include "stringzilla/utf8_linebreaks.hpp" // `utf8_linebreaks`
 #include "stringzilla/utf8_normalize.hpp"  // `utf8_normalize`
 #include "stringzilla/utf8_uncased.hpp"    // `utf8_uncased_search`, `utf8_uncased_order`
-#include "stringzilla/sort.hpp"            // `argsort`
+#include "stringzilla/sort.hpp"            // `sort_order`
 #include "stringzilla/intersect.hpp"       // `intersect`
 #include "stringzilla/levenshtein.hpp"     // `levenshtein_engine_t`
 #include "stringzilla/ngrams.hpp"          // `ngrams_engine_t`
