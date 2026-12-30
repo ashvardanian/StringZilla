@@ -600,7 +600,7 @@ STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_fit_metal_(sz_regex_eng
 }
 
 /** Launches grid-strided kernel @p kernel over @p items, on the threadgroups that cover them or
- *  that the device keeps resident, whichever is fewer, as @c sz_regex_grid_cuda_ sizes a grid. */
+ *  that the device keeps resident, whichever is fewer, as @c sz_regex_grid_simt_ sizes a grid. */
 STRINGZILLA_INLINE sz_status_t sz_regex_launch_strided_metal_(char const *kernel, sz_size_t items,
                                                               sz_regex_arguments_metal_t const *arguments,
                                                               sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
@@ -810,7 +810,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_prime_segment_metal_(sz_regex_engine_t c
 
 /** Launches the folded retries over the segment @p arguments points at, settling every candidate
  *  whose first rune found no match, the SIMD groups that walk on the ones outliving their thread,
- *  and their settling, as @c sz_regex_retries_cuda_ does. */
+ *  and their settling, as @c sz_regex_retries_simt_ does. */
 STRINGZILLA_INLINE sz_status_t sz_regex_retries_metal_(sz_regex_engine_t const *engine,
                                                        sz_regex_arguments_metal_t *arguments,
                                                        sz_regex_arena_metal_t const *arena,
@@ -829,7 +829,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_retries_metal_(sz_regex_engine_t const *
 }
 
 /**
- *  @brief Launches the captures of the corpus, as @c sz_regex_captures_cuda_ does: every long kept
+ *  @brief Launches the captures of the corpus, as @c sz_regex_captures_simt_ does: every long kept
  *      match's groups, walked in chunks from each NFA state a chunk may enter in, then composed in
  *      order and parked in the checkpoints.
  *

@@ -21,7 +21,7 @@
 #if STRINGZILLA_ARCH_ROCM_
 #if STRINGZILLA_ARCH_ROCM_CDNA3_
 
-#include "stringzilla/subdocuments/rocm.cuh" // `sz_subdocuments_entry_points_rocm_t`
+#include "stringzilla/subdocuments/rocm.cuh" // `sz_subdocuments_engine_init_scoped_rocm_`
 #include "stringzilla/strings/cdna3.cuh"     // `sz_block_scan_bounded_cdna3_`, `sz_block_scan_cdna3_` & kin
 
 #if defined(__cplusplus)
@@ -211,13 +211,12 @@ static __global__ void __launch_bounds__(sz_subdocuments_threads_per_block_simt_
 }
 
 /** The CDNA3 tier's entry points, walking and scanning through DPP. */
-static sz_subdocuments_entry_points_rocm_t const sz_subdocuments_entry_points_cdna3_ = {
-    (void const *)sz_subdocuments_warp_walk_cdna3_kernel_,
+static sz_subdocuments_entry_points_simt_t const sz_subdocuments_entry_points_cdna3_ = {
     (void const *)sz_subdocuments_scan_cdna3_kernel_,
-    (void const *)sz_subdocuments_large_reduce_cdna3_kernel_,
-    (void const *)sz_subdocuments_large_carry_cdna3_kernel_,
-    (void const *)sz_subdocuments_large_apply_cdna3_kernel_,
+    (void const *)sz_subdocuments_large_drop_cdna3_kernel_,
     (void const *)sz_subdocuments_walk_cdna3_kernel_,
+    (void const *)sz_subdocuments_warp_walk_cdna3_kernel_,
+    (void const *)sz_subdocuments_warp_walk_cdna3_kernel_,
     (void const *)sz_subdocuments_contains_cdna3_kernel_,
     (void const *)sz_subdocuments_publish_cdna3_kernel_,
     (void const *)sz_subdocuments_route_cdna3_kernel_,
@@ -236,7 +235,10 @@ static sz_subdocuments_entry_points_rocm_t const sz_subdocuments_entry_points_cd
     (void const *)sz_subdocuments_large_advance_cdna3_kernel_,
     (void const *)sz_subdocuments_large_walk_cdna3_kernel_,
     (void const *)sz_subdocuments_large_finish_cdna3_kernel_,
-    (void const *)sz_subdocuments_large_drop_cdna3_kernel_,
+    (void const *)sz_subdocuments_large_reduce_cdna3_kernel_,
+    (void const *)sz_subdocuments_large_carry_cdna3_kernel_,
+    (void const *)sz_subdocuments_large_apply_cdna3_kernel_,
+    1,
     sz_cap_cdna3_k,
 };
 
@@ -307,9 +309,9 @@ STRINGZILLA_API sz_status_t sz_subdocuments_search_cdna3(sz_subdocuments_engine_
     int caller = 0;
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_subdocuments_find_scoped_rocm_(engine, documents, matches, matches_capacity, matches_offsets,
-                                               malformed_index, overflow, workspace, workspace_bytes,
-                                               &sz_subdocuments_entry_points_cdna3_, stream);
+    status = sz_subdocuments_search_scoped_rocm_(engine, documents, matches, matches_capacity, matches_offsets,
+                                                 malformed_index, overflow, workspace, workspace_bytes,
+                                                 &sz_subdocuments_entry_points_cdna3_, stream);
     sz_device_leave_rocm_(caller);
     return status;
 }

@@ -21,7 +21,7 @@
 #if STRINGZILLA_ARCH_ROCM_
 #if STRINGZILLA_ARCH_ROCM_CDNA5_
 
-#include "stringzilla/substrings/rocm.cuh" // `sz_substrings_entry_points_rocm_t`
+#include "stringzilla/substrings/rocm.cuh" // `sz_substrings_engine_init_scoped_rocm_`
 #include "stringzilla/strings/cdna5.cuh" // `sz_block_scan_bounded_cdna5_`, `sz_block_scan_cdna5_` & kin
 
 #if defined(__cplusplus)
@@ -246,7 +246,7 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
 }
 
 /** The CDNA5 tier's entry points, scanning through DPP. */
-static sz_substrings_entry_points_rocm_t const sz_substrings_entry_points_cdna5_ = {
+static sz_substrings_entry_points_simt_t const sz_substrings_entry_points_cdna5_ = {
     (void const *)sz_substrings_scan_cdna5_kernel_,
     (void const *)sz_substrings_scan_bounded_cdna5_kernel_,
     (void const *)sz_substrings_scan_sized_cdna5_kernel_,
@@ -271,6 +271,7 @@ static sz_substrings_entry_points_rocm_t const sz_substrings_entry_points_cdna5_
     (void const *)sz_substrings_pairs_uncased_cdna5_kernel_,
     (void const *)sz_substrings_bm25_pairs_cdna5_kernel_,
     (void const *)sz_substrings_bm25_cdna5_kernel_,
+    1,
     sz_cap_cdna5_k,
 };
 
@@ -318,8 +319,8 @@ STRINGZILLA_API sz_status_t sz_substrings_search_cdna5(sz_substrings_engine_t co
                                                        sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                        sz_stream_t stream) {
     if (engine->capability != sz_cap_cdna5_k) return sz_device_code_mismatch_k;
-    return sz_substrings_find_scoped_rocm_(engine, haystacks, matches, matches_capacity, matches_offsets, overflow,
-                                           workspace, workspace_bytes, &sz_substrings_entry_points_cdna5_, stream);
+    return sz_substrings_search_scoped_rocm_(engine, haystacks, matches, matches_capacity, matches_offsets, overflow,
+                                             workspace, workspace_bytes, &sz_substrings_entry_points_cdna5_, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_substrings_replace_cdna5(sz_substrings_engine_t const *engine,

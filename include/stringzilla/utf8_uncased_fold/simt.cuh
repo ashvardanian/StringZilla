@@ -2,9 +2,9 @@
  *  @file include/stringzilla/utf8_uncased_fold/simt.cuh
  *  @author Ash Vardanian
  *  @date October 2, 2026
- *  @brief The kernel CUDA and ROCm share for UTF-8 case folding: a text cut into tiles, every
- *      thread folding one stretch of a tile twice, once to measure it and once to write it where
- *      the tiles before it end.
+ *  @brief The kernel and launch CUDA and ROCm share for UTF-8 case folding: a text cut into tiles,
+ *      every thread folding one stretch of a tile twice, once to measure it and once to write it
+ *      where the tiles before it end.
  *
  *  The fold is the serial tier's, held as tables rather than as its ladder of comparisons: a
  *  warp's lanes fold different letters, and each switch of the ladder becomes an indirect branch
@@ -16,8 +16,8 @@
  *  in turn through the caller's own length slot, as the @b Chained @b Tiles of <tt>types.cuh</tt> do, so a
  *  round needs no scratch beyond the slot it reports into.
  *
- *  Written in C, as every <tt>.cuh</tt> in this library is. Only device code lives here; each vendor
- *  launches the kernel from its own host side, in <tt>cuda.cuh</tt> and <tt>rocm.cuh</tt> beside this file.
+ *  Written in C, as every <tt>.cuh</tt> in this library is. Each vendor hands its own runtime steps to
+ *  the launch, from <tt>cuda.cuh</tt> and <tt>rocm.cuh</tt> beside this file.
  *
  *  @sa c/stringzilla/utf8_uncased_fold.h
  *  @sa include/stringzilla/utf8_uncased_fold/cuda.cuh
@@ -178,6 +178,50 @@ STRINGZILLA_DEVICE void sz_utf8_uncased_fold_tile_simt_(sz_u8_t const *source, s
 }
 
 #pragma endregion Fold Kernel
+
+#pragma region Fold Launch
+
+/** Bytes one thread folds at the least, which keeps a short text to few tiles. */
+enum { sz_utf8_uncased_fold_thread_bytes_simt_k = 64 };
+
+/**
+ *  @brief Folds @p source into @p target on the caller's current device, the length landing in
+ *      @p target_length once @p stream is joined.
+ *  @return @c sz_success_k once enqueued, @c sz_unexpected_dimensions_k for a text whose fold the
+ *      length slot cannot count, or @c sz_device_memory_mismatch_k when a buffer or the slot is not
+ *      memory the device reaches.
+ *  @note Enqueues and returns, allocating nothing and joining nothing.
+ */
+STRINGZILLA_INLINE sz_status_t sz_utf8_uncased_fold_launch_simt_(
+    sz_cptr_t source, sz_size_t source_length, sz_ptr_t target, sz_size_t *target_length, void const *kernel,
+    sz_memory_accessible_simt_t memory_accessible, sz_fill_simt_t fill, sz_launch_simt_t launch, sz_stream_t stream) {
+    sz_u8_t const *launch_source = (sz_u8_t const *)source;
+    sz_u8_t *launch_target = (sz_u8_t *)target;
+    sz_size_t *launch_target_length = target_length;
+    sz_size_t launch_length = source_length, tile_bytes, tiles;
+    void *arguments[6];
+    dim3 grid, block;
+    sz_status_t status;
+    if ((sz_u64_t)source_length > ((sz_u64_t)1 << sz_chain_chained_shift_k) / sz_utf8_fold_max_expansion_k)
+        return sz_unexpected_dimensions_k;
+    if (!memory_accessible(target_length, sizeof(sz_size_t))) return sz_device_memory_mismatch_k;
+    if (source_length && (!memory_accessible(source, source_length) ||
+                          !memory_accessible(target, source_length * sz_utf8_fold_max_expansion_k)))
+        return sz_device_memory_mismatch_k;
+    status = fill(target_length, sizeof(sz_size_t), 0, stream);
+    if (status != sz_success_k || !source_length) return status;
+
+    tiles = sz_chain_tiles_simt_(
+        source_length, (sz_size_t)sz_utf8_uncased_fold_threads_simt_k * sz_utf8_uncased_fold_thread_bytes_simt_k,
+        &tile_bytes);
+    grid.x = (unsigned)tiles, grid.y = 1, grid.z = 1;
+    block.x = sz_utf8_uncased_fold_threads_simt_k, block.y = 1, block.z = 1;
+    arguments[0] = &launch_source, arguments[1] = &launch_length, arguments[2] = &tile_bytes;
+    arguments[3] = &tiles, arguments[4] = &launch_target, arguments[5] = &launch_target_length;
+    return launch(kernel, grid, block, arguments, 0, stream);
+}
+
+#pragma endregion Fold Launch
 
 #ifdef __cplusplus
 }

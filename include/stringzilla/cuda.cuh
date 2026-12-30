@@ -378,6 +378,16 @@ STRINGZILLA_INLINE sz_status_t sz_launch_cuda_(void const *kernel, dim3 grid, di
                : sz_device_code_mismatch_k;
 }
 
+/** Launches @p kernel like @ref sz_launch_cuda_, every block of @p grid resident at once, so blocks
+ *  may wait on one another. */
+STRINGZILLA_INLINE sz_status_t sz_launch_cooperative_cuda_(void const *kernel, dim3 grid, dim3 block, void **arguments,
+                                                           sz_size_t shared_bytes, sz_stream_t stream) {
+    cudaStream_t const queue = sz_stream_queue_cuda_(stream);
+    return cudaLaunchCooperativeKernel(kernel, grid, block, arguments, shared_bytes, queue) == cudaSuccess
+               ? sz_success_k
+               : sz_device_code_mismatch_k;
+}
+
 /** Blocks one cluster spans on the tiers that launch clusters, the portable ceiling. */
 enum { sz_cluster_blocks_cuda_k = 8 };
 
@@ -398,18 +408,16 @@ STRINGZILLA_INLINE sz_size_t sz_resident_clusters_cuda_(void const *kernel, sz_s
     return clusters > 0 ? (sz_size_t)clusters : 0;
 }
 
-/** Launches @p kernel like @ref sz_launch_cuda_, in clusters of @p cluster_blocks blocks along x
- *  when above one. */
+/** Launches @p kernel like @ref sz_launch_cuda_, in clusters of @c sz_cluster_blocks_cuda_k blocks
+ *  along x, which the extent of @p grid is a multiple of. */
 STRINGZILLA_INLINE sz_status_t sz_launch_clustered_cuda_(void const *kernel, dim3 grid, dim3 block, void **arguments,
-                                                         sz_size_t shared_bytes, sz_size_t cluster_blocks,
-                                                         sz_stream_t stream) {
+                                                         sz_size_t shared_bytes, sz_stream_t stream) {
     cudaLaunchConfig_t config;
     cudaLaunchAttribute attribute;
-    if (cluster_blocks <= 1) return sz_launch_cuda_(kernel, grid, block, arguments, shared_bytes, stream);
     config.gridDim = grid, config.blockDim = block, config.dynamicSmemBytes = shared_bytes;
     config.stream = sz_stream_queue_cuda_(stream);
     attribute.id = cudaLaunchAttributeClusterDimension;
-    attribute.val.clusterDim.x = (unsigned)cluster_blocks, attribute.val.clusterDim.y = 1;
+    attribute.val.clusterDim.x = sz_cluster_blocks_cuda_k, attribute.val.clusterDim.y = 1;
     attribute.val.clusterDim.z = 1;
     config.attrs = &attribute, config.numAttrs = 1;
     return cudaLaunchKernelExC(&config, kernel, arguments) == cudaSuccess ? sz_success_k : sz_device_code_mismatch_k;

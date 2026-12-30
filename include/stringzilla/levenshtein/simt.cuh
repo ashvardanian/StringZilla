@@ -57,7 +57,7 @@ extern "C" {
 #endif
 
 /**
- *  @brief One block's tile of candidates, Myers-swept at a compile-time @p words, which is what
+ *  @brief One block's tile of candidates, walked with a compile-time @p words, which is what
  *      keeps the verticals in registers.
  *
  *  A word count the compiler cannot see makes @c verticals a dynamically indexed array, and the
@@ -65,7 +65,7 @@ extern "C" {
  *  word-step, which caps the kernel far below the device's integer issue rate. Reached from entry
  *  points that each pass a literal, the same body keeps the verticals in registers.
  *
- *  A thread draws candidates from its block's queue one after another, and the sweep is one flat
+ *  A thread draws candidates from its block's queue one after another, and the walk is one flat
  *  loop of eight steps per turn, which is where a thread past its text draws the next one. Nested
  *  loops would hold every lane at the inner loop's end until the warp's longest candidate is done.
  *
@@ -227,7 +227,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_group_step_simt_(sz_u64_t *positive, sz_u
 }
 
 /**
- *  @brief The distance once a group's sweep ends, which every lane of the group then holds.
+ *  @brief The distance once a group's walk ends, which every lane of the group then holds.
  *
  *  Under a radius it is the score lane's running score. Without one no lane tracks a score: the
  *  verticals are the query column's deltas and the row above the query costs one edit per candidate
@@ -595,7 +595,7 @@ STRINGZILLA_DEVICE sz_size_t sz_levenshtein_lane_distance_simt_(sz_u32_t positiv
 }
 
 /**
- *  @brief Sweeps as many candidates as one register holds lanes, a whole Myers word to each lane.
+ *  @brief Walks as many candidates as one register holds lanes, a whole Myers word to each lane.
  *
  *  A query of at most @p lane_bits symbols needs only that many bits of a Myers word, so four
  *  candidates ride where the threaded rung advances one and the recurrence's fifteen operations
@@ -720,19 +720,19 @@ STRINGZILLA_DEVICE void sz_levenshtein_walk_lanes_simt_(sz_levenshtein_engine_t 
 #pragma region Myers UTF 8
 
 /**
- *  @brief One block's tile of candidates, Myers-swept over runes at a compile-time @p words, the
- *      byte sweep with a rune cursor.
+ *  @brief One block's tile of candidates, walked over runes with a compile-time @p words, the
+ *      byte walk with a rune cursor.
  *
- *  The byte sweep's octet load has no counterpart here: a rune spans one to four bytes, so its
- *  width is known only once the lead byte is read, and the loop takes one rune per step. The class
- *  comes from the query's page table - two dependent loads, and no scratch of its own per candidate
+ *  The byte walk's octet load has no counterpart here: a rune spans one to four bytes, so its width
+ *  is known only once the lead byte is read, and the loop takes one rune per step. The class comes
+ *  from the query's page table - two dependent loads, and no scratch of its own per candidate
  *  - rather than a byte map.
  *
- *  A thread past its text draws the next candidate inside one flat loop, as the byte sweep does,
+ *  A thread past its text draws the next candidate inside one flat loop, as the byte walk does,
  *  and so does one whose score less the bytes left exceeds @p bound, since no rune is shorter
  *  than a byte.
  *
- *  @p bound and @p candidate_order are as in the byte sweep.
+ *  @p bound and @p candidate_order are as in the byte walk.
  *
  *  @param[in] open The tile queue's opening step, which differs per generation.
  *  @param[in] draw The tile queue's drawing step, which differs per generation.
@@ -1284,11 +1284,11 @@ STRINGZILLA_DEVICE void sz_levenshtein_tiled_simt_(sz_cptr_t shorter_text, sz_u3
 enum { sz_levenshtein_workspace_bytes_simt_k = 64 * 1024 * 1024 };
 
 /** Bytes past which a byte query beyond the register rungs marches the tiled wavefront against a
- *  candidate, rather than sweeping it on one thread through verticals in global memory; a shorter
- *  candidate is swept in fewer steps than a tile takes to set up, and an empty one has no tile. */
+ *  candidate, rather than walking it on one thread through verticals in global memory; a shorter
+ *  candidate is walked in fewer steps than a tile takes to set up, and an empty one has no tile. */
 enum { sz_levenshtein_tiled_candidate_bytes_min_simt_k = 32 };
 
-/** Threads of a block of the untiled long-query pass, a pair each, sweeping verticals in global
+/** Threads of a block of the untiled long-query pass, a pair each, walking verticals in global
  *  memory. */
 enum { sz_levenshtein_long_threads_simt_k = 128 };
 
@@ -1392,7 +1392,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_tiled_batch_simt_(
 
 /** One pass of the bucket of long @p queries over @p candidates_count candidates, from the query
  *  side alone: the @p tiled wavefront runs along the shorter text of a pair, never longer than the
- *  query, and the one-thread pass sweeps verticals of the query's words. */
+ *  query, and the one-thread pass walks verticals of the query's words. */
 STRINGZILLA_INLINE sz_levenshtein_long_layout_simt_t sz_levenshtein_long_layout_simt_(
     sz_levenshtein_length_bucket_t queries, sz_size_t candidates_count, sz_size_t resident, sz_bool_t tiled) {
     sz_levenshtein_long_layout_simt_t layout = {0, 0, 0, 0, tiled};
@@ -1476,6 +1476,702 @@ STRINGZILLA_DEVICE void sz_levenshtein_length_counts_simt_(sz_strings_view_t can
     if (tally[threadIdx.x])
         atomicAdd((unsigned long long *)(counts + threadIdx.x), (unsigned long long)tally[threadIdx.x]);
 }
+
+/*  What each vendor's host side shares: the rung buckets, the launch geometry and the rounds, which
+ *  take the vendor's own runtime steps and the figures of its device as arguments. */
+#pragma region Launches
+
+/** Threads a block runs when the device cannot be asked; the register budget differs per word
+ *  count, so the launcher takes what the occupancy calculator answers for the entry point it is
+ *  about to launch instead. */
+enum { sz_levenshtein_candidates_per_block_simt_k = 128 };
+
+/** Rounds of candidates one block's tile holds on the rungs where every thread walks its own, so a
+ *  thread done early draws more instead of idling. */
+enum { sz_levenshtein_tile_rounds_simt_k = 4 };
+
+/** Query symbols one byte lane of a Myers word holds, which is the longest query the byte rung
+ *  takes, and one sixteen-bit lane holds, which is the longest query either narrow rung takes. */
+enum {
+    sz_levenshtein_byte_lanes_symbols_max_simt_k = 8,
+    sz_levenshtein_short_lanes_symbols_max_simt_k = 16,
+};
+
+/** Words one lane of a warped candidate owns, which is what selects the rung's entry point. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_levenshtein_warp_words_per_lane_simt_(sz_size_t words) {
+    return sz_size_divide_round_up(words, sz_levenshtein_gpu_warp_lanes_k);
+}
+
+/**
+ *  @brief One tier's entry points into the walks, which its exports hand the host side.
+ *
+ *  A vendor's launch takes the host-side symbol of a @c __global__, so each table is what a chevron
+ *  launch would have selected, spelled as data, and addressed by word count or words per lane.
+ */
+typedef struct sz_levenshtein_entry_points_simt_t {
+
+    /** The threaded byte rung, one entry point per word count. */
+    void const *threaded[sz_levenshtein_thread_words_max_simt_k];
+
+    /** The threaded rune rung, one entry point per word count. */
+    void const *threaded_utf8[sz_levenshtein_thread_words_max_simt_k];
+
+    /** The warped byte rung, one entry point per words-per-lane. */
+    void const *warped[sz_levenshtein_gpu_warp_words_per_lane_max_k];
+
+    /** The warped rune rung, one entry point per words-per-lane. */
+    void const *warped_utf8[sz_levenshtein_gpu_warp_words_per_lane_max_k];
+
+    /** The device-spanning wavefront over long byte pairs. */
+    void const *tiled;
+
+    /** The narrow byte rungs: four candidates to a word in bytes, then two in sixteen bits. */
+    void const *narrow[2];
+
+    /** One thread per long pair, for the pairs the tiled wavefront does not take. */
+    void const *long_pairs;
+
+    /** The byte planes of a batch of queries, one block per query. */
+    void const *masks;
+
+    /** The tally of a round's candidates per length key. */
+    void const *length_counts;
+
+    /** The first position of every length key, from its tally. */
+    void const *length_offsets;
+
+    /** The longest-first order of a round's candidates, from the length keys' positions. */
+    void const *length_scatter;
+
+    /** The capability the tier's engines record. */
+    sz_capability_t capability;
+} sz_levenshtein_entry_points_simt_t;
+
+/** Query buckets and launch geometry at the start of the engine's allocation. */
+typedef struct sz_levenshtein_head_simt_t {
+
+    /** Number of word-count buckets plus the two narrow-kernel buckets. */
+    sz_size_t buckets;
+
+    /** Minimum candidate count for the narrow kernels. */
+    sz_size_t candidates_min;
+
+    /** Threads per block for the byte-lane and short-lane kernels. */
+    sz_size_t narrow_per_block[2];
+
+    /** Threads per block for the tiled walk, a tile-column per warp or wavefront of the device. */
+    sz_size_t tiled_per_block;
+
+    /** Blocks of the one-thread long pass the device holds at once, zero without long queries. */
+    sz_size_t long_resident;
+
+    /** Blocks of the tiled walk the device holds at once, zero without long byte queries. */
+    sz_size_t tiled_resident;
+
+    /** Whether a tiled pair may spread over blocks, which only a cooperative launch admits. */
+    sz_bool_t tiled_cooperative;
+
+    /** @b [buckets+1] bucket boundaries in @c order. */
+    sz_size_t *bucket_offsets;
+
+    /** @b [buckets] thread counts per block for the wide kernels. */
+    sz_size_t *per_block;
+
+    /** @b [count] query indices grouped by bucket. */
+    sz_u32_t *order;
+
+    /** @b [count+1] query byte offsets into @c query_text. */
+    sz_size_t *query_offsets;
+
+    /** Empty and long query indices, grouped by length after the short-query buckets. */
+    sz_levenshtein_length_bucket_t long_buckets[sz_levenshtein_length_buckets_k];
+
+    /** Packed long byte queries used by the tiled kernel. */
+    sz_ptr_t query_text;
+} sz_levenshtein_head_simt_t;
+
+/** Candidates one thread takes, which is the lanes a query of @p length symbols leaves
+ *  in one register. */
+STRINGZILLA_INLINE sz_size_t sz_levenshtein_lanes_per_thread_simt_(sz_size_t length) {
+    return length <= sz_levenshtein_byte_lanes_symbols_max_simt_k ? 4 : 2;
+}
+
+/** The rung key a query of @p length symbols launches from: the two narrow lanes, then one
+ *  key per word. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_levenshtein_bucket_simt_(sz_size_t length) {
+    if (length <= sz_levenshtein_byte_lanes_symbols_max_simt_k) return 0;
+    if (length <= sz_levenshtein_short_lanes_symbols_max_simt_k) return 1;
+    return 1 + sz_levenshtein_query_words(length);
+}
+
+/** Rung keys a batch whose widest query spans @p words words can reach. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_levenshtein_buckets_simt_(sz_size_t words) { return words + 2; }
+
+/** Query words the wide rung of @p bucket steps, the two narrow keys sharing the
+ *  one-word entry points. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_levenshtein_bucket_words_simt_(sz_size_t bucket) {
+    return bucket <= 1 ? 1 : bucket - 1;
+}
+
+/** Bytes the tier-private head takes ahead of a batch of @p count queries spanning
+ *  @p buckets rung keys. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_levenshtein_head_bytes_simt_(sz_size_t count, sz_size_t buckets) {
+    return sizeof(sz_levenshtein_head_simt_t) + (2 * buckets + 1) * sizeof(sz_size_t) + count * sizeof(sz_u32_t);
+}
+
+/**
+ *  @brief The entry point @p bucket 's wide rung reaches: one candidate per thread, or one per warp
+ *      past the crossing.
+ *
+ *  A narrow query's verticals fit one thread's registers, and nothing beats keeping the recurrence
+ *  there. A wider one spreads them across a warp, where the skew turns the carry between words
+ *  into one shuffle.
+ */
+STRINGZILLA_INLINE void const *sz_levenshtein_entry_point_simt_(sz_levenshtein_entry_points_simt_t const *entry_points,
+                                                                sz_levenshtein_symbol_t symbol, sz_size_t bucket) {
+    sz_size_t const words = sz_levenshtein_bucket_words_simt_(bucket);
+    if (words < sz_levenshtein_gpu_warp_words_min_k)
+        return symbol == sz_levenshtein_bytes_k ? entry_points->threaded[words - 1]
+                                                : entry_points->threaded_utf8[words - 1];
+    sz_size_t const per_lane = sz_levenshtein_warp_words_per_lane_simt_(words);
+    return symbol == sz_levenshtein_bytes_k ? entry_points->warped[per_lane - 1]
+                                            : entry_points->warped_utf8[per_lane - 1];
+}
+
+/**
+ *  @brief Threads a walk gives a block on this device, for the entry point it is about to launch.
+ *
+ *  Register pressure moves the residency ceiling from one word count to the next, so the block
+ *  landing the most warps per multiprocessor is the device's answer and not a constant's. The
+ *  occupancy walk stops at @c sz_levenshtein_candidates_per_block_max_simt_k rather than at what
+ *  the entry point allows, since past it a block schedules too coarsely for what its residency
+ *  returns; ties below it go to the wider block.
+ */
+STRINGZILLA_INLINE sz_size_t sz_levenshtein_per_block_simt_(void const *entry_point, sz_block_size_simt_t block_size) {
+    return block_size(entry_point, 0, sz_levenshtein_candidates_per_block_max_simt_k,
+                      sz_levenshtein_candidates_per_block_simt_k);
+}
+
+/**
+ *  @brief Points the head's tables into the block, buckets the batch by rung key, and resolves the
+ *      launch geometry once, for the tier whose @p entry_points the rounds will launch.
+ *
+ *  A narrow rung is launched at all only for batches the device's own residency scales, which no
+ *  batch reaches where @p multiprocessors or @p threads_per_multiprocessor is unknown.
+ *
+ *  @param[in] tiled_per_block Threads of a tiled block, a tile-column per warp of the device.
+ *  @note Leaves @c tiled_cooperative set wherever a pair is tiled, for the vendor to clear on a
+ *      device without cooperative launches.
+ */
+STRINGZILLA_INLINE void sz_levenshtein_bind_head_simt_(sz_levenshtein_engine_t *engine, sz_size_t buckets_bound,
+                                                       sz_levenshtein_entry_points_simt_t const *entry_points,
+                                                       sz_size_t multiprocessors, sz_size_t threads_per_multiprocessor,
+                                                       sz_size_t tiled_per_block, sz_block_size_simt_t block_size,
+                                                       sz_resident_blocks_simt_t resident_blocks) {
+    sz_levenshtein_head_simt_t *const head = (sz_levenshtein_head_simt_t *)engine->tables.host;
+    sz_size_t *const tables = (sz_size_t *)sz_advance_bytes_(engine->tables.host, sizeof(sz_levenshtein_head_simt_t));
+    sz_size_t cursors[sz_levenshtein_gpu_words_max_k + 2];
+    sz_size_t const resident_threads = multiprocessors * threads_per_multiprocessor;
+    head->buckets = sz_levenshtein_buckets_simt_(
+        sz_min_of_two(sz_levenshtein_engine_words_max_(engine), (sz_size_t)sz_levenshtein_gpu_words_max_k));
+    head->bucket_offsets = tables;
+    head->per_block = tables + buckets_bound + 1;
+    head->order = (sz_u32_t *)(tables + 2 * buckets_bound + 1);
+
+    // A counting sort by rung key, so one launch only carries queries that share an entry point.
+    for (sz_size_t bucket = 0; bucket != head->buckets + 1; ++bucket) head->bucket_offsets[bucket] = 0;
+    for (sz_size_t index = 0; index != engine->count; ++index)
+        if (engine->lengths[index] &&
+            sz_levenshtein_query_words(engine->lengths[index]) <= sz_levenshtein_gpu_words_max_k)
+            ++head->bucket_offsets[sz_levenshtein_bucket_simt_(engine->lengths[index]) + 1];
+    for (sz_size_t bucket = 1; bucket != head->buckets + 1; ++bucket)
+        head->bucket_offsets[bucket] += head->bucket_offsets[bucket - 1];
+    for (sz_size_t bucket = 0; bucket != head->buckets; ++bucket) cursors[bucket] = head->bucket_offsets[bucket];
+    for (sz_size_t index = 0; index != engine->count; ++index)
+        if (engine->lengths[index] &&
+            sz_levenshtein_query_words(engine->lengths[index]) <= sz_levenshtein_gpu_words_max_k)
+            head->order[cursors[sz_levenshtein_bucket_simt_(engine->lengths[index])]++] = (sz_u32_t)index;
+
+    for (sz_size_t bucket = 0; bucket != sz_levenshtein_length_buckets_k; ++bucket)
+        head->long_buckets[bucket] = (sz_levenshtein_length_bucket_t) {0, 0, 0};
+    for (sz_size_t index = 0; index != engine->count; ++index) {
+        sz_size_t const length = engine->lengths[index];
+        if (length && sz_levenshtein_query_words(length) <= sz_levenshtein_gpu_words_max_k) continue;
+        sz_levenshtein_length_bucket_t *const bucket = head->long_buckets + sz_levenshtein_length_bucket_(length);
+        ++bucket->count;
+        bucket->length_max = sz_max_of_two(bucket->length_max, length);
+    }
+    for (sz_size_t bucket = 0, offset = head->bucket_offsets[head->buckets]; bucket != sz_levenshtein_length_buckets_k;
+         ++bucket) {
+        head->long_buckets[bucket].offset = offset;
+        cursors[bucket] = offset;
+        offset += head->long_buckets[bucket].count;
+    }
+    for (sz_size_t index = 0; index != engine->count; ++index) {
+        sz_size_t const length = engine->lengths[index];
+        if (length && sz_levenshtein_query_words(length) <= sz_levenshtein_gpu_words_max_k) continue;
+        head->order[cursors[sz_levenshtein_length_bucket_(length)]++] = (sz_u32_t)index;
+    }
+
+    // Every driver round trip a round would otherwise pay: the residency floor once, and one
+    // occupancy walk per entry point the batch can reach, which the buckets fixed here and no later
+    // call can widen.
+    head->candidates_min = resident_threads ? resident_threads * sz_levenshtein_gpu_lanes_waves_min_k
+                                            : STRINGZILLA_SIZE_MAX;
+    head->narrow_per_block[0] = sz_levenshtein_per_block_simt_(entry_points->narrow[0], block_size);
+    head->narrow_per_block[1] = sz_levenshtein_per_block_simt_(entry_points->narrow[1], block_size);
+    head->tiled_per_block = tiled_per_block;
+    for (sz_size_t bucket = 0; bucket != head->buckets; ++bucket)
+        head->per_block[bucket] = head->bucket_offsets[bucket] == head->bucket_offsets[bucket + 1]
+                                      ? 0
+                                      : sz_levenshtein_per_block_simt_(
+                                            sz_levenshtein_entry_point_simt_(entry_points, engine->symbol, bucket),
+                                            block_size);
+
+    sz_bool_t long_queries = sz_false_k, tiled = sz_false_k;
+    for (sz_size_t bucket = 0; bucket != sz_levenshtein_length_buckets_k; ++bucket) {
+        if (!head->long_buckets[bucket].count) continue;
+        long_queries = sz_true_k;
+        if (sz_levenshtein_long_tiled_simt_(engine->symbol, head->long_buckets[bucket].length_max)) tiled = sz_true_k;
+    }
+    head->long_resident = long_queries ? multiprocessors * resident_blocks(entry_points->long_pairs,
+                                                                           sz_levenshtein_long_threads_simt_k, 0)
+                                       : 0;
+    head->tiled_resident = tiled ? multiprocessors * resident_blocks(entry_points->tiled, head->tiled_per_block, 0) : 0;
+    head->tiled_cooperative = tiled;
+}
+
+/** Bytes every text of @p queries takes together. */
+STRINGZILLA_INLINE sz_size_t sz_levenshtein_texts_bytes_simt_(sz_strings_view_t const *queries) {
+    sz_size_t texts_bytes = 0;
+    sz_string_view_t query_views[sz_strings_block_views_k];
+    for (sz_size_t index = 0; index != queries->count; ++index) {
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(queries, index, query_views);
+        texts_bytes += query_views[index % sz_strings_block_views_k].length;
+    }
+    return texts_bytes;
+}
+
+/** Fills the host block @p staged with one view per query, then the texts back to back, the views
+ *  addressing its copy at @p staged_device . */
+STRINGZILLA_INLINE void sz_levenshtein_stage_texts_simt_(sz_strings_view_t const *queries, sz_ptr_t staged,
+                                                         sz_ptr_t staged_device) {
+    sz_size_t const views_bytes = queries->count * sizeof(sz_string_view_t);
+    sz_string_view_t *const views = (sz_string_view_t *)staged;
+    sz_ptr_t const arena = staged + views_bytes;
+    sz_string_view_t query_views[sz_strings_block_views_k];
+    for (sz_size_t index = 0, written = 0; index != queries->count; ++index) {
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(queries, index, query_views);
+        sz_string_view_t const query = query_views[index % sz_strings_block_views_k];
+        for (sz_size_t byte = 0; byte != query.length; ++byte) arena[written + byte] = query.start[byte];
+        views[index].start = staged_device + views_bytes + written, views[index].length = query.length;
+        written += query.length;
+    }
+}
+
+/** Launches @p kernel over the views at @p staged_device , a block per query, to build the byte
+ *  planes of @p device_engine , which the stream zeroed. */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_launch_masks_simt_(sz_levenshtein_engine_t device_engine,
+                                                                 sz_string_view_t const *staged_device,
+                                                                 void const *kernel, sz_launch_simt_t launch,
+                                                                 sz_stream_t stream) {
+    sz_status_t status = sz_success_k;
+    for (sz_size_t first = 0; first < device_engine.count && status == sz_success_k;
+         first += sz_levenshtein_gpu_grid_rows_max_k) {
+        sz_size_t launch_first = first;
+        void *arguments[3];
+        arguments[0] = &device_engine, arguments[1] = &staged_device, arguments[2] = &launch_first;
+        dim3 grid, block;
+        grid.x = 1, grid.z = 1;
+        grid.y = (unsigned)sz_min_of_two(device_engine.count - first, (sz_size_t)sz_levenshtein_gpu_grid_rows_max_k);
+        block.x = sz_levenshtein_masks_threads_simt_k, block.y = 1, block.z = 1;
+        status = launch(kernel, grid, block, arguments, 0, stream);
+    }
+    return status;
+}
+
+/** Compiles @p queries into the host block of @p engine for the tier whose @p entry_points the
+ *  rounds will launch, all but the byte planes, with the figures and steps of the current device
+ *  @ref sz_levenshtein_bind_head_simt_ takes. */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_prepare_simt_(
+    sz_levenshtein_engine_t *engine, sz_strings_view_t const *queries, sz_levenshtein_symbol_t symbol,
+    sz_levenshtein_entry_points_simt_t const *entry_points, sz_allocator_t *allocator, sz_size_t multiprocessors,
+    sz_size_t threads_per_multiprocessor, sz_size_t tiled_per_block, sz_block_size_simt_t block_size,
+    sz_resident_blocks_simt_t resident_blocks, sz_stream_t stream) {
+    sz_allocator_t host;
+    if (allocator) host = *allocator;
+    else if (sz_allocator_init_heap(&host) != sz_success_k) return sz_bad_alloc_k;
+    if (queries->count > 0xFFFFFFFFu) return sz_unexpected_dimensions_k;
+
+    sz_size_t longest = 0, text_bytes = 0, all_text_bytes = 0;
+    sz_string_view_t views[sz_strings_block_views_k];
+    if (queries->count > (STRINGZILLA_SIZE_MAX / sizeof(sz_string_view_t)) - 1) return sz_unexpected_dimensions_k;
+    for (sz_size_t index = 0; index != queries->count; ++index) {
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(queries, index, views);
+        sz_size_t const bytes = views[index % sz_strings_block_views_k].length;
+        if (bytes > 0xFFFFFF00u) return sz_unexpected_dimensions_k;
+        if (bytes > STRINGZILLA_SIZE_MAX - all_text_bytes) return sz_unexpected_dimensions_k;
+        all_text_bytes += bytes;
+        longest = sz_max_of_two(longest, bytes);
+        if (symbol == sz_levenshtein_bytes_k && bytes > sz_levenshtein_gpu_words_max_k * 64) text_bytes += bytes;
+    }
+    if (all_text_bytes > STRINGZILLA_SIZE_MAX - queries->count * sizeof(sz_string_view_t))
+        return sz_unexpected_dimensions_k;
+    sz_size_t const buckets_bound = sz_levenshtein_buckets_simt_(
+        sz_min_of_two(longest / 64 + (longest % 64 != 0), (sz_size_t)sz_levenshtein_gpu_words_max_k));
+    sz_size_t const head_bytes = (sz_levenshtein_head_bytes_simt_(queries->count, buckets_bound) + 7) & ~(sz_size_t)7;
+    sz_size_t const offsets_bytes = (queries->count + 1) * sizeof(sz_size_t);
+    if (head_bytes > STRINGZILLA_SIZE_MAX - offsets_bytes ||
+        text_bytes > STRINGZILLA_SIZE_MAX - head_bytes - offsets_bytes)
+        return sz_unexpected_dimensions_k;
+    sz_status_t status = sz_levenshtein_engine_init_(queries, symbol, entry_points->capability,
+                                                     head_bytes + offsets_bytes + text_bytes, &host, stream, engine);
+    if (status != sz_success_k) return status;
+    sz_levenshtein_bind_head_simt_(engine, buckets_bound, entry_points, multiprocessors, threads_per_multiprocessor,
+                                   tiled_per_block, block_size, resident_blocks);
+    sz_levenshtein_head_simt_t *const head = (sz_levenshtein_head_simt_t *)engine->tables.host;
+    head->query_offsets = (sz_size_t *)sz_advance_bytes_(engine->tables.host, head_bytes);
+    head->query_text = (sz_ptr_t)head->query_offsets + offsets_bytes;
+    head->query_offsets[0] = 0;
+    for (sz_size_t index = 0, written = 0; index != queries->count; ++index) {
+        head->query_offsets[index] = written;
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(queries, index, views);
+        sz_string_view_t const query = views[index % sz_strings_block_views_k];
+        if (symbol == sz_levenshtein_bytes_k && query.length > sz_levenshtein_gpu_words_max_k * 64) {
+            memcpy(head->query_text + written, query.start, query.length);
+            written += query.length;
+        }
+        head->query_offsets[index + 1] = written;
+    }
+
+    // The rune planes are the host's, a page table being a scan with no counterpart on the device,
+    // so they travel with the mirror; a kernel builds the byte planes in the device copy.
+    if (symbol == sz_levenshtein_runes_k) sz_levenshtein_engine_fill_(engine, queries);
+    return status;
+}
+
+/** Launches whichever rung's entry point the caller chose, over a grid of candidate tiles
+ *  by prepared queries. */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_launch_simt_(void const *entry_point, sz_size_t blocks, sz_size_t queries,
+                                                           sz_size_t per_block, sz_levenshtein_engine_t engine,
+                                                           sz_u32_t const *order, sz_strings_view_t candidates,
+                                                           sz_size_t *distances, sz_size_t distances_stride,
+                                                           sz_size_t bound, sz_size_t const *candidate_order,
+                                                           sz_launch_simt_t launch, sz_stream_t stream) {
+    dim3 grid, block;
+    grid.x = (unsigned)blocks, grid.y = (unsigned)queries, grid.z = 1;
+    block.x = (unsigned)per_block, block.y = 1, block.z = 1;
+    // Only the threaded rungs declare the last argument; a launch reads what its kernel declares.
+    void *arguments[7];
+    arguments[0] = &engine, arguments[1] = &order, arguments[2] = &candidates, arguments[3] = &distances;
+    arguments[4] = &distances_stride, arguments[5] = &bound, arguments[6] = &candidate_order;
+    return launch(entry_point, grid, block, arguments, 0, stream);
+}
+
+/** Whether @p bucket launches a narrow rung, which packs short queries' candidates into lanes and
+ *  so never draws through a candidate order. */
+STRINGZILLA_INLINE sz_bool_t sz_levenshtein_narrow_simt_(sz_levenshtein_engine_t const *engine, sz_size_t bucket,
+                                                         sz_size_t candidates_count) {
+    sz_levenshtein_head_simt_t const *const head = (sz_levenshtein_head_simt_t const *)engine->tables.host;
+    // A query short enough to leave a word's bits unused shares that word between candidates, which
+    // pays once the batch is wide enough to keep the narrower grid resident; the lanes read a byte
+    // map, so a rune batch keeps the threaded rung whatever its queries are worth.
+    return bucket <= 1 && engine->symbol == sz_levenshtein_bytes_k && candidates_count >= head->candidates_min
+               ? sz_true_k
+               : sz_false_k;
+}
+
+/** Turns @p counts into the first position of every key, in one block, through a @p block_scan in
+ *  32 bits, as the host keeps a round's candidates below 2^31. */
+STRINGZILLA_DEVICE void sz_levenshtein_length_offsets_simt_(sz_size_t *counts,
+                                                            sz_size_t (*block_scan)(sz_size_t, sz_size_t *, sz_size_t *,
+                                                                                    unsigned)) {
+    __shared__ sz_size_t scanned[sz_levenshtein_length_keys_simt_k];
+    sz_size_t total;
+    counts[threadIdx.x] = block_scan(counts[threadIdx.x], scanned, &total, sz_levenshtein_length_keys_simt_k);
+}
+
+/** Enqueues the longest-first order of @p candidates into @p storage: the cursors of every length
+ *  key, then the order itself. */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_order_longest_simt_(
+    sz_strings_view_t candidates, sz_size_t *storage, sz_levenshtein_entry_points_simt_t const *entry_points,
+    sz_size_t resident_threads, sz_fill_simt_t fill, sz_launch_simt_t launch, sz_stream_t stream) {
+    sz_size_t *candidate_order = storage + sz_levenshtein_length_keys_simt_k;
+    // The length keys' offsets scan in 32 bits.
+    sz_assert_(candidates.count <= 0x7FFFFFFFull);
+    // One resident wave of blocks walks the batch, as wider grids would only add tallies to merge.
+    sz_size_t const wave = resident_threads / sz_levenshtein_length_keys_simt_k;
+    dim3 const grid((unsigned)sz_max_of_two(
+        (sz_size_t)1,
+        sz_min_of_two(sz_size_divide_round_up(candidates.count, sz_levenshtein_length_keys_simt_k), wave))),
+        block(sz_levenshtein_length_keys_simt_k);
+    void *counts_arguments[] = {&candidates, &storage};
+    void *offsets_arguments[] = {&storage};
+    void *scatter_arguments[] = {&candidates, &storage, &candidate_order};
+    sz_status_t status = fill(storage, sz_levenshtein_length_keys_simt_k * sizeof(sz_size_t), 0, stream);
+    if (status == sz_success_k) status = launch(entry_points->length_counts, grid, block, counts_arguments, 0, stream);
+    if (status == sz_success_k)
+        status = launch(entry_points->length_offsets, dim3(1), block, offsets_arguments, 0, stream);
+    if (status == sz_success_k)
+        status = launch(entry_points->length_scatter, grid, block, scatter_arguments, 0, stream);
+    return status;
+}
+
+/** Enqueues one pass of the bucket of long @p queries over all of @p candidates in slices of
+ *  @p layout , the tiled one handing its longest candidates, which @p batch draws first, the most
+ *  blocks each, and doubling its slices from there. A pair spread over several blocks goes through
+ *  @p launch_cooperative , so every producer stays resident. */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_long_pass_simt_(
+    sz_levenshtein_engine_t const *engine, sz_strings_view_t const *candidates, sz_levenshtein_length_bucket_t queries,
+    sz_levenshtein_long_layout_simt_t layout, sz_levenshtein_long_arguments_simt_t batch, sz_size_t *distances,
+    sz_ptr_t workspace, sz_levenshtein_entry_points_simt_t const *entry_points, sz_fill_simt_t fill,
+    sz_launch_simt_t launch, sz_launch_simt_t launch_cooperative, sz_stream_t stream) {
+    sz_levenshtein_head_simt_t const *const head = (sz_levenshtein_head_simt_t const *)engine->tables.host;
+    sz_levenshtein_engine_t launched = sz_levenshtein_engine_on_device_(engine);
+    sz_strings_view_t launched_candidates = *candidates;
+    // A pair's wavefront is as wide as its tile-columns, so this many pairs fill the device alone.
+    sz_size_t const spread = sz_size_divide_round_up(layout.progress_cells,
+                                                     sz_levenshtein_tiled_warps_per_block_simt_k);
+    sz_size_t const filling = layout.tiled && head->tiled_cooperative
+                                  ? sz_max_of_two((sz_size_t)1, head->tiled_resident / spread)
+                                  : layout.pairs;
+    batch.scratch_stride = layout.scratch_stride, batch.progress_cells = layout.progress_cells;
+    batch.progress_offset = layout.scratch_stride * layout.pairs;
+    sz_size_t const query_chunk = sz_min_of_two(queries.count, layout.pairs);
+    for (sz_size_t query = 0; query < queries.count;) {
+        sz_size_t const query_count = sz_min_of_two(queries.count - query, query_chunk);
+        sz_size_t const candidates_max = layout.pairs / query_count;
+        sz_size_t candidates_chunk = layout.tiled ? sz_min_of_two(candidates_max,
+                                                                  sz_max_of_two((sz_size_t)1, filling / query_count))
+                                                  : candidates_max;
+        batch.query_first = queries.offset + query;
+        for (sz_size_t candidate = 0; candidate < candidates->count;) {
+            batch.candidate_first = candidate;
+            batch.candidate_count = sz_min_of_two(candidates->count - candidate, candidates_chunk);
+            batch.pair_count = query_count * batch.candidate_count;
+            void *arguments[] = {&launched, &launched_candidates, &distances, &workspace, &batch};
+            sz_status_t status;
+            if (layout.tiled) {
+                status = fill(workspace + batch.progress_offset,
+                              batch.pair_count * layout.progress_cells * sizeof(sz_u32_t), 0, stream);
+                if (status != sz_success_k) return status;
+                sz_size_t const blocks = head->tiled_cooperative && batch.pair_count < head->tiled_resident
+                                             ? sz_min_of_two(spread, head->tiled_resident / batch.pair_count)
+                                             : 1;
+                status = (blocks == 1 ? launch : launch_cooperative)(
+                    entry_points->tiled, dim3((unsigned)blocks, (unsigned)batch.pair_count, 1),
+                    dim3((unsigned)head->tiled_per_block, 1, 1), arguments, 0, stream);
+                candidates_chunk = sz_min_of_two(candidates_max, candidates_chunk * 2);
+            }
+            else {
+                sz_size_t const blocks = sz_size_divide_round_up(batch.pair_count, sz_levenshtein_long_threads_simt_k);
+                status = launch(entry_points->long_pairs, dim3((unsigned)blocks, 1, 1),
+                                dim3(sz_levenshtein_long_threads_simt_k, 1, 1), arguments, 0, stream);
+            }
+            if (status != sz_success_k) return status;
+            candidate += batch.candidate_count;
+        }
+        query += query_count;
+    }
+    return sz_success_k;
+}
+
+/** Enqueues every bucket of long queries against all of @p candidates, drawn in @p candidate_order
+ *  where it is set: the tiled pass over a byte bucket, then the one-thread pass over the rest. */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_launch_long_simt_(
+    sz_levenshtein_engine_t const *engine, sz_strings_view_t const *candidates, sz_size_t const *candidate_order,
+    sz_size_t *distances, sz_size_t distances_stride, sz_size_t bound, sz_ptr_t workspace,
+    sz_levenshtein_entry_points_simt_t const *entry_points, sz_fill_simt_t fill, sz_launch_simt_t launch,
+    sz_launch_simt_t launch_cooperative, sz_stream_t stream) {
+    sz_levenshtein_head_simt_t const *const head = (sz_levenshtein_head_simt_t const *)engine->tables.host;
+    sz_levenshtein_long_arguments_simt_t batch = {};
+    batch.distances_stride = distances_stride, batch.bound = bound;
+    sz_cptr_t const host = (sz_cptr_t)engine->tables.host, device = (sz_cptr_t)engine->tables.device;
+    batch.query_order = (sz_u32_t const *)sz_advance_bytes_const_(device, (sz_cptr_t)head->order - host);
+    batch.candidate_order = candidate_order;
+    batch.query_offsets = (sz_size_t const *)sz_advance_bytes_const_(device, (sz_cptr_t)head->query_offsets - host);
+    batch.query_text = device + (head->query_text - host);
+    for (sz_size_t query_bucket = 0; query_bucket != sz_levenshtein_length_buckets_k; ++query_bucket) {
+        sz_levenshtein_length_bucket_t const queries = head->long_buckets[query_bucket];
+        if (!queries.count) continue;
+        batch.tiled = sz_levenshtein_long_tiled_simt_(engine->symbol, queries.length_max);
+        sz_status_t status = sz_success_k;
+        if (batch.tiled)
+            status = sz_levenshtein_long_pass_simt_(
+                engine, candidates, queries,
+                sz_levenshtein_long_layout_simt_(queries, candidates->count, head->tiled_resident, sz_true_k), batch,
+                distances, workspace, entry_points, fill, launch, launch_cooperative, stream);
+        if (status == sz_success_k)
+            status = sz_levenshtein_long_pass_simt_(
+                engine, candidates, queries,
+                sz_levenshtein_long_layout_simt_(queries, candidates->count, head->long_resident, sz_false_k), batch,
+                distances, workspace, entry_points, fill, launch, launch_cooperative, stream);
+        if (status != sz_success_k) return status;
+    }
+    return sz_success_k;
+}
+
+/** Launches every short-query bucket's rung over @p candidates, one grid for the consecutive
+ *  buckets sharing an entry point, the threaded rungs drawing them in @p candidate_order, or in the
+ *  batch's own order where it is null. A warped rung's tile holds @p warp_tile_rounds candidates
+ *  per warp of its block. */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_rounds_simt_(sz_levenshtein_engine_t const *engine,
+                                                           sz_strings_view_t const *candidates, sz_size_t *distances,
+                                                           sz_size_t distances_stride, sz_size_t bound,
+                                                           sz_size_t const *candidate_order,
+                                                           sz_levenshtein_entry_points_simt_t const *entry_points,
+                                                           sz_size_t warp_tile_rounds, sz_launch_simt_t launch,
+                                                           sz_stream_t stream) {
+    sz_levenshtein_head_simt_t const *const head = (sz_levenshtein_head_simt_t const *)engine->tables.host;
+    sz_levenshtein_engine_t const device = sz_levenshtein_engine_on_device_(engine);
+    sz_u32_t const *const order = (sz_u32_t const *)sz_advance_bytes_const_(
+        device.tables.host, (sz_cptr_t)head->order - (sz_cptr_t)engine->tables.host);
+    for (sz_size_t bucket = 0, next = 0; bucket != head->buckets; bucket = next) {
+        sz_bool_t const narrow = sz_levenshtein_narrow_simt_(engine, bucket, candidates->count);
+        void const *entry_point = sz_levenshtein_entry_point_simt_(entry_points, engine->symbol, bucket);
+        // Each row reads its own query's word count, so an entry point's buckets share one grid.
+        sz_size_t per_block = head->per_block[bucket];
+        for (next = bucket + 1; !narrow && next != head->buckets &&
+                                sz_levenshtein_entry_point_simt_(entry_points, engine->symbol, next) == entry_point;
+             ++next)
+            per_block = sz_max_of_two(per_block, head->per_block[next]);
+        sz_size_t const first = head->bucket_offsets[bucket], last = head->bucket_offsets[next];
+        if (first == last) continue;
+
+        sz_size_t candidates_per_block = per_block * sz_levenshtein_tile_rounds_simt_k;
+        if (narrow) {
+            entry_point = entry_points->narrow[bucket];
+            per_block = head->narrow_per_block[bucket];
+            candidates_per_block = per_block * sz_levenshtein_tile_rounds_simt_k *
+                                   sz_levenshtein_lanes_per_thread_simt_(
+                                       bucket == 0 ? sz_levenshtein_byte_lanes_symbols_max_simt_k
+                                                   : sz_levenshtein_short_lanes_symbols_max_simt_k);
+        }
+        else if (sz_levenshtein_bucket_words_simt_(bucket) >= sz_levenshtein_gpu_warp_words_min_k)
+            candidates_per_block = per_block / sz_levenshtein_gpu_warp_lanes_k * warp_tile_rounds;
+        sz_size_t const blocks = sz_size_divide_round_up(candidates->count, candidates_per_block);
+
+        for (sz_size_t row = first; row < last; row += sz_levenshtein_gpu_grid_rows_max_k) {
+            sz_size_t const rows = sz_min_of_two(last - row, (sz_size_t)sz_levenshtein_gpu_grid_rows_max_k);
+            sz_status_t const launched = sz_levenshtein_launch_simt_(
+                entry_point, blocks, rows, per_block, device, order + row, *candidates, distances, distances_stride,
+                bound, candidate_order, launch, stream);
+            if (launched != sz_success_k) return launched;
+        }
+    }
+    return sz_success_k;
+}
+
+/** Whether a round over @p candidates_count candidates launches a threaded rung, which draws
+ *  them in the longest-first order. */
+STRINGZILLA_INLINE sz_bool_t sz_levenshtein_threaded_simt_(sz_levenshtein_engine_t const *engine,
+                                                           sz_size_t candidates_count) {
+    sz_levenshtein_head_simt_t const *const head = (sz_levenshtein_head_simt_t const *)engine->tables.host;
+    for (sz_size_t bucket = 0; bucket != head->buckets; ++bucket)
+        if (head->bucket_offsets[bucket] != head->bucket_offsets[bucket + 1] &&
+            sz_levenshtein_bucket_words_simt_(bucket) < sz_levenshtein_gpu_warp_words_min_k &&
+            !sz_levenshtein_narrow_simt_(engine, bucket, candidates_count))
+            return sz_true_k;
+    return sz_false_k;
+}
+
+/** Bytes a round over @p candidates_count candidates takes from the caller's workspace: the
+ *  longest-first order, which @p order_bytes reports alone, then the long queries' scratch. */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_workspace_simt_(sz_levenshtein_engine_t const *engine,
+                                                              sz_size_t candidates_count, sz_size_t *order_bytes,
+                                                              sz_size_t *workspace_bytes) {
+    sz_levenshtein_head_simt_t const *const head = (sz_levenshtein_head_simt_t const *)engine->tables.host;
+    *order_bytes = 0, *workspace_bytes = 0;
+    if (!candidates_count || !engine->count) return sz_success_k;
+    sz_bool_t const long_queries = head->bucket_offsets[head->buckets] != engine->count ? sz_true_k : sz_false_k;
+    if (long_queries && !head->long_resident) return sz_device_code_mismatch_k;
+    if (candidates_count > 1 && (long_queries || sz_levenshtein_threaded_simt_(engine, candidates_count))) {
+        // The length keys' offsets scan in 32 bits.
+        if (candidates_count > 0x7FFFFFFFu) return sz_unexpected_dimensions_k;
+        *order_bytes = sz_levenshtein_align64_((sz_levenshtein_length_keys_simt_k + candidates_count) *
+                                               sizeof(sz_size_t));
+    }
+    sz_size_t scratch_bytes = 0;
+    for (sz_size_t bucket = 0; long_queries && bucket != sz_levenshtein_length_buckets_k; ++bucket) {
+        if (!head->long_buckets[bucket].count) continue;
+        sz_levenshtein_length_bucket_t const queries = head->long_buckets[bucket];
+        if (sz_levenshtein_long_tiled_simt_(engine->symbol, queries.length_max)) {
+            if (!head->tiled_resident) return sz_device_code_mismatch_k;
+            scratch_bytes = sz_max_of_two(
+                scratch_bytes,
+                sz_levenshtein_long_layout_simt_(queries, candidates_count, head->tiled_resident, sz_true_k).bytes);
+        }
+        scratch_bytes = sz_max_of_two(
+            scratch_bytes,
+            sz_levenshtein_long_layout_simt_(queries, candidates_count, head->long_resident, sz_false_k).bytes);
+    }
+    if (scratch_bytes > STRINGZILLA_SIZE_MAX - *order_bytes) return sz_unexpected_dimensions_k;
+    *workspace_bytes = *order_bytes + scratch_bytes;
+    return sz_success_k;
+}
+
+/** Checks a round's arguments against @p engine and the current device, reporting the entries from
+ *  one query's distances to the next one's, and the bytes the longest-first order takes of
+ *  @p workspace . */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_check_simt_(
+    sz_levenshtein_engine_t const *engine, sz_strings_view_t const *candidates, sz_size_t const *distances,
+    sz_size_t distances_stride, void const *workspace, sz_size_t workspace_bytes,
+    sz_memory_accessible_simt_t memory_accessible, sz_strings_accessible_simt_t strings_accessible,
+    sz_size_t *distances_stride_entries, sz_size_t *order_bytes) {
+    sz_status_t status = sz_stride_entries_(distances_stride, sizeof(sz_size_t), candidates->count,
+                                            distances_stride_entries);
+    *order_bytes = 0;
+    if (status != sz_success_k) return status;
+    if (candidates->count == 0 || engine->count == 0) return sz_success_k;
+    if (engine->count > 1 &&
+        *distances_stride_entries > (STRINGZILLA_SIZE_MAX - candidates->count) / (engine->count - 1))
+        return sz_unexpected_dimensions_k;
+    if ((engine->count - 1) * *distances_stride_entries + candidates->count > STRINGZILLA_SIZE_MAX / sizeof(sz_size_t))
+        return sz_unexpected_dimensions_k;
+
+    if (!memory_accessible(engine->tables.device, engine->tables.bytes)) return sz_device_memory_mismatch_k;
+    sz_size_t const distances_bytes = ((engine->count - 1) * *distances_stride_entries + candidates->count) *
+                                      sizeof(sz_size_t);
+    if (!memory_accessible(distances, distances_bytes)) return sz_device_memory_mismatch_k;
+    if (!strings_accessible(candidates)) return sz_device_memory_mismatch_k;
+
+    sz_size_t required_bytes;
+    status = sz_levenshtein_workspace_simt_(engine, candidates->count, order_bytes, &required_bytes);
+    if (status != sz_success_k) return status;
+    if (required_bytes && (!workspace || workspace_bytes < required_bytes)) return sz_unexpected_dimensions_k;
+    if (required_bytes && !memory_accessible(workspace, workspace_bytes)) return sz_device_memory_mismatch_k;
+    if (required_bytes && (sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
+    return sz_success_k;
+}
+
+/** Enqueues one checked round over the tier's @p entry_points on the current device: the
+ *  longest-first order where a rung will draw through it, the short-query rungs, then the long
+ *  queries, all in the caller's @p workspace . */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_launch_simt_(
+    sz_levenshtein_engine_t const *engine, sz_strings_view_t const *candidates, sz_size_t *distances,
+    sz_size_t distances_stride_entries, sz_size_t bound, void *workspace, sz_size_t order_bytes,
+    sz_levenshtein_entry_points_simt_t const *entry_points, sz_size_t resident_threads, sz_size_t warp_tile_rounds,
+    sz_fill_simt_t fill, sz_launch_simt_t launch, sz_launch_simt_t launch_cooperative, sz_stream_t stream) {
+    sz_size_t *candidate_order = STRINGZILLA_NULL;
+    sz_status_t status = sz_success_k;
+    if (candidates->count == 0 || engine->count == 0) return sz_success_k;
+    if (order_bytes) {
+        status = sz_levenshtein_order_longest_simt_(*candidates, (sz_size_t *)workspace, entry_points, resident_threads,
+                                                    fill, launch, stream);
+        candidate_order = (sz_size_t *)workspace + sz_levenshtein_length_keys_simt_k;
+    }
+    if (status == sz_success_k)
+        status = sz_levenshtein_rounds_simt_(engine, candidates, distances, distances_stride_entries, bound,
+                                             candidate_order, entry_points, warp_tile_rounds, launch, stream);
+    if (status != sz_success_k) return status;
+    sz_levenshtein_head_simt_t const *const head = (sz_levenshtein_head_simt_t const *)engine->tables.host;
+    if (head->bucket_offsets[head->buckets] == engine->count) return sz_success_k;
+    return sz_levenshtein_launch_long_simt_(engine, candidates, candidate_order, distances, distances_stride_entries,
+                                            bound, (sz_ptr_t)workspace + order_bytes, entry_points, fill, launch,
+                                            launch_cooperative, stream);
+}
+
+#pragma endregion Launches
 
 #ifdef __cplusplus
 }

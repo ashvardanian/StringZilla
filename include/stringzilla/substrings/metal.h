@@ -206,7 +206,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_encode_metal_(sz_metal_call_t *call
 }
 
 /** Encodes grid-strided kernel @p name over @p items, on the threadgroups that cover them or that
- *  the device keeps resident, whichever is fewer, as @c sz_substrings_grid_for_cuda_ does. */
+ *  the device keeps resident, whichever is fewer, as @c sz_substrings_grid_for_simt_ does. */
 STRINGZILLA_INLINE sz_status_t sz_substrings_encode_strided_metal_(sz_metal_call_t *call,
                                                                    sz_metal_bound_t const *buffers, char const *name,
                                                                    sz_substrings_arguments_metal_t const *arguments,

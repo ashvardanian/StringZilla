@@ -436,7 +436,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 }
 
 /** The Hopper tier's entry points, the Ampere tier's marking walk over scans clustered by eight. */
-static sz_regex_entry_points_cuda_t const sz_regex_entry_points_hopper_ = {
+static sz_regex_entry_points_simt_t const sz_regex_entry_points_hopper_ = {
     (void const *)sz_regex_mark_hopper_kernel_,
     (void const *)sz_regex_scan_hopper_kernel_,
     (void const *)sz_regex_scan_bounded_hopper_kernel_,
@@ -514,7 +514,8 @@ STRINGZILLA_API sz_status_t sz_regex_workspace_hopper(sz_regex_engine_t const *e
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_regex_workspace_cuda_(engine, haystacks_count, haystacks_bytes, workspace);
+    status = sz_regex_workspace_simt_(engine, haystacks_count, haystacks_bytes, workspace,
+                                      sz_regex_resident_chunks_cuda_(), sz_memory_accessible_cuda_);
     sz_device_leave_cuda_(caller);
     return status;
 }
@@ -554,8 +555,8 @@ STRINGZILLA_API sz_status_t sz_regex_search_hopper(sz_regex_engine_t const *engi
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_regex_find_scoped_cuda_(engine, haystacks, matches, matches_capacity, matches_offsets, overflow,
-                                        workspace, workspace_bytes, &sz_regex_entry_points_hopper_, stream);
+    status = sz_regex_search_scoped_cuda_(engine, haystacks, matches, matches_capacity, matches_offsets, overflow,
+                                          workspace, workspace_bytes, &sz_regex_entry_points_hopper_, stream);
     sz_device_leave_cuda_(caller);
     return status;
 }

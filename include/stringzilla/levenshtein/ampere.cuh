@@ -21,7 +21,7 @@
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_AMPERE_
 
-#include "stringzilla/levenshtein/cuda.cuh" // `sz_levenshtein_entry_points_cuda_t`
+#include "stringzilla/levenshtein/cuda.cuh" // `sz_levenshtein_engine_init_scoped_cuda_`
 #include "stringzilla/strings/ampere.cuh" // `sz_u32_lanes_sum_ampere`
 
 #if defined(__cplusplus)
@@ -319,10 +319,10 @@ static __global__ void __launch_bounds__(sz_levenshtein_length_keys_simt_k)
     sz_levenshtein_length_counts_simt_(candidates, counts);
 }
 
-/** @ref sz_levenshtein_length_offsets_cuda_ in one block. */
+/** @ref sz_levenshtein_length_offsets_simt_ in one block. */
 static __global__ void __launch_bounds__(sz_levenshtein_length_keys_simt_k)
     sz_levenshtein_length_offsets_ampere_kernel_(sz_size_t *counts) {
-    sz_levenshtein_length_offsets_cuda_(counts);
+    sz_levenshtein_length_offsets_simt_(counts, sz_block_scan_bounded_cuda_);
 }
 
 /** @ref sz_levenshtein_length_scatter_simt_. */
@@ -502,9 +502,9 @@ __launch_bounds__(sz_levenshtein_tiled_threads_per_block_cuda_k) void sz_levensh
                                      sz_shuffle_up_cuda_, sz_levenshtein_publish_cuda_, sz_levenshtein_await_cuda_);
 }
 
-/** The Ampere tier's entry points: threaded rungs over the shared sweeps, warped ones summing their
+/** The Ampere tier's entry points: threaded rungs over the shared walks, warped ones summing their
  *  final deltas in one @c redux.sync , and the tiled one of the CUDA tier. */
-static sz_levenshtein_entry_points_cuda_t const sz_levenshtein_entry_points_ampere_ = {
+static sz_levenshtein_entry_points_simt_t const sz_levenshtein_entry_points_ampere_ = {
     {
         (void const *)sz_levenshtein_distances_w1_ampere_kernel_,
         (void const *)sz_levenshtein_distances_w2_ampere_kernel_,

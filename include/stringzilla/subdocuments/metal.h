@@ -100,7 +100,7 @@ enum {
 };
 
 /** The kernels a call dispatches, by their names in the embedded source, as
- *  @c sz_subdocuments_entry_points_cuda_t holds the CUDA tier's. */
+ *  @c sz_subdocuments_entry_points_simt_t holds the CUDA tier's. */
 typedef struct sz_subdocuments_entry_points_metal_t {
 
     /** Clears the header, as @c sz_subdocuments_start_metal_kernel_ does where CUDA memsets it. */
@@ -270,7 +270,7 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_resident_threads_metal_(sz_metal_ca
 }
 
 /** Walkers among the @p resident_threads of the first walk of @p engine: a SIMD group each where it
- *  walks grouped, a thread each otherwise, as @c sz_subdocuments_walkers_cuda_ counts them. */
+ *  walks grouped, a thread each otherwise, as @c sz_subdocuments_walkers_simt_ counts them. */
 STRINGZILLA_INLINE sz_size_t sz_subdocuments_walkers_metal_(sz_subdocuments_engine_t const *engine,
                                                             sz_size_t resident_threads) {
     return resident_threads / (sz_subdocuments_grouped_metal_(engine) ? sz_subdocuments_group_lanes_metal_k : 1);
@@ -456,7 +456,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_large_scan_metal_(sz_metal_call_t
 
 /** Encodes the walk of every document the header lists for chunks, below its first malformed one,
  *  as one pipeline over the arrays @p plan lays out from its @c region on, as
- *  @c sz_subdocuments_large_cuda_ does: counts their matches into their counts, refusing each where
+ *  @c sz_subdocuments_large_simt_ does: counts their matches into their counts, refusing each where
  *  the serial walk would, and leaves the record of @p arguments for a storing walk to rerun. Every
  *  dispatch spans the most the workspace holds and reads from the header how much the call has. */
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_large_metal_(sz_subdocuments_engine_t const *engine,

@@ -24,7 +24,7 @@
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_AMPERE_
 
-#include "stringzilla/regex/cuda.cuh"     // `sz_regex_entry_points_cuda_t`
+#include "stringzilla/regex/cuda.cuh"     // `sz_regex_engine_init_scoped_cuda_`
 #include "stringzilla/strings/ampere.cuh" // `sz_commit_async_ampere_`, `sz_copy_async_b32_ampere_` & kin
 
 #if defined(__cplusplus)
@@ -537,7 +537,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 }
 
 /** The Ampere tier's entry points, staging text with @c cp.async . */
-static sz_regex_entry_points_cuda_t const sz_regex_entry_points_ampere_ = {
+static sz_regex_entry_points_simt_t const sz_regex_entry_points_ampere_ = {
     (void const *)sz_regex_mark_ampere_kernel_,
     (void const *)sz_regex_scan_ampere_kernel_,
     (void const *)sz_regex_scan_bounded_ampere_kernel_,
@@ -615,7 +615,8 @@ STRINGZILLA_API sz_status_t sz_regex_workspace_ampere(sz_regex_engine_t const *e
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_regex_workspace_cuda_(engine, haystacks_count, haystacks_bytes, workspace);
+    status = sz_regex_workspace_simt_(engine, haystacks_count, haystacks_bytes, workspace,
+                                      sz_regex_resident_chunks_cuda_(), sz_memory_accessible_cuda_);
     sz_device_leave_cuda_(caller);
     return status;
 }
@@ -655,8 +656,8 @@ STRINGZILLA_API sz_status_t sz_regex_search_ampere(sz_regex_engine_t const *engi
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_regex_find_scoped_cuda_(engine, haystacks, matches, matches_capacity, matches_offsets, overflow,
-                                        workspace, workspace_bytes, &sz_regex_entry_points_ampere_, stream);
+    status = sz_regex_search_scoped_cuda_(engine, haystacks, matches, matches_capacity, matches_offsets, overflow,
+                                          workspace, workspace_bytes, &sz_regex_entry_points_ampere_, stream);
     sz_device_leave_cuda_(caller);
     return status;
 }

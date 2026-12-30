@@ -127,53 +127,6 @@ static __global__ void __launch_bounds__(sz_strings_threads_simt_k)
 }
 #endif // STRINGZILLA_FAMILY_STRINGS
 
-/** Whether the device reaches the tape @p strings views and @p order, for @p count strings. */
-STRINGZILLA_INLINE sz_status_t sz_strings_check_rocm_(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                      sz_size_t count) {
-    if (strings->layout == sz_strings_accessor_k) return sz_device_memory_mismatch_k;
-    if (count && (!sz_strings_accessible_rocm_(strings) ||
-                  (order && !sz_memory_accessible_rocm_(order, sz_size_saturating_mul(count, sizeof(sz_size_t))))))
-        return sz_device_memory_mismatch_k;
-    return sz_success_k;
-}
-
-/** Launches @p kernel over @p items, @p items_per_block to a block, capping the grid where the
- *  kernel strides past it. */
-STRINGZILLA_INLINE sz_status_t sz_strings_launch_rocm_(void const *kernel, sz_size_t items, sz_size_t items_per_block,
-                                                       void **arguments, sz_stream_t stream) {
-    sz_size_t const blocks = sz_min_of_two(sz_size_divide_round_up(items, items_per_block),
-                                           (sz_size_t)sz_strings_blocks_max_simt_k);
-    return sz_launch_rocm_(kernel, dim3((unsigned)blocks), dim3(sz_strings_threads_simt_k), arguments, 0, stream);
-}
-
-/** The scratch bytes of a verb over @p count strings, or @c STRINGZILLA_SIZE_MAX past the address
- *  space: their offsets, the first malformed position, the count that fits, and the block sums. */
-STRINGZILLA_INLINE sz_size_t sz_strings_workspace_bytes_rocm_(sz_size_t count) {
-    if (count > STRINGZILLA_SIZE_MAX / (2 * sizeof(sz_u64_t))) return STRINGZILLA_SIZE_MAX;
-    return (count + 3 + sz_size_divide_round_up(count, (sz_size_t)sz_strings_threads_simt_k)) * sizeof(sz_u64_t);
-}
-
-/** Checks the output of a verb writing @p count strings into the caller's @p tape, as every backend
- *  does, then @p workspace against the scratch, then that the device reaches the blocks of @p tape,
- *  a non-null @p malformed_index, the scratch, and the strings through @p order unless @p in_place,
- *  where they are @p tape. */
-STRINGZILLA_INLINE sz_status_t sz_strings_check_tape_rocm_(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                           sz_size_t count, sz_strings_span_t const *tape,
-                                                           sz_size_t const *malformed_index, void const *workspace,
-                                                           sz_size_t workspace_bytes, sz_bool_t in_place) {
-    sz_size_t const scratch_bytes = sz_strings_workspace_bytes_rocm_(count);
-    sz_status_t const status = sz_strings_check_output_(strings, count, tape, workspace, in_place);
-    if (status != sz_success_k) return status;
-    if (!workspace || workspace_bytes < scratch_bytes) return sz_unexpected_dimensions_k;
-    if (!sz_memory_accessible_rocm_(sz_strings_offsets_block_(tape),
-                                    sz_strings_offsets_bytes_(tape->layout, tape->count)) ||
-        (tape->payload_bytes && !sz_memory_accessible_rocm_(sz_strings_payload_(tape), tape->payload_bytes)) ||
-        (malformed_index && !sz_memory_accessible_rocm_(malformed_index, sizeof(sz_size_t))) ||
-        !sz_memory_accessible_rocm_(workspace, scratch_bytes))
-        return sz_device_memory_mismatch_k;
-    return in_place ? sz_success_k : sz_strings_check_rocm_(strings, order, count);
-}
-
 /** Answers a sizing query for a verb over @p count strings whose payload needs @p capacity bytes,
  *  once the device of @p stream is one this backend runs on. */
 STRINGZILLA_INLINE sz_status_t sz_strings_workspace_rocm_(sz_size_t count, sz_size_t capacity,
@@ -182,7 +135,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_workspace_rocm_(sz_size_t count, sz_si
     int caller = 0;
     if (sz_device_enter_rocm_(stream, &caller) != sz_success_k) return sz_device_memory_mismatch_k;
     sz_device_leave_rocm_(caller);
-    sz_size_t const bytes = sz_strings_workspace_bytes_rocm_(count);
+    sz_size_t const bytes = sz_strings_workspace_bytes_simt_(count);
     *payload_capacity = capacity;
     sz_workspace_fill_device_(workspace, bytes, bytes, 0);
     return sz_success_k;
@@ -212,13 +165,15 @@ STRINGZILLA_INLINE sz_status_t sz_strings_rewrite_rocm_(void const *measure, voi
     void *fit_arguments[] = {&scratch, &launch_count, &launch_tape, &malformed_index};
     void *write_arguments[] = {&launch_strings, &order, &launch_count, mode, &scratch, &launch_tape};
     dim3 const grid((unsigned)blocks_count), block(sz_strings_threads_simt_k), single(1);
-    sz_status_t status = sz_strings_check_tape_rocm_(strings, order, count, tape, malformed_index, workspace,
-                                                     workspace_bytes, sz_false_k);
+    sz_status_t status = sz_strings_check_tape_simt_(strings, order, count, tape, malformed_index, workspace,
+                                                     workspace_bytes, sz_false_k, sz_memory_accessible_rocm_,
+                                                     sz_strings_accessible_rocm_);
     if (status != sz_success_k) return status;
     blocks = (sz_size_t *)(scratch + count + 3);
     if (count && malformed_index) status = sz_fill_rocm_(scratch + count + 1, sizeof(sz_u64_t), 0xFF, stream);
     if (status == sz_success_k && count)
-        status = sz_strings_launch_rocm_(measure, count, sz_strings_threads_simt_k, measure_arguments, stream);
+        status = sz_strings_launch_simt_(measure, count, sz_strings_threads_simt_k, measure_arguments, sz_launch_rocm_,
+                                         stream);
     if (status == sz_success_k && count)
         status = sz_launch_rocm_((void const *)&sz_strings_scan_local_rocm_kernel_, grid, block, local_arguments, 0,
                                  stream);
@@ -231,7 +186,8 @@ STRINGZILLA_INLINE sz_status_t sz_strings_rewrite_rocm_(void const *measure, voi
     if (status == sz_success_k)
         status = sz_launch_rocm_((void const *)&sz_strings_fit_rocm_kernel_, single, single, fit_arguments, 0, stream);
     if (status == sz_success_k && count)
-        status = sz_strings_launch_rocm_(write, write_threads, sz_strings_threads_simt_k, write_arguments, stream);
+        status = sz_strings_launch_simt_(write, write_threads, sz_strings_threads_simt_k, write_arguments,
+                                         sz_launch_rocm_, stream);
     return status;
 }
 
@@ -259,33 +215,13 @@ STRINGZILLA_INLINE sz_status_t sz_strings_map_rocm_(sz_strings_view_t const *str
     sz_strings_span_t launch_tape = *tape;
     sz_size_t launch_count = count;
     void *arguments[] = {&launch_tape, &launch_count, lut};
-    sz_status_t const status = sz_strings_check_tape_rocm_(strings, order, count, tape, STRINGZILLA_NULL, workspace,
-                                                           workspace_bytes, sz_true_k);
+    sz_status_t const status = sz_strings_check_tape_simt_(strings, order, count, tape, STRINGZILLA_NULL, workspace,
+                                                           workspace_bytes, sz_true_k, sz_memory_accessible_rocm_,
+                                                           sz_strings_accessible_rocm_);
     if (status != sz_success_k) return status;
     sz_size_t const threads = count ? sz_max_of_two(tape->payload_bytes, (sz_size_t)1) : 1;
-    return sz_strings_launch_rocm_((void const *)&sz_strings_lookup_rocm_kernel_, threads, sz_strings_threads_simt_k,
-                                   arguments, stream);
-}
-
-STRINGZILLA_INLINE sz_status_t sz_strings_to_rows_rocm_(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                        sz_size_t count, sz_strings_rows_t const *rows,
-                                                        sz_size_t *longest, sz_stream_t stream) {
-    sz_strings_view_t launch_strings = *strings;
-    sz_strings_rows_t launch_rows = *rows;
-    sz_size_t launch_count = count;
-    void *arguments[] = {&launch_strings, &order, &launch_count, &launch_rows, &longest};
-    sz_status_t status = sz_strings_check_rocm_(strings, order, count);
-    if (status != sz_success_k) return status;
-    if (count > 1 && rows->width && rows->stride > (STRINGZILLA_SIZE_MAX - rows->width) / (count - 1))
-        return sz_unexpected_dimensions_k;
-    if (!sz_memory_accessible_rocm_(longest, sizeof(sz_size_t)) ||
-        (count && rows->width && !sz_memory_accessible_rocm_(rows->data, (count - 1) * rows->stride + rows->width)))
-        return sz_device_memory_mismatch_k;
-    status = sz_fill_rocm_(longest, sizeof(sz_size_t), 0, stream);
-    if (status == sz_success_k && count)
-        status = sz_strings_launch_rocm_((void const *)&sz_strings_to_rows_rocm_kernel_, count,
-                                         sz_strings_threads_simt_k / sz_strings_lanes_simt_k, arguments, stream);
-    return status;
+    return sz_strings_launch_simt_((void const *)&sz_strings_lookup_rocm_kernel_, threads, sz_strings_threads_simt_k,
+                                   arguments, sz_launch_rocm_, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_to_tape_rocm(sz_strings_view_t const *strings, sz_size_t const *order,
@@ -307,7 +243,9 @@ STRINGZILLA_API sz_status_t sz_strings_to_rows_rocm(sz_strings_view_t const *str
     int caller = 0;
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_strings_to_rows_rocm_(strings, order, count, rows, longest, stream);
+    status = sz_strings_to_rows_launch_simt_(strings, order, count, rows, longest,
+                                             (void const *)&sz_strings_to_rows_rocm_kernel_, sz_memory_accessible_rocm_,
+                                             sz_strings_accessible_rocm_, sz_fill_rocm_, sz_launch_rocm_, stream);
     sz_device_leave_rocm_(caller);
     return status;
 }

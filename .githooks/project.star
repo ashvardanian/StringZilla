@@ -446,7 +446,7 @@ def _vendor_tested_only_in_kernels(c):
         towers = ["%d:%s" % (number, text) for number, text in _hit_texts(c, "tower", "added").items()]
     denials = []
     if towers:
-        denials = [c.deny(towers, "%s includes a vendor's header; share code through a generator each vendor expands:" % c.path())]
+        denials = [c.deny(towers, "%s includes a vendor's header; take the vendor's function as an argument instead:" % c.path())]
     tests = ["%d:%s" % (number, text) for number, text in _hit_texts(c, "vendor", "added").items()]
     if not tests:
         return denials

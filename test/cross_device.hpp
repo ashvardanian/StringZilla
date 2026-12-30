@@ -2508,13 +2508,13 @@ inline void check_regex_searches_against_serial_(auto const &backend, device_cor
     regex_device_workspace_t workspace(backend, engines.device, corpus);
     regex_workspace_t host_workspace(regex_serial_.workspace, &engines.host, views_of_(corpus.pinned));
     std::vector<sz_size_t> serial_offsets(count + 1, 0);
-    expect_equal(regex_serial_.find(&engines.host, &pinned_tape, nullptr, 0, serial_offsets.data(),
-                                    &host_workspace.overflow, host_workspace.data(), host_workspace.bytes(), nullptr),
+    expect_equal(regex_serial_.search(&engines.host, &pinned_tape, nullptr, 0, serial_offsets.data(),
+                                      &host_workspace.overflow, host_workspace.data(), host_workspace.bytes(), nullptr),
                  sz_success_k);
     std::size_t const total = serial_offsets[count];
     std::vector<sz_match_t> serial_matches(total);
-    expect_equal(regex_serial_.find(&engines.host, &pinned_tape, serial_matches.data(), total, serial_offsets.data(),
-                                    &host_workspace.overflow, host_workspace.data(), host_workspace.bytes(), nullptr),
+    expect_equal(regex_serial_.search(&engines.host, &pinned_tape, serial_matches.data(), total, serial_offsets.data(),
+                                      &host_workspace.overflow, host_workspace.data(), host_workspace.bytes(), nullptr),
                  sz_success_k);
 
     sz_match_t const untouched {STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX};
@@ -3466,7 +3466,7 @@ inline void check_subdocuments_against_serial_(auto const &backend, std::vector<
     };
 
     std::vector<sz_size_t> serial_offsets(count + 1, 0);
-    sz_status_t const serial_status = subdocuments_serial_.find(
+    sz_status_t const serial_status = subdocuments_serial_.search(
         &engines.host, &pinned_tape, nullptr, 0, serial_offsets.data(), &host_workspace.malformed_index,
         &host_workspace.overflow, host_workspace.data(), host_workspace.bytes, nullptr);
     if (serial_status != sz_success_k) {
@@ -3492,9 +3492,9 @@ inline void check_subdocuments_against_serial_(auto const &backend, std::vector<
     std::size_t const total = serial_offsets[count];
     std::vector<sz_match_t> serial_matches(total);
     expect_equal(
-        subdocuments_serial_.find(&engines.host, &pinned_tape, serial_matches.data(), total, serial_offsets.data(),
-                                  &host_workspace.malformed_index, &host_workspace.overflow, host_workspace.data(),
-                                  host_workspace.bytes, nullptr),
+        subdocuments_serial_.search(&engines.host, &pinned_tape, serial_matches.data(), total, serial_offsets.data(),
+                                    &host_workspace.malformed_index, &host_workspace.overflow, host_workspace.data(),
+                                    host_workspace.bytes, nullptr),
         sz_success_k);
 
     sz_match_t const untouched {STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX};
@@ -3572,16 +3572,16 @@ inline sz_size_t subdocuments_device_overflow_(auto const &backend, std::vector<
 
     subdocuments_workspace_t host_workspace(subdocuments_serial_.workspace, &engines.host, &pinned_tape);
     std::vector<sz_size_t> serial_offsets(count + 1, 0);
-    expect_equal(subdocuments_serial_.find(&engines.host, &pinned_tape, nullptr, 0, serial_offsets.data(),
-                                           &host_workspace.malformed_index, &host_workspace.overflow,
-                                           host_workspace.data(), host_workspace.bytes, nullptr),
+    expect_equal(subdocuments_serial_.search(&engines.host, &pinned_tape, nullptr, 0, serial_offsets.data(),
+                                             &host_workspace.malformed_index, &host_workspace.overflow,
+                                             host_workspace.data(), host_workspace.bytes, nullptr),
                  sz_success_k);
     std::size_t const total = serial_offsets[count];
     std::vector<sz_match_t> serial_matches(total);
     expect_equal(
-        subdocuments_serial_.find(&engines.host, &pinned_tape, serial_matches.data(), total, serial_offsets.data(),
-                                  &host_workspace.malformed_index, &host_workspace.overflow, host_workspace.data(),
-                                  host_workspace.bytes, nullptr),
+        subdocuments_serial_.search(&engines.host, &pinned_tape, serial_matches.data(), total, serial_offsets.data(),
+                                    &host_workspace.malformed_index, &host_workspace.overflow, host_workspace.data(),
+                                    host_workspace.bytes, nullptr),
         sz_success_k);
     sz_size_t const found = serial_offsets[shallow + 1] - serial_offsets[shallow];
     expect_equal(counts[shallow], found);

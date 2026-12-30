@@ -420,6 +420,32 @@ STRINGZILLA_DEVICE sz_size_t sz_strings_length_simt_(sz_strings_view_t strings, 
 
 #pragma endregion Device Tapes
 
+/*  The host steps a shared launch body needs from its vendor, which hands over its own, like
+ *  @c sz_launch_cuda_ , as arguments; a device's figures travel as plain numbers. */
+#pragma region Vendor Steps
+
+/** Whether the current device reaches both ends of a range. */
+typedef sz_bool_t (*sz_memory_accessible_simt_t)(void const *pointer, sz_size_t bytes);
+
+/** Whether the current device reaches a tape. */
+typedef sz_bool_t (*sz_strings_accessible_simt_t)(sz_strings_view_t const *strings);
+
+/** Blocks of a kernel one multiprocessor keeps resident, or zero. */
+typedef sz_size_t (*sz_resident_blocks_simt_t)(void const *kernel, sz_size_t threads, sz_size_t shared_bytes);
+
+/** The threads per block landing the most resident warps, up to a ceiling, or a fallback. */
+typedef sz_size_t (*sz_block_size_simt_t)(void const *kernel, sz_size_t shared_bytes, sz_size_t ceiling,
+                                          sz_size_t fallback);
+
+/** Sets device-reachable bytes to one value, in order on a stream. */
+typedef sz_status_t (*sz_fill_simt_t)(void *target, sz_size_t length, sz_u8_t value, sz_stream_t stream);
+
+/** Launches a kernel over a grid of blocks, its arguments passed by address. */
+typedef sz_status_t (*sz_launch_simt_t)(void const *kernel, dim3 grid, dim3 block, void **arguments,
+                                        sz_size_t shared_bytes, sz_stream_t stream);
+
+#pragma endregion Vendor Steps
+
 #endif // STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
 
 #ifdef __cplusplus

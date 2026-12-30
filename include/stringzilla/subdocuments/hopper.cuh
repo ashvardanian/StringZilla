@@ -177,7 +177,7 @@ static __global__ void __launch_bounds__(sz_subdocuments_threads_per_block_simt_
 }
 
 /** The Hopper tier's entry points, the Ampere tier's depths over a scan clustered by eight. */
-static sz_subdocuments_entry_points_cuda_t const sz_subdocuments_entry_points_hopper_ = {
+static sz_subdocuments_entry_points_simt_t const sz_subdocuments_entry_points_hopper_ = {
     (void const *)sz_subdocuments_scan_hopper_kernel_,
     (void const *)sz_subdocuments_large_drop_hopper_kernel_,
     (void const *)sz_subdocuments_walk_hopper_kernel_,
@@ -273,9 +273,9 @@ STRINGZILLA_API sz_status_t sz_subdocuments_search_hopper(sz_subdocuments_engine
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_subdocuments_find_scoped_cuda_(engine, documents, matches, matches_capacity, matches_offsets,
-                                               malformed_index, overflow, workspace, workspace_bytes,
-                                               &sz_subdocuments_entry_points_hopper_, stream);
+    status = sz_subdocuments_search_scoped_cuda_(engine, documents, matches, matches_capacity, matches_offsets,
+                                                 malformed_index, overflow, workspace, workspace_bytes,
+                                                 &sz_subdocuments_entry_points_hopper_, stream);
     sz_device_leave_cuda_(caller);
     return status;
 }

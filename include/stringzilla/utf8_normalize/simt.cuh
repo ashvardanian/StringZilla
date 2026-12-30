@@ -2,9 +2,9 @@
  *  @file include/stringzilla/utf8_normalize/simt.cuh
  *  @author Ash Vardanian
  *  @date October 2, 2026
- *  @brief The kernel CUDA and ROCm share for Unicode normalization: a text cut into tiles at safe
- *      boundaries, every thread normalizing one stretch twice, once to measure it and once to
- *      write it where the tiles before it end.
+ *  @brief The kernel and launch CUDA and ROCm share for Unicode normalization: a text cut into
+ *      tiles at safe boundaries, every thread normalizing one stretch twice, once to measure it
+ *      and once to write it where the tiles before it end.
  *
  *  The tables are the serial tier's own: each stream record queues one copy per table, straight
  *  from the host arrays into one block of its device's memory laid out by
@@ -17,8 +17,8 @@
  *  and compose, as in @c sz_utf8_normalize_engine_. A tile learns where its output begins through
  *  the @b Chained @b Tiles of <tt>types.cuh</tt>.
  *
- *  Written in C, as every <tt>.cuh</tt> in this library is. Device code and the tables' layout live
- *  here; each vendor uploads the tables and launches the kernel from its own host side.
+ *  Written in C, as every <tt>.cuh</tt> in this library is. Each vendor uploads the tables and hands
+ *  its own runtime steps to the launch.
  *
  *  @sa c/stringzilla/utf8_normalize.h
  *  @sa include/stringzilla/utf8_normalize/cuda.cuh
@@ -429,6 +429,53 @@ STRINGZILLA_DEVICE void sz_utf8_normalize_tile_simt_(sz_utf8_normalize_tables_si
 }
 
 #pragma endregion Normalize Kernel
+
+#pragma region Normalize Launch
+
+/** Bytes one thread normalizes at the least, which keeps a short text to few tiles. */
+enum { sz_utf8_normalize_thread_bytes_simt_k = 64 };
+
+/**
+ *  @brief Normalizes @p source into @p target on the caller's current device, the length landing in
+ *      @p target_length once @p stream is joined.
+ *  @return @c sz_success_k once enqueued, @c sz_unexpected_dimensions_k for a text whose
+ *      normalization the length slot cannot count, or @c sz_device_memory_mismatch_k when a buffer
+ *      or the slot is not memory the device reaches.
+ *  @param[in] tables The stream record's copies of the tables the device lookups read.
+ *  @note Joins nothing and allocates nothing.
+ */
+STRINGZILLA_INLINE sz_status_t sz_utf8_normalize_launch_simt_(
+    sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, sz_size_t *target_length,
+    sz_utf8_normalize_tables_simt_t tables, void const *kernel, sz_memory_accessible_simt_t memory_accessible,
+    sz_fill_simt_t fill, sz_launch_simt_t launch, sz_stream_t stream) {
+    sz_u8_t const *launch_source = (sz_u8_t const *)source;
+    sz_u8_t *launch_target = (sz_u8_t *)target;
+    sz_size_t *launch_target_length = target_length;
+    sz_size_t launch_length = source_length, tile_bytes, tiles;
+    sz_normal_form_t launch_form = form;
+    void *arguments[8];
+    dim3 grid, block;
+    sz_status_t status;
+    sz_size_t const capacity = sz_utf8_normalize_target_capacity(source_length, form);
+    if ((sz_u64_t)capacity > ((sz_u64_t)1 << sz_chain_chained_shift_k)) return sz_unexpected_dimensions_k;
+    if (!memory_accessible(target_length, sizeof(sz_size_t))) return sz_device_memory_mismatch_k;
+    if (source_length && (!memory_accessible(source, source_length) || !memory_accessible(target, capacity)))
+        return sz_device_memory_mismatch_k;
+    status = fill(target_length, sizeof(sz_size_t), 0, stream);
+    if (status != sz_success_k || !source_length) return status;
+
+    tiles = sz_chain_tiles_simt_(source_length,
+                                 (sz_size_t)sz_utf8_normalize_threads_simt_k * sz_utf8_normalize_thread_bytes_simt_k,
+                                 &tile_bytes);
+    grid.x = (unsigned)tiles, grid.y = 1, grid.z = 1;
+    block.x = sz_utf8_normalize_threads_simt_k, block.y = 1, block.z = 1;
+    arguments[0] = &launch_source, arguments[1] = &launch_length, arguments[2] = &launch_form;
+    arguments[3] = &tile_bytes, arguments[4] = &tiles, arguments[5] = &launch_target;
+    arguments[6] = &launch_target_length, arguments[7] = &tables;
+    return launch(kernel, grid, block, arguments, 0, stream);
+}
+
+#pragma endregion Normalize Launch
 
 #ifdef __cplusplus
 }

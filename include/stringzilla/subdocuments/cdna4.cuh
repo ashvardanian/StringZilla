@@ -181,13 +181,12 @@ static __global__ void __launch_bounds__(sz_subdocuments_threads_per_block_simt_
 }
 
 /** The CDNA4 tier's entry points, walking and scanning through DPP. */
-static sz_subdocuments_entry_points_rocm_t const sz_subdocuments_entry_points_cdna4_ = {
-    (void const *)sz_subdocuments_warp_walk_cdna4_kernel_,
+static sz_subdocuments_entry_points_simt_t const sz_subdocuments_entry_points_cdna4_ = {
     (void const *)sz_subdocuments_scan_cdna4_kernel_,
-    (void const *)sz_subdocuments_large_reduce_cdna4_kernel_,
-    (void const *)sz_subdocuments_large_carry_cdna4_kernel_,
-    (void const *)sz_subdocuments_large_apply_cdna4_kernel_,
+    (void const *)sz_subdocuments_large_drop_cdna4_kernel_,
     (void const *)sz_subdocuments_walk_cdna4_kernel_,
+    (void const *)sz_subdocuments_warp_walk_cdna4_kernel_,
+    (void const *)sz_subdocuments_warp_walk_cdna4_kernel_,
     (void const *)sz_subdocuments_contains_cdna4_kernel_,
     (void const *)sz_subdocuments_publish_cdna4_kernel_,
     (void const *)sz_subdocuments_route_cdna4_kernel_,
@@ -206,7 +205,10 @@ static sz_subdocuments_entry_points_rocm_t const sz_subdocuments_entry_points_cd
     (void const *)sz_subdocuments_large_advance_cdna4_kernel_,
     (void const *)sz_subdocuments_large_walk_cdna4_kernel_,
     (void const *)sz_subdocuments_large_finish_cdna4_kernel_,
-    (void const *)sz_subdocuments_large_drop_cdna4_kernel_,
+    (void const *)sz_subdocuments_large_reduce_cdna4_kernel_,
+    (void const *)sz_subdocuments_large_carry_cdna4_kernel_,
+    (void const *)sz_subdocuments_large_apply_cdna4_kernel_,
+    1,
     sz_cap_cdna4_k,
 };
 
@@ -277,9 +279,9 @@ STRINGZILLA_API sz_status_t sz_subdocuments_search_cdna4(sz_subdocuments_engine_
     int caller = 0;
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_subdocuments_find_scoped_rocm_(engine, documents, matches, matches_capacity, matches_offsets,
-                                               malformed_index, overflow, workspace, workspace_bytes,
-                                               &sz_subdocuments_entry_points_cdna4_, stream);
+    status = sz_subdocuments_search_scoped_rocm_(engine, documents, matches, matches_capacity, matches_offsets,
+                                                 malformed_index, overflow, workspace, workspace_bytes,
+                                                 &sz_subdocuments_entry_points_cdna4_, stream);
     sz_device_leave_rocm_(caller);
     return status;
 }

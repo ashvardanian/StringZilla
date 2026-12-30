@@ -18,7 +18,7 @@
 #if STRINGZILLA_ARCH_ROCM_
 #if STRINGZILLA_ARCH_ROCM_CDNA3_
 
-#include "stringzilla/ngrams/rocm.cuh" // `sz_ngrams_sketch_threads_per_block_rocm_k`
+#include "stringzilla/ngrams/rocm.cuh" // `sz_ngrams_engine_init_scoped_rocm_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -48,7 +48,7 @@ static __global__ void __launch_bounds__(sz_ngrams_candidates_per_block_rocm_k)
                              staged_slots_count, hit_words_per_warp, misses_bound, &group);
 }
 
-static __global__ void __launch_bounds__(sz_ngrams_sketch_threads_per_block_rocm_k)
+static __global__ void __launch_bounds__(sz_ngrams_sketch_threads_per_block_simt_k)
     sz_ngrams_sketches_cdna3_kernel_(sz_size_t const *widths, sz_size_t widths_count, sz_strings_view_t texts,
                                      sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride) {
     sz_ngrams_sketches_simt_(widths, widths_count, texts, slots, sketches, sketches_stride);

@@ -2,8 +2,16 @@
  *  @file include/stringzilla/substrings/kernels.cuh
  *  @author Ash Vardanian
  *  @date August 8, 2026
- *  @brief StringZilla's own launch bodies over the walks of <tt>substrings/simt.cuh</tt>, which products
- *      never include, as only <tt>substrings/cuda.cuh</tt> and <tt>substrings/rocm.cuh</tt> launch them.
+ *  @brief StringZilla's own launch bodies over the walks of <tt>substrings/simt.cuh</tt>, and the
+ *      host side of their launches, which products never include, as only the <tt>cuda.cuh</tt> and
+ *      <tt>rocm.cuh</tt> beside this file launch them, handing over their own runtime steps.
+ *
+ *  No compute verb joins the stream or allocates. Every size a launch needs is either fixed when
+ *  the engine is built - the chunk and match budgets - or derived on the device from one the host
+ *  never sees, and what a round discovered reaches the caller through the boundaries it writes and
+ *  one overflow word, read after the caller's own join. When a round outruns its match budget the
+ *  gather, the cover, the compaction and the boundaries kernel each retire at their first
+ *  instruction, so an output never holds a truncated answer.
  */
 #ifndef STRINGZILLA_SUBSTRINGS_KERNELS_CUH_
 #define STRINGZILLA_SUBSTRINGS_KERNELS_CUH_
@@ -607,6 +615,967 @@ STRINGZILLA_DEVICE void sz_substrings_rewrite_copy_simt_(sz_strings_view_t hayst
 }
 
 #pragma endregion Kernels
+
+/*  What each vendor's host side shares: the layout of a round's workspace, its launches and the
+ *  checks before them, which take the vendor's own runtime steps and its device's figures. */
+#pragma region Launches
+
+/** Blocks one launch covers the device with, per multiprocessor, when the work is grid-strided. */
+enum { sz_substrings_blocks_per_multiprocessor_simt_k = 8 };
+
+/** Whether the caller reads the emitted matches, or only the boundaries the sizing
+ *  walk already scanned. */
+typedef enum sz_substrings_matches_simt_t {
+
+    /** Counting under an overlapping policy: the scanned chunk slots are the whole answer. */
+    sz_substrings_matches_unneeded_simt_k = 0,
+
+    /** Searching, rewriting, or any cover: the list has to exist before anything can read
+     *  or thin it. */
+    sz_substrings_matches_needed_simt_k = 1,
+
+    /** Marking under any policy: each chunk stops at its first match, and its slot says whether a
+     *  match exists, which a cover never changes. */
+    sz_substrings_matches_first_simt_k = 2,
+} sz_substrings_matches_simt_t;
+
+/** The kernels a tier's rounds launch, the blocks each cluster of its tile scans spans, and the
+ *  capability its engines record. */
+typedef struct sz_substrings_entry_points_simt_t {
+
+    /** Scans values in place. */
+    void const *scan;
+
+    /** Scans chunk counts and keep flags in 32 bits. */
+    void const *scan_bounded;
+
+    /** Scans the sizing walk's chunk slots, as @ref sz_substrings_scan_sized_simt_ does. */
+    void const *scan_sized;
+
+    /** Scans each haystack's drift into its gap offsets, as
+     *  @ref sz_substrings_rewrite_offsets_simt_ does. */
+    void const *rewrite_offsets;
+
+    /** Writes how many chunks each haystack is cut into, as
+     *  @ref sz_substrings_chunk_counts_simt_ does. */
+    void const *chunk_counts;
+
+    /** Sizes the cased walk's matches per chunk. */
+    void const *walk_cased;
+
+    /** Sizes the uncased walk's matches per chunk. */
+    void const *walk_uncased;
+
+    /** Stops each chunk of the cased walk at its first match. */
+    void const *mark_cased;
+
+    /** Stops each chunk of the uncased walk at its first match. */
+    void const *mark_uncased;
+
+    /** Sizes the cased walk's matches per chunk, keeping them. */
+    void const *keep_cased;
+
+    /** Sizes the uncased walk's matches per chunk, keeping them. */
+    void const *keep_uncased;
+
+    /** Writes every kept or spilled match at its chunk's scanned offset, as
+     *  @ref sz_substrings_gather_simt_ does. */
+    void const *gather;
+
+    /** Links every match to its successor, as @ref sz_substrings_link_simt_ does. */
+    void const *link;
+
+    /** Doubles the jumps between chosen matches for one round, as
+     *  @ref sz_substrings_double_simt_ does. */
+    void const *jumps_double;
+
+    /** Gathers the surviving matches into their scanned slots, as
+     *  @ref sz_substrings_compact_simt_ does. */
+    void const *compact;
+
+    /** Maps each haystack's match range onto its boundaries, as
+     *  @ref sz_substrings_haystack_offsets_simt_ does. */
+    void const *haystack_offsets;
+
+    /** Writes how many matches each haystack owns, as @ref sz_substrings_counts_simt_
+     *  does. */
+    void const *counts;
+
+    /** Copies the surviving matches into the caller's array, as
+     *  @ref sz_substrings_store_matches_simt_ does. */
+    void const *store_matches;
+
+    /** Copies the rewritten target, one output tile per block, as
+     *  @ref sz_substrings_rewrite_copy_simt_ does. */
+    void const *rewrite_copy;
+
+    /** Marks whether each haystack's boundaries enclose a match, as
+     *  @ref sz_substrings_contains_simt_ does. */
+    void const *contains;
+
+    /** Tallies the cased walk's pairs for a scoring round. */
+    void const *pairs_cased;
+
+    /** Tallies the uncased walk's pairs for a scoring round. */
+    void const *pairs_uncased;
+
+    /** Adds the term of every seated pair into its haystack's sum, as
+     *  @ref sz_substrings_bm25_pairs_simt_ does. */
+    void const *bm25_pairs;
+
+    /** Scores every haystack the pairs table did not hold whole, as
+     *  @ref sz_substrings_bm25_simt_ does. */
+    void const *bm25;
+
+    /** Blocks each cluster of the tile scans spans, one where they launch without clusters. */
+    sz_size_t cluster_blocks;
+
+    /** The capability the tier's engines record. */
+    sz_capability_t capability;
+} sz_substrings_entry_points_simt_t;
+
+/** The walk kernel of @p engine's case sensitivity, the one keeping matches when @p keeping. */
+STRINGZILLA_INLINE void const *sz_substrings_walk_kernel_simt_(sz_substrings_engine_t const *engine, sz_bool_t keeping,
+                                                               sz_substrings_entry_points_simt_t const *entry_points) {
+    if (engine->case_sensitivity == sz_uncased_k)
+        return keeping ? entry_points->keep_uncased : entry_points->walk_uncased;
+    return keeping ? entry_points->keep_cased : entry_points->walk_cased;
+}
+
+/** The walk kernel of @p engine's case sensitivity that stops each chunk at its first match. */
+STRINGZILLA_INLINE void const *sz_substrings_mark_kernel_simt_(sz_substrings_engine_t const *engine,
+                                                               sz_substrings_entry_points_simt_t const *entry_points) {
+    return engine->case_sensitivity == sz_uncased_k ? entry_points->mark_uncased : entry_points->mark_cased;
+}
+
+/** The walk kernel of @p engine's case sensitivity that tallies a scoring round's pairs. */
+STRINGZILLA_INLINE void const *sz_substrings_pairs_kernel_simt_(sz_substrings_engine_t const *engine,
+                                                                sz_substrings_entry_points_simt_t const *entry_points) {
+    return engine->case_sensitivity == sz_uncased_k ? entry_points->pairs_uncased : entry_points->pairs_cased;
+}
+
+/** Blocks of @p kernel the device holds resident per multiprocessor at @p shared_bytes of dynamic
+ *  shared memory, and never fewer than one. */
+STRINGZILLA_INLINE sz_size_t sz_substrings_resident_blocks_simt_(void const *kernel, sz_size_t shared_bytes,
+                                                                 sz_resident_blocks_simt_t resident_blocks) {
+    sz_size_t const blocks = resident_blocks(kernel, sz_substrings_threads_per_block_simt_k, shared_bytes);
+    return sz_max_of_two(blocks, (sz_size_t)1);
+}
+
+/**
+ *  @brief Grid for a grid-strided kernel over @p items, covering the device without
+ *      exceeding the work.
+ *
+ *  Capped at what @p kernel actually keeps resident rather than at a fixed
+ *  blocks-per-multiprocessor guess, since a kernel's residency moves with its registers and its
+ *  dynamic shared memory.
+ */
+STRINGZILLA_INLINE unsigned sz_substrings_grid_for_simt_(void const *kernel, sz_size_t shared_bytes, sz_size_t items,
+                                                         sz_size_t multiprocessors,
+                                                         sz_resident_blocks_simt_t resident_blocks) {
+    sz_size_t blocks = sz_size_divide_round_up(items, sz_substrings_threads_per_block_simt_k);
+    sz_size_t const covering = multiprocessors *
+                               sz_substrings_resident_blocks_simt_(kernel, shared_bytes, resident_blocks);
+    if (blocks == 0) blocks = 1;
+    return (unsigned)sz_min_of_two(blocks, covering);
+}
+
+/** Grid for the flat helper kernels, none of which takes dynamic shared memory. */
+STRINGZILLA_INLINE unsigned sz_substrings_grid_simt_(sz_size_t items, sz_size_t multiprocessors) {
+    sz_size_t blocks = sz_size_divide_round_up(items, sz_substrings_threads_per_block_simt_k);
+    sz_size_t const covering = multiprocessors * sz_substrings_blocks_per_multiprocessor_simt_k;
+    if (blocks == 0) blocks = 1;
+    return (unsigned)sz_min_of_two(blocks, covering);
+}
+
+/** Launches @p kernel over @p blocks blocks of the tier's fixed block size, on @p stream. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_launch_simt_(void const *kernel, unsigned blocks, void **arguments,
+                                                          sz_size_t shared_bytes, sz_launch_simt_t launch,
+                                                          sz_stream_t stream) {
+    dim3 grid, block;
+    grid.x = blocks, grid.y = 1, grid.z = 1;
+    block.x = sz_substrings_threads_per_block_simt_k, block.y = 1, block.z = 1;
+    return launch(kernel, grid, block, arguments, shared_bytes, stream);
+}
+
+/** Launches the scan @p kernel over @p tiles tiles, the grid rounded up to whole clusters of
+ *  @p cluster_blocks blocks, which @p launch_scan launches it in. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_launch_scan_simt_(void const *kernel, sz_size_t tiles,
+                                                               sz_size_t cluster_blocks, void **arguments,
+                                                               sz_launch_simt_t launch_scan, sz_stream_t stream) {
+    sz_size_t const blocks = sz_size_divide_round_up(tiles, cluster_blocks) * cluster_blocks;
+    return sz_substrings_launch_simt_(kernel, (unsigned)blocks, arguments, 0, launch_scan, stream);
+}
+
+/** Tiles the tier's fixed block size covers @p count elements in. */
+STRINGZILLA_INLINE sz_size_t sz_substrings_tiles_simt_(sz_size_t count) {
+    return sz_size_divide_round_up(count, sz_substrings_threads_per_block_simt_k);
+}
+
+/** How many hot rows a kernel may stage in shared memory. */
+typedef enum sz_substrings_staging_simt_t {
+
+    /** All of the hot tier or none of it: the walk pays no bounds test for a prefix
+     *  most steps miss. */
+    sz_substrings_stage_whole_simt_k = 0,
+
+    /** The longest prefix that fits beside the reservation, for a kernel that shares
+     *  its memory anyway. */
+    sz_substrings_stage_prefix_simt_k = 1,
+} sz_substrings_staging_simt_t;
+
+/**
+ *  @brief Hot rows one block of @p kernel stages beside @p reserved_bytes of its own
+ *      dynamic shared memory.
+ *
+ *  Rows are staged only while they displace no resident block: the walk is latency-bound, so warps
+ *  are worth more than rows. @p shared_ceiling is the block's default, since raising it needs an
+ *  attribute set per kernel, and a launch asking for more than the default is rejected outright.
+ */
+STRINGZILLA_INLINE sz_u32_t sz_substrings_staged_rows_simt_(sz_substrings_engine_t const *engine, void const *kernel,
+                                                            sz_size_t reserved_bytes,
+                                                            sz_substrings_staging_simt_t staging,
+                                                            sz_size_t shared_ceiling,
+                                                            sz_resident_blocks_simt_t resident_blocks) {
+    sz_size_t const row_bytes = engine->classes_count * sizeof(sz_u32_t);
+    sz_size_t const unstaged_blocks = sz_substrings_resident_blocks_simt_(kernel, reserved_bytes, resident_blocks);
+    sz_size_t fitting, low, high;
+    if (!engine->hot_count) return 0;
+    if (reserved_bytes >= shared_ceiling) return 0;
+    fitting = sz_min_of_two((shared_ceiling - reserved_bytes) / row_bytes, (sz_size_t)engine->hot_count);
+    if (staging == sz_substrings_stage_whole_simt_k) {
+        if (fitting < engine->hot_count) return 0;
+        return sz_substrings_resident_blocks_simt_(kernel, reserved_bytes + fitting * row_bytes, resident_blocks) <
+                       unstaged_blocks
+                   ? 0
+                   : engine->hot_count;
+    }
+    // The longest prefix keeping the block count, found by bisection as residency only falls.
+    low = 0, high = fitting;
+    while (low < high) {
+        sz_size_t const middle = low + sz_size_divide_round_up(high - low, 2);
+        if (sz_substrings_resident_blocks_simt_(kernel, reserved_bytes + middle * row_bytes, resident_blocks) <
+            unstaged_blocks)
+            high = middle - 1;
+        else low = middle;
+    }
+    return (sz_u32_t)low;
+}
+
+/** Hot rows this tier's walk stages, which fixes both its shared memory and its residency. */
+STRINGZILLA_INLINE sz_u32_t sz_substrings_walk_rows_simt_(sz_substrings_engine_t const *engine,
+                                                          sz_substrings_entry_points_simt_t const *entry_points,
+                                                          sz_size_t shared_ceiling,
+                                                          sz_resident_blocks_simt_t resident_blocks) {
+    return sz_substrings_staged_rows_simt_(engine, sz_substrings_walk_kernel_simt_(engine, sz_false_k, entry_points), 0,
+                                           sz_substrings_stage_whole_simt_k, shared_ceiling, resident_blocks);
+}
+
+/**
+ *  @brief Global tally rows a hashed BM25 launch may spill into, which is zero for a direct one.
+ *
+ *  Occupancy is measured without the shared memory the launch will actually reserve, so the
+ *  count is an upper bound on the blocks any later round can run - the one property a workspace
+ *  sized once needs.
+ */
+STRINGZILLA_INLINE sz_size_t sz_substrings_bm25_rows_simt_(sz_substrings_engine_t const *engine,
+                                                           sz_substrings_entry_points_simt_t const *entry_points,
+                                                           sz_size_t multiprocessors,
+                                                           sz_resident_blocks_simt_t resident_blocks) {
+    if (engine->needles_count <= (sz_u32_t)sz_substrings_tally_slots_simt_k) return 0;
+    return multiprocessors * sz_substrings_resident_blocks_simt_(entry_points->bm25, 0, resident_blocks);
+}
+
+/**
+ *  @brief Byte offsets of the workspace every device round runs out of.
+ *
+ *  Everything past the boundaries is sized by the engine's budgets rather than by what a round
+ *  discovers, so no launch waits on a count to reach the host first.
+ */
+typedef struct sz_substrings_arena_simt_t {
+
+    /** Offset of the matches the sizing walk found, before any cover. */
+    sz_size_t found;
+
+    /** Offset of the matches past the budget, on which every later launch retires. */
+    sz_size_t exhausted;
+
+    /** Offset of the @b [haystacks + 1] exclusive chunk boundaries, per haystack. */
+    sz_size_t chunk_offsets;
+
+    /** Offset of the @b [haystacks + 1] boundaries of the reported matches, per haystack. */
+    sz_size_t haystack_offsets;
+
+    /** Offset of the @b [slots_count] per-chunk counts, which the scan turns
+     *  into output offsets. */
+    sz_size_t chunk_slots;
+
+    /** Offset of the one slot every scan takes its tickets from. */
+    sz_size_t scan_chain;
+
+    /** Offset of the two buffers of @c sz_chain_tiles_max_k words scans publish their tile totals
+     *  through. */
+    sz_size_t scan_states;
+
+    /** Offset of the counter of matches the sizing walk spilled. */
+    sz_size_t spilled;
+
+    /** Offset of the @b [slots_count] chunks' first matches the sizing walk keeps, three words per
+     *  kept match. */
+    sz_size_t kept;
+
+    /** Offset of the @b [matches_budget] matches past what their chunks keep. */
+    sz_size_t spills;
+
+    /** Offset of the @b [matches_budget] emitted matches, before any cover thins them. */
+    sz_size_t emitted;
+
+    /** Offset of the cover's survivors, equal to @c emitted when no cover runs. */
+    sz_size_t reported;
+
+    /** Offset of the @b [matches_budget + 1] scanned keep flags, unallocated without a cover. */
+    sz_size_t keep_offsets;
+
+    /** Offset of the @b [matches_budget] rewrite drifts, unallocated without a cover. */
+    sz_size_t gap_offsets;
+
+    /** Offsets of the @b [matches_budget] successor jumps a cover doubles, and of their second
+     *  buffer, unallocated without a cover. */
+    sz_size_t jumps, doubled;
+
+    /** Offset of the scoring rounds' pairs table, @b [pairs_capacity] keys then as many counts,
+     *  zeroed by each scoring round. */
+    sz_size_t pairs;
+
+    /** Slots in the pairs table, a few per budgeted match. */
+    sz_size_t pairs_capacity;
+
+    /** Offset of the hashed BM25 tally rows, unallocated for a vocabulary a block's
+     *  own table holds. */
+    sz_size_t overflow_rows;
+
+    /** Entries of @c chunk_slots, which bounds the chunk count by construction rather
+     *  than by hope. */
+    sz_size_t slots_count;
+
+    /** Rows at @c overflow_rows, which caps how many blocks a hashed BM25 launch may run. */
+    sz_size_t overflow_count;
+
+    /** Bytes the whole workspace takes. */
+    sz_size_t total;
+} sz_substrings_arena_simt_t;
+
+/** Lays the device workspace out for one round over @p haystacks_count texts, ending in
+ *  @p overflow_count tally rows for the scoring rounds. */
+STRINGZILLA_INLINE sz_substrings_arena_simt_t sz_substrings_arena_simt_(sz_substrings_engine_t const *engine,
+                                                                        sz_size_t haystacks_count,
+                                                                        sz_size_t overflow_count) {
+    sz_size_t const boundaries = haystacks_count + 1;
+    sz_size_t const matches = engine->matches_budget;
+    sz_size_t const match_bytes = matches * sizeof(sz_match_t);
+    sz_bool_t const covering = (sz_bool_t)(engine->overlap_policy != sz_substrings_overlapping_k);
+    sz_substrings_arena_simt_t arena;
+    // A chunk is at least the corpus over the budget wide, so the corpus contributes at most
+    // `chunk_budget` chunks and each haystack's own remainder at most one more.
+    arena.slots_count = engine->chunk_budget + haystacks_count + 1;
+    // The chunk counts scan in 32 bits, which the round's chunks bound.
+    sz_assert_(arena.slots_count <= 0x7FFFFFFFull);
+    arena.overflow_count = overflow_count;
+    arena.found = 0;
+    arena.exhausted = arena.found + sizeof(sz_size_t);
+    arena.chunk_offsets = arena.exhausted + sizeof(sz_size_t);
+    arena.haystack_offsets = arena.chunk_offsets + boundaries * sizeof(sz_size_t);
+    arena.chunk_slots = arena.haystack_offsets + boundaries * sizeof(sz_size_t);
+    arena.scan_chain = arena.chunk_slots + arena.slots_count * sizeof(sz_size_t);
+    arena.scan_states = arena.scan_chain + sizeof(sz_size_t);
+    arena.spilled = arena.scan_states + 2 * sz_chain_tiles_max_k * sizeof(sz_u64_t);
+    arena.kept = arena.spilled + sizeof(sz_size_t);
+    arena.spills = arena.kept + arena.slots_count * sz_substrings_kept_matches_simt_k * 3 * sizeof(sz_u32_t);
+    arena.emitted = arena.spills + matches * sizeof(sz_substrings_spill_simt_t);
+    arena.reported = arena.emitted + match_bytes;
+    arena.keep_offsets = arena.reported + (covering ? match_bytes : 0);
+    arena.gap_offsets = arena.keep_offsets + (covering ? (matches + 1) * sizeof(sz_size_t) : 0);
+    arena.jumps = arena.gap_offsets + (covering ? matches * sizeof(sz_size_t) : 0);
+    arena.doubled = arena.jumps + (covering ? matches * sizeof(sz_size_t) : 0);
+    arena.pairs = arena.doubled + (covering ? matches * sizeof(sz_size_t) : 0);
+    arena.pairs_capacity = matches * sz_substrings_pairs_per_match_simt_k;
+    arena.overflow_rows = arena.pairs + arena.pairs_capacity * (sizeof(sz_u64_t) + sizeof(sz_u32_t));
+    arena.total = arena.overflow_rows + arena.overflow_count * engine->needles_count * sizeof(sz_u32_t);
+    return arena;
+}
+
+/** What one round's launches read out of the workspace, every pointer of it device-resident. */
+typedef struct sz_substrings_round_simt_t {
+
+    /** The matches the sizing walk found, and how many of them the budget could not hold. */
+    sz_size_t *found, *exhausted;
+
+    /** The @b [haystacks + 1] exclusive chunk boundaries. */
+    sz_size_t *chunk_offsets;
+
+    /** The @b [haystacks + 1] boundaries of the reported matches, which a verb may redirect
+     *  to its output. */
+    sz_size_t *haystack_offsets;
+
+    /** One slot per chunk: its match count from the sizing pass, then its
+     *  exclusive output offset. */
+    sz_size_t *chunk_slots;
+
+    /** The slot every scan takes its tickets from, zero between scans. */
+    sz_size_t *scan_chain;
+
+    /** Two buffers of one word per tile, each scan publishing through one and zeroing the other,
+     *  which the next scan takes. */
+    sz_u64_t *scan_states;
+
+    /** Scans the round has launched, whose parity picks the next one's buffer. */
+    sz_size_t scans;
+
+    /** The chunks' first matches the sizing walk keeps, the rest it spills, and their count. */
+    sz_u32_t *kept;
+    sz_substrings_spill_simt_t *spills;
+    sz_size_t *spilled;
+
+    /** Every emitted match, before any cover thins them. */
+    sz_match_t *emitted;
+
+    /** The matches a cover kept, which is @c emitted itself when no cover ran. */
+    sz_match_t *reported;
+
+    /** The scanned keep flags, or @c STRINGZILLA_NULL when every match is reported. */
+    sz_size_t *keep_offsets;
+
+    /** One rewrite drift per reported match, or @c STRINGZILLA_NULL when no rewrite can run. */
+    sz_size_t *gap_offsets;
+
+    /** Each emitted match's successor, and the buffer its doubling writes, or @c STRINGZILLA_NULL
+     *  without a cover. */
+    sz_size_t *jumps, *doubled;
+
+    /** Entries of @c chunk_slots, which bound the walks' grids and the scan of their slots. */
+    sz_size_t slots_count;
+} sz_substrings_round_simt_t;
+
+/** Binds one round's pointers onto the caller's @p workspace, which a compute verb does
+ *  before it launches. */
+STRINGZILLA_INLINE void sz_substrings_round_bind_simt_(sz_substrings_engine_t const *engine, void *workspace,
+                                                       sz_size_t haystacks_count, sz_substrings_round_simt_t *round) {
+    sz_substrings_arena_simt_t const arena = sz_substrings_arena_simt_(engine, haystacks_count, 0);
+    sz_bool_t const covering = (sz_bool_t)(engine->overlap_policy != sz_substrings_overlapping_k);
+    sz_ptr_t const block = (sz_ptr_t)workspace;
+    round->found = (sz_size_t *)sz_advance_bytes_(block, arena.found);
+    round->exhausted = (sz_size_t *)sz_advance_bytes_(block, arena.exhausted);
+    round->chunk_offsets = (sz_size_t *)sz_advance_bytes_(block, arena.chunk_offsets);
+    round->haystack_offsets = (sz_size_t *)sz_advance_bytes_(block, arena.haystack_offsets);
+    round->chunk_slots = (sz_size_t *)sz_advance_bytes_(block, arena.chunk_slots);
+    round->scan_chain = (sz_size_t *)sz_advance_bytes_(block, arena.scan_chain);
+    round->scan_states = (sz_u64_t *)sz_advance_bytes_(block, arena.scan_states);
+    round->scans = 0;
+    round->kept = (sz_u32_t *)sz_advance_bytes_(block, arena.kept);
+    round->spills = (sz_substrings_spill_simt_t *)sz_advance_bytes_(block, arena.spills);
+    round->spilled = (sz_size_t *)sz_advance_bytes_(block, arena.spilled);
+    round->emitted = (sz_match_t *)sz_advance_bytes_(block, arena.emitted);
+    round->reported = covering ? (sz_match_t *)sz_advance_bytes_(block, arena.reported) : round->emitted;
+    round->keep_offsets = covering ? (sz_size_t *)sz_advance_bytes_(block, arena.keep_offsets) : STRINGZILLA_NULL;
+    round->gap_offsets = covering ? (sz_size_t *)sz_advance_bytes_(block, arena.gap_offsets) : STRINGZILLA_NULL;
+    round->jumps = covering ? (sz_size_t *)sz_advance_bytes_(block, arena.jumps) : STRINGZILLA_NULL;
+    round->doubled = covering ? (sz_size_t *)sz_advance_bytes_(block, arena.doubled) : STRINGZILLA_NULL;
+    round->slots_count = arena.slots_count;
+}
+
+/**
+ *  @brief Turns @p values into its own exclusive prefix sum, leaving the grand total
+ *      in @c values[count].
+ *  @param[in] live How many leading values the device wrote, scanned with one more slot for their
+ *      total, or @c STRINGZILLA_NULL to scan all @p count; the grid covers @p count either way.
+ *  @param[in] kernel The tier's bounded scan where every step fits 32 bits, else its plain one.
+ *  @param[in] cluster_blocks Blocks each of the tier's scan clusters spans.
+ *
+ *  One launch: each tile sums itself, publishes its total, and looks back over the totals before
+ *  it, so no tile waits for its predecessors to finish one at a time.
+ */
+STRINGZILLA_INLINE sz_status_t sz_substrings_scan_simt_(sz_size_t *values, sz_size_t count, sz_size_t const *live,
+                                                        void const *kernel, sz_size_t cluster_blocks,
+                                                        sz_substrings_round_simt_t *round, sz_launch_simt_t launch_scan,
+                                                        sz_stream_t stream) {
+    sz_size_t const tiles = sz_min_of_two(sz_substrings_tiles_simt_(count), (sz_size_t)sz_chain_tiles_max_k);
+    sz_u64_t *states = round->scan_states + (round->scans & 1) * sz_chain_tiles_max_k;
+    sz_u64_t *stale = round->scan_states + (~round->scans & 1) * sz_chain_tiles_max_k;
+    sz_size_t counted = count;
+    sz_size_t elements_per_tile;
+    void *arguments[7];
+    if (!count) return sz_success_k;
+    ++round->scans;
+    elements_per_tile = sz_size_divide_round_up(count, tiles);
+    arguments[0] = &values, arguments[1] = &counted, arguments[2] = &live, arguments[3] = &elements_per_tile;
+    arguments[4] = &round->scan_chain, arguments[5] = &states, arguments[6] = &stale;
+    return sz_substrings_launch_scan_simt_(kernel, tiles, cluster_blocks, arguments, launch_scan, stream);
+}
+
+/** Scans the sizing walk's @p chunk_slots as @ref sz_substrings_scan_simt_ does, as far as the
+ *  round's @p chunks_count, its last tile then publishing what the walk found, whether it fit
+ *  @p matches_budget, and into @p overflow, when given, by how much it did not. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_launch_scan_sized_simt_(
+    sz_size_t *chunk_slots, sz_size_t count, sz_size_t const *chunks_count, sz_substrings_round_simt_t *round,
+    sz_size_t matches_budget, sz_bool_t emitting, sz_size_t *overflow,
+    sz_substrings_entry_points_simt_t const *entry_points, sz_launch_simt_t launch_scan, sz_stream_t stream) {
+    sz_size_t const tiles = sz_min_of_two(sz_substrings_tiles_simt_(count), (sz_size_t)sz_chain_tiles_max_k);
+    sz_u64_t *states = round->scan_states + (round->scans & 1) * sz_chain_tiles_max_k;
+    sz_u64_t *stale = round->scan_states + (~round->scans & 1) * sz_chain_tiles_max_k;
+    sz_size_t elements_per_tile = sz_size_divide_round_up(count, tiles);
+    void *arguments[] = {&chunk_slots,      &count,   &chunks_count,   &elements_per_tile, &round->scan_chain,
+                         &states,           &stale,   &matches_budget, &emitting,          &round->found,
+                         &round->exhausted, &overflow};
+    ++round->scans;
+    return sz_substrings_launch_scan_simt_(entry_points->scan_sized, tiles, entry_points->cluster_blocks, arguments,
+                                           launch_scan, stream);
+}
+
+/** Bytes of the workspace a round over @p haystacks_count texts takes, with @p overflow_count tally
+ *  rows, refusing more haystacks than the engine's budget. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_simt_(sz_substrings_engine_t const *engine,
+                                                             sz_size_t haystacks_count, sz_size_t overflow_count,
+                                                             sz_size_t *workspace_bytes) {
+    if (haystacks_count > engine->haystacks_budget) return sz_unexpected_dimensions_k;
+    *workspace_bytes = sz_substrings_arena_simt_(engine, haystacks_count, overflow_count).total;
+    return sz_success_k;
+}
+
+/** Refuses a round over @p haystacks_count texts a @p workspace cannot hold, or the device cannot
+ *  reach, before any launch. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_check_simt_(sz_substrings_engine_t const *engine,
+                                                                   sz_size_t haystacks_count, void *workspace,
+                                                                   sz_size_t workspace_bytes, sz_size_t overflow_count,
+                                                                   sz_memory_accessible_simt_t memory_accessible) {
+    sz_size_t required_bytes;
+    sz_status_t const status = sz_substrings_workspace_simt_(engine, haystacks_count, overflow_count, &required_bytes);
+    if (status != sz_success_k) return status;
+    if (!workspace || workspace_bytes < required_bytes) return sz_unexpected_dimensions_k;
+    if (!memory_accessible(workspace, workspace_bytes)) return sz_device_memory_mismatch_k;
+    if ((sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
+    return sz_success_k;
+}
+
+/** Zeroes everything a round reads before it writes: the found and exhausted words, the counters
+ *  and the boundaries. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_arena_clear_simt_(sz_substrings_engine_t const *engine, void *workspace,
+                                                               sz_size_t haystacks_count, sz_fill_simt_t fill,
+                                                               sz_stream_t stream) {
+    sz_substrings_arena_simt_t const arena = sz_substrings_arena_simt_(engine, haystacks_count, 0);
+    // The head only, so no round pays a memset proportional to a budget it did not spend.
+    return fill((sz_ptr_t)workspace + arena.found, arena.kept - arena.found, 0, stream);
+}
+
+/**
+ *  @brief Walks every chunk and settles the cover, leaving @p round holding what the verbs read.
+ *
+ *  Every size this needs is either fixed at construction or derived on the device from one the host
+ *  never sees, so the whole pass enqueues without a single join: the corpus total feeds a chunk
+ *  width the device computes, the chunk count is bounded by the engine's own budget, and the
+ *  emitted count reaches the later launches through the workspace, not through a copy back.
+ *
+ *  @param[in] wanted Whether the caller reads the matches, since an overlapping count answers from
+ *      the boundaries its sizing walk already scanned and never touches the match buffers at all,
+ *      nor does marking, under any policy.
+ *  @param[out] haystack_offsets Where the per-haystack boundaries land, or @c STRINGZILLA_NULL to
+ *      leave them in the workspace, as every verb but searching does.
+ *  @param[out] overflow The caller's overflow word, or @c STRINGZILLA_NULL for a verb with none.
+ *  @param[in] launch_scan Launches the scans, in the clusters the tier's @p entry_points name.
+ */
+STRINGZILLA_INLINE sz_status_t sz_substrings_walk_simt_(
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_substrings_matches_simt_t wanted,
+    sz_size_t *haystack_offsets, sz_size_t *overflow, void *workspace, sz_substrings_round_simt_t *round,
+    sz_substrings_entry_points_simt_t const *entry_points, sz_size_t multiprocessors, sz_size_t shared_ceiling,
+    sz_resident_blocks_simt_t resident_blocks, sz_fill_simt_t fill, sz_launch_simt_t launch,
+    sz_launch_simt_t launch_scan, sz_stream_t stream) {
+    sz_u32_t staged_rows = sz_substrings_walk_rows_simt_(engine, entry_points, shared_ceiling, resident_blocks);
+    sz_size_t const staged_bytes = (sz_size_t)staged_rows * engine->classes_count * sizeof(sz_u32_t);
+    sz_size_t boundaries = haystacks->count + 1;
+    sz_bool_t const marking = (sz_bool_t)(wanted == sz_substrings_matches_first_simt_k);
+    sz_bool_t const covering = (sz_bool_t)(engine->overlap_policy != sz_substrings_overlapping_k && !marking);
+    // A cover is decided between matches, so counting one costs what finding one costs; only an
+    // overlapping count can answer from the boundaries its sizing walk already scanned.
+    sz_bool_t emitting = (sz_bool_t)(covering || wanted == sz_substrings_matches_needed_simt_k);
+    void const *const walk = marking ? sz_substrings_mark_kernel_simt_(engine, entry_points)
+                                     : sz_substrings_walk_kernel_simt_(engine, emitting, entry_points);
+    sz_size_t matches_budget = engine->matches_budget;
+    sz_size_t longest = engine->max_source_match_bytes;
+    sz_substrings_overlap_policy_t overlap_policy = engine->overlap_policy;
+    sz_strings_view_t launched_haystacks = *haystacks;
+    sz_substrings_engine_t launched_engine = sz_substrings_engine_on_device_(engine);
+    void *arguments[10];
+    sz_status_t status;
+    sz_substrings_round_bind_simt_(engine, workspace, haystacks->count, round);
+    if (haystack_offsets) round->haystack_offsets = haystack_offsets;
+    status = sz_substrings_arena_clear_simt_(engine, workspace, haystacks->count, fill, stream);
+
+    // Round one: how many chunks each haystack owns, scanned into the range its chunks take.
+    if (status == sz_success_k) {
+        arguments[0] = &launched_engine, arguments[1] = &launched_haystacks, arguments[2] = &round->chunk_offsets;
+        status = sz_substrings_launch_simt_(entry_points->chunk_counts,
+                                            sz_substrings_grid_simt_(haystacks->count, multiprocessors), arguments, 0,
+                                            launch, stream);
+    }
+    if (status == sz_success_k)
+        status = sz_substrings_scan_simt_(round->chunk_offsets, boundaries, STRINGZILLA_NULL,
+                                          entry_points->scan_bounded, entry_points->cluster_blocks, round, launch_scan,
+                                          stream);
+
+    // Round two: the sizing walk, launched against the chunk budget, not a discovered count.
+    if (status == sz_success_k) {
+        arguments[0] = &launched_engine, arguments[1] = &staged_rows, arguments[2] = &launched_haystacks;
+        arguments[3] = &round->chunk_offsets, arguments[4] = &round->chunk_slots, arguments[5] = &round->slots_count;
+        arguments[6] = &round->kept, arguments[7] = &round->spills, arguments[8] = &round->spilled;
+        arguments[9] = &matches_budget;
+        status = sz_substrings_launch_simt_(
+            walk,
+            sz_substrings_grid_for_simt_(walk, staged_bytes, round->slots_count, multiprocessors, resident_blocks),
+            arguments, staged_bytes, launch, stream);
+    }
+    if (status == sz_success_k)
+        status = sz_substrings_launch_scan_sized_simt_(round->chunk_slots, round->slots_count,
+                                                       round->chunk_offsets + haystacks->count, round, matches_budget,
+                                                       emitting, overflow, entry_points, launch_scan, stream);
+
+    // Round three: the gather of the kept matches, the cover over them, and the per-haystack
+    // boundaries both feed. Each retires at its first instruction when the walk outran the budget.
+    if (status == sz_success_k && emitting) {
+        arguments[0] = &launched_engine, arguments[1] = &launched_haystacks, arguments[2] = &round->chunk_offsets;
+        arguments[3] = &round->exhausted, arguments[4] = &round->chunk_slots, arguments[5] = &round->slots_count;
+        arguments[6] = &round->kept, arguments[7] = &round->spills, arguments[8] = &round->spilled;
+        arguments[9] = &round->emitted;
+        status = sz_substrings_launch_simt_(entry_points->gather,
+                                            sz_substrings_grid_simt_(round->slots_count, multiprocessors), arguments, 0,
+                                            launch, stream);
+    }
+    if (status == sz_success_k && covering) {
+        sz_size_t *jumps = round->jumps, *doubled = round->doubled, reach;
+        // The link marks only each haystack's first kept match,
+        // and the doubling only what the chain reaches.
+        status = fill(round->keep_offsets, (matches_budget + 1) * sizeof(sz_size_t), 0, stream);
+        if (status == sz_success_k) {
+            arguments[0] = &round->emitted, arguments[1] = &round->found, arguments[2] = &round->exhausted;
+            arguments[3] = &longest, arguments[4] = &overlap_policy, arguments[5] = &jumps;
+            arguments[6] = &round->keep_offsets;
+            status = sz_substrings_launch_simt_(entry_points->link,
+                                                sz_substrings_grid_simt_(matches_budget, multiprocessors), arguments, 0,
+                                                launch, stream);
+        }
+        // A chain holds at most the budget's matches; each round multiplies how far a mark reaches.
+        for (reach = 1; status == sz_success_k && reach < matches_budget; reach *= sz_substrings_round_hops_simt_k) {
+            sz_size_t *const swapped = jumps;
+            arguments[0] = &round->found, arguments[1] = &round->exhausted, arguments[2] = &jumps;
+            arguments[3] = &doubled, arguments[4] = &round->keep_offsets;
+            status = sz_substrings_launch_simt_(entry_points->jumps_double,
+                                                sz_substrings_grid_simt_(matches_budget, multiprocessors), arguments, 0,
+                                                launch, stream);
+            jumps = doubled, doubled = swapped;
+        }
+        if (status == sz_success_k)
+            status = sz_substrings_scan_simt_(round->keep_offsets, matches_budget + 1, round->found,
+                                              entry_points->scan_bounded, entry_points->cluster_blocks, round,
+                                              launch_scan, stream);
+        if (status == sz_success_k) {
+            arguments[0] = &round->emitted, arguments[1] = &round->found, arguments[2] = &round->exhausted;
+            arguments[3] = &round->keep_offsets, arguments[4] = &round->reported;
+            status = sz_substrings_launch_simt_(entry_points->compact,
+                                                sz_substrings_grid_simt_(matches_budget, multiprocessors), arguments, 0,
+                                                launch, stream);
+        }
+    }
+    if (status == sz_success_k) {
+        sz_size_t *keep_offsets = covering ? round->keep_offsets : (sz_size_t *)STRINGZILLA_NULL;
+        arguments[0] = &round->chunk_offsets, arguments[1] = &round->chunk_slots, arguments[2] = &keep_offsets;
+        arguments[3] = &round->exhausted, arguments[4] = &round->haystack_offsets, arguments[5] = &boundaries;
+        status = sz_substrings_launch_simt_(entry_points->haystack_offsets,
+                                            sz_substrings_grid_simt_(boundaries, multiprocessors), arguments, 0, launch,
+                                            stream);
+    }
+    return status;
+}
+
+/** Whether every argument the device verbs read or write is one a kernel can address. */
+STRINGZILLA_INLINE sz_bool_t sz_substrings_resident_simt_(sz_substrings_engine_t const *engine,
+                                                          sz_strings_view_t const *haystacks,
+                                                          sz_memory_accessible_simt_t memory_accessible,
+                                                          sz_strings_accessible_simt_t strings_accessible) {
+    return (sz_bool_t)(memory_accessible(engine->tables.device, engine->tables.bytes) && strings_accessible(haystacks));
+}
+
+/** Compiles @p needles into the host block of @p engine for the tier whose @p entry_points its
+ *  rounds launch, sizing the chunks for the current device. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_engine_prepare_simt_(
+    sz_substrings_engine_t *engine, sz_strings_view_t const *needles, sz_case_sensitivity_t case_sensitivity,
+    sz_substrings_overlap_policy_t overlap_policy, sz_size_t hot_states, sz_size_t matches_budget,
+    sz_size_t haystacks_budget, sz_substrings_entry_points_simt_t const *entry_points, sz_allocator_t *allocator,
+    sz_size_t multiprocessors, sz_size_t shared_ceiling, sz_resident_blocks_simt_t resident_blocks,
+    sz_stream_t stream) {
+    sz_allocator_t host;
+    sz_size_t staged_bytes;
+    sz_status_t status;
+    if (!allocator) {
+        if ((status = sz_allocator_init_heap(&host)) != sz_success_k) return status;
+        allocator = &host;
+    }
+    if (!matches_budget) matches_budget = (sz_size_t)sz_substrings_gpu_matches_budget_default_k;
+    if (!haystacks_budget) haystacks_budget = (sz_size_t)sz_substrings_gpu_haystacks_budget_default_k;
+    status = sz_substrings_engine_compile_(needles, case_sensitivity, overlap_policy, hot_states, matches_budget,
+                                           entry_points->capability, allocator, stream, engine);
+    if (status != sz_success_k) return status;
+    staged_bytes = (sz_size_t)sz_substrings_walk_rows_simt_(engine, entry_points, shared_ceiling, resident_blocks) *
+                   engine->classes_count * sizeof(sz_u32_t);
+    // A chunk's width derives from the threads the walk keeps resident across the whole device.
+    engine->chunk_budget = multiprocessors *
+                           sz_substrings_resident_blocks_simt_(
+                               sz_substrings_walk_kernel_simt_(engine, sz_false_k, entry_points), staged_bytes,
+                               resident_blocks) *
+                           sz_substrings_threads_per_block_simt_k * sz_substrings_chunks_per_thread_simt_k;
+    engine->haystacks_budget = haystacks_budget;
+    return sz_success_k;
+}
+
+/** Writes what a verb over no haystacks owes the caller: a zero @p overflow, and the one
+ *  boundary of @p offsets when given. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_empty_simt_(sz_size_t *offsets, sz_size_t *overflow, sz_fill_simt_t fill,
+                                                         sz_stream_t stream) {
+    sz_status_t const status = offsets ? fill(offsets, sizeof(sz_size_t), 0, stream) : sz_success_k;
+    return status == sz_success_k ? fill(overflow, sizeof(sz_size_t), 0, stream) : status;
+}
+
+/*  Each verb's arguments, checked before any launch, with the @p overflow_count tally rows its
+ *  workspace holds. A round over no haystacks passes with only its outputs checked. */
+
+/** Checks the arguments of a round marking the haystacks that contain a match. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_contains_check_simt_(sz_substrings_engine_t const *engine,
+                                                                  sz_strings_view_t const *haystacks,
+                                                                  sz_u1x8_t const *contained, void *workspace,
+                                                                  sz_size_t workspace_bytes, sz_size_t overflow_count,
+                                                                  sz_memory_accessible_simt_t memory_accessible,
+                                                                  sz_strings_accessible_simt_t strings_accessible) {
+    if (!haystacks->count) return sz_success_k;
+    if (!sz_substrings_resident_simt_(engine, haystacks, memory_accessible, strings_accessible))
+        return sz_device_memory_mismatch_k;
+    if (!memory_accessible(contained, sz_size_divide_round_up(haystacks->count, 8))) return sz_device_memory_mismatch_k;
+    return sz_substrings_workspace_check_simt_(engine, haystacks->count, workspace, workspace_bytes, overflow_count,
+                                               memory_accessible);
+}
+
+/** Checks the arguments of a counting round, reporting the entries from one count to the next. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_counts_check_simt_(
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_size_t const *counts,
+    sz_size_t counts_stride, sz_size_t const *overflow, void *workspace, sz_size_t workspace_bytes,
+    sz_size_t overflow_count, sz_memory_accessible_simt_t memory_accessible,
+    sz_strings_accessible_simt_t strings_accessible, sz_size_t *counts_stride_entries) {
+    sz_status_t const strided = sz_substrings_stride_check_(counts_stride, sizeof(sz_size_t), counts_stride_entries);
+    if (strided != sz_success_k) return strided;
+    if (!overflow) return sz_unexpected_dimensions_k;
+    if (!memory_accessible(overflow, sizeof(sz_size_t))) return sz_device_memory_mismatch_k;
+    if (!haystacks->count) return sz_success_k;
+    sz_size_t const counts_entries = sz_size_saturating_add(
+        sz_size_saturating_mul(haystacks->count - 1, *counts_stride_entries), 1);
+    if (counts_entries > STRINGZILLA_SIZE_MAX / sizeof(sz_size_t)) return sz_unexpected_dimensions_k;
+    if (!sz_substrings_resident_simt_(engine, haystacks, memory_accessible, strings_accessible))
+        return sz_device_memory_mismatch_k;
+    if (!memory_accessible(counts, counts_entries * sizeof(sz_size_t))) return sz_device_memory_mismatch_k;
+    return sz_substrings_workspace_check_simt_(engine, haystacks->count, workspace, workspace_bytes, overflow_count,
+                                               memory_accessible);
+}
+
+/** Checks the arguments of a round storing the matches. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_search_check_simt_(
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_match_t const *matches,
+    sz_size_t matches_capacity, sz_size_t const *matches_offsets, sz_size_t const *overflow, void *workspace,
+    sz_size_t workspace_bytes, sz_size_t overflow_count, sz_memory_accessible_simt_t memory_accessible,
+    sz_strings_accessible_simt_t strings_accessible) {
+    if (!overflow) return sz_unexpected_dimensions_k;
+    if (!memory_accessible(overflow, sizeof(sz_size_t))) return sz_device_memory_mismatch_k;
+    if (!memory_accessible(matches_offsets,
+                           sz_size_saturating_mul(sz_size_saturating_add(haystacks->count, 1), sizeof(sz_size_t))))
+        return sz_device_memory_mismatch_k;
+    if (!haystacks->count) return sz_success_k;
+    if (!sz_substrings_resident_simt_(engine, haystacks, memory_accessible, strings_accessible))
+        return sz_device_memory_mismatch_k;
+    if (matches_capacity && !memory_accessible(matches, sz_size_saturating_mul(matches_capacity, sizeof(sz_match_t))))
+        return sz_device_memory_mismatch_k;
+    return sz_substrings_workspace_check_simt_(engine, haystacks->count, workspace, workspace_bytes, overflow_count,
+                                               memory_accessible);
+}
+
+/** Checks the arguments of a rewriting round. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_replace_check_simt_(
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_strings_view_t const *replacements,
+    sz_cptr_t target, sz_size_t target_capacity, sz_size_t const *offsets, sz_size_t const *overflow, void *workspace,
+    sz_size_t workspace_bytes, sz_size_t overflow_count, sz_memory_accessible_simt_t memory_accessible,
+    sz_strings_accessible_simt_t strings_accessible) {
+    // A substitution over matches that share bytes is no function, so there is no cover to apply.
+    if (engine->overlap_policy == sz_substrings_overlapping_k) return sz_status_unknown_k;
+    if (replacements->count != engine->needles_count) return sz_unexpected_dimensions_k;
+    if (!overflow) return sz_unexpected_dimensions_k;
+    if (!memory_accessible(overflow, sizeof(sz_size_t))) return sz_device_memory_mismatch_k;
+    if (!memory_accessible(offsets,
+                           sz_size_saturating_mul(sz_size_saturating_add(haystacks->count, 1), sizeof(sz_size_t))))
+        return sz_device_memory_mismatch_k;
+    if (!haystacks->count) return sz_success_k;
+    if (!sz_substrings_resident_simt_(engine, haystacks, memory_accessible, strings_accessible))
+        return sz_device_memory_mismatch_k;
+    if (!strings_accessible(replacements)) return sz_device_memory_mismatch_k;
+    if (target_capacity && !memory_accessible(target, target_capacity)) return sz_device_memory_mismatch_k;
+    return sz_substrings_workspace_check_simt_(engine, haystacks->count, workspace, workspace_bytes, overflow_count,
+                                               memory_accessible);
+}
+
+/** Checks the arguments of a scoring round, reporting the entries from one score to the next. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_check_simt_(
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_f32_t const *document_lengths,
+    sz_substrings_bm25_t const *parameters, sz_f32_t const *needle_weights, sz_f32_t const *scores,
+    sz_size_t scores_stride, void *workspace, sz_size_t workspace_bytes, sz_size_t overflow_count,
+    sz_memory_accessible_simt_t memory_accessible, sz_strings_accessible_simt_t strings_accessible,
+    sz_size_t *scores_stride_entries) {
+    sz_size_t const needles_count = engine->needles_count;
+    sz_status_t const status = sz_substrings_bm25_check(parameters, needle_weights);
+    if (status != sz_success_k) return status;
+    sz_status_t const strided = sz_substrings_stride_check_(scores_stride, sizeof(sz_f32_t), scores_stride_entries);
+    if (strided != sz_success_k) return strided;
+    if (!haystacks->count) return sz_success_k;
+    sz_size_t const scores_entries = sz_size_saturating_add(
+        sz_size_saturating_mul(haystacks->count - 1, *scores_stride_entries), 1);
+    if (scores_entries > STRINGZILLA_SIZE_MAX / sizeof(sz_f32_t)) return sz_unexpected_dimensions_k;
+    if (!sz_substrings_resident_simt_(engine, haystacks, memory_accessible, strings_accessible))
+        return sz_device_memory_mismatch_k;
+    if (!memory_accessible(scores, scores_entries * sizeof(sz_f32_t))) return sz_device_memory_mismatch_k;
+    if (needles_count && !memory_accessible(needle_weights, needles_count * sizeof(sz_f32_t)))
+        return sz_device_memory_mismatch_k;
+    if (document_lengths &&
+        !memory_accessible(document_lengths, sz_size_saturating_mul(haystacks->count, sizeof(sz_f32_t))))
+        return sz_device_memory_mismatch_k;
+    return sz_substrings_workspace_check_simt_(engine, haystacks->count, workspace, workspace_bytes, overflow_count,
+                                               memory_accessible);
+}
+
+/**
+ *  @brief Counts every needle of every haystack into the workspace's pairs table, walking the
+ *      chunks a counting round walks, then adds each pair's term into its haystack's sum.
+ *  @param[out] sums Each haystack's sum, in the round's chunk slots, which scoring leaves unused.
+ *  @param[out] overflowed Each haystack's flag, set where the table missed one of its pairs, in the
+ *      round's match boundaries, which scoring leaves unused as well.
+ */
+STRINGZILLA_INLINE sz_status_t sz_substrings_launch_bm25_pairs_simt_(
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_f32_t const *document_lengths,
+    sz_substrings_bm25_t const *parameters, sz_f32_t const *needle_weights, void *workspace, unsigned long long **sums,
+    sz_size_t **overflowed, sz_substrings_entry_points_simt_t const *entry_points, sz_size_t multiprocessors,
+    sz_size_t shared_ceiling, sz_resident_blocks_simt_t resident_blocks, sz_fill_simt_t fill, sz_launch_simt_t launch,
+    sz_launch_simt_t launch_scan, sz_stream_t stream) {
+    sz_substrings_arena_simt_t const arena = sz_substrings_arena_simt_(engine, haystacks->count, 0);
+    void const *const walk = sz_substrings_pairs_kernel_simt_(engine, entry_points);
+    sz_u32_t staged_rows = sz_substrings_staged_rows_simt_(engine, walk, 0, sz_substrings_stage_whole_simt_k,
+                                                           shared_ceiling, resident_blocks);
+    sz_size_t const staged_bytes = (sz_size_t)staged_rows * engine->classes_count * sizeof(sz_u32_t);
+    sz_size_t boundaries = haystacks->count + 1;
+    sz_substrings_engine_t launched_engine = sz_substrings_engine_on_device_(engine);
+    sz_strings_view_t launched_haystacks = *haystacks;
+    sz_substrings_bm25_t launched_parameters = *parameters;
+    sz_substrings_round_simt_t round;
+    sz_substrings_pairs_simt_t pairs;
+    void *arguments[6];
+    sz_status_t status;
+    sz_substrings_round_bind_simt_(engine, workspace, haystacks->count, &round);
+    pairs.keys = (sz_u64_t *)sz_advance_bytes_(workspace, arena.pairs);
+    pairs.counts = (sz_u32_t *)(pairs.keys + arena.pairs_capacity);
+    pairs.capacity = arena.pairs_capacity, pairs.needles_count = engine->needles_count;
+    pairs.overflowed = round.haystack_offsets;
+    *sums = (unsigned long long *)round.chunk_slots, *overflowed = round.haystack_offsets;
+    // Zeroes the flags and the sums with the rest of the round's head.
+    status = sz_substrings_arena_clear_simt_(engine, workspace, haystacks->count, fill, stream);
+    if (status == sz_success_k) {
+        arguments[0] = &launched_engine, arguments[1] = &launched_haystacks, arguments[2] = &round.chunk_offsets;
+        status = sz_substrings_launch_simt_(entry_points->chunk_counts,
+                                            sz_substrings_grid_simt_(haystacks->count, multiprocessors), arguments, 0,
+                                            launch, stream);
+    }
+    if (status == sz_success_k)
+        status = sz_substrings_scan_simt_(round.chunk_offsets, boundaries, STRINGZILLA_NULL, entry_points->scan_bounded,
+                                          entry_points->cluster_blocks, &round, launch_scan, stream);
+    if (status == sz_success_k) {
+        arguments[0] = &launched_engine, arguments[1] = &staged_rows, arguments[2] = &launched_haystacks;
+        arguments[3] = &round.chunk_offsets, arguments[4] = &pairs;
+        status = sz_substrings_launch_simt_(
+            walk, sz_substrings_grid_for_simt_(walk, staged_bytes, round.slots_count, multiprocessors, resident_blocks),
+            arguments, staged_bytes, launch, stream);
+    }
+    if (status == sz_success_k) {
+        arguments[0] = &pairs, arguments[1] = &launched_haystacks, arguments[2] = &document_lengths;
+        arguments[3] = &launched_parameters, arguments[4] = &needle_weights, arguments[5] = sums;
+        status = sz_substrings_launch_simt_(entry_points->bm25_pairs,
+                                            sz_substrings_grid_simt_(pairs.capacity, multiprocessors), arguments, 0,
+                                            launch, stream);
+    }
+    return status;
+}
+
+/** What a scoring round's own launch stages and how many of its blocks fit, resolved per round. */
+typedef struct sz_substrings_bm25_plan_simt_t {
+
+    /** Whether a block's own table holds the vocabulary, or hashes it and spills. */
+    sz_substrings_tally_layout_simt_t layout;
+
+    /** Words of the acceptance bitmap a block stages, all of them or none. */
+    sz_u32_t staged_accepts_words;
+
+    /** Hot rows a block stages. */
+    sz_u32_t staged_rows;
+
+    /** Dynamic shared memory a block takes: its table, the bitmap and the rows. */
+    sz_size_t shared_bytes;
+
+    /** Blocks the device keeps resident with that memory. */
+    sz_size_t resident;
+} sz_substrings_bm25_plan_simt_t;
+
+/** Plans the launch of @p kernel , a tier's scoring kernel, on the current device. */
+STRINGZILLA_INLINE sz_substrings_bm25_plan_simt_t sz_substrings_bm25_plan_simt_(
+    sz_substrings_engine_t const *engine, void const *kernel, sz_size_t multiprocessors, sz_size_t shared_ceiling,
+    sz_resident_blocks_simt_t resident_blocks) {
+    sz_substrings_bm25_plan_simt_t plan;
+    sz_size_t const table_slots = sz_substrings_tally_slots_for_simt_(engine->needles_count);
+    plan.layout = engine->needles_count <= sz_substrings_tally_slots_simt_k ? sz_substrings_tally_direct_simt_k
+                                                                            : sz_substrings_tally_hashed_simt_k;
+    sz_size_t const table_bytes = (plan.layout == sz_substrings_tally_hashed_simt_k ? 2 : 1) * table_slots *
+                                  sizeof(sz_u32_t);
+    sz_size_t const accepts_bytes = sz_substrings_accepts_words_simt_(engine) * sizeof(sz_u32_t);
+    sz_size_t reserved_bytes = table_bytes;
+    plan.staged_accepts_words = 0;
+    // Every step reads the acceptance bitmap, so it is staged unless that costs a block.
+    if (table_bytes + accepts_bytes <= shared_ceiling &&
+        sz_substrings_resident_blocks_simt_(kernel, table_bytes + accepts_bytes, resident_blocks) >=
+            sz_substrings_resident_blocks_simt_(kernel, table_bytes, resident_blocks))
+        plan.staged_accepts_words = (sz_u32_t)(accepts_bytes / sizeof(sz_u32_t)), reserved_bytes += accepts_bytes;
+    plan.staged_rows = sz_substrings_staged_rows_simt_(
+        engine, kernel, reserved_bytes, sz_substrings_stage_prefix_simt_k, shared_ceiling, resident_blocks);
+    plan.shared_bytes = reserved_bytes + (sz_size_t)plan.staged_rows * engine->classes_count * sizeof(sz_u32_t);
+    plan.resident = multiprocessors * sz_substrings_resident_blocks_simt_(kernel, plan.shared_bytes, resident_blocks);
+    return plan;
+}
+
+/** Launches @p kernel as @p plan sizes it over @p blocks blocks through @p launch , to score each
+ *  haystack from its sum in @p sums , walking the ones @p overflowed flags. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_launch_bm25_simt_(
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_f32_t const *document_lengths,
+    sz_substrings_bm25_t const *parameters, sz_f32_t const *needle_weights, sz_f32_t *scores,
+    sz_size_t scores_stride_entries, sz_u32_t *overflow_rows, unsigned long long *sums, sz_size_t *overflowed,
+    void const *kernel, sz_size_t blocks, sz_substrings_bm25_plan_simt_t plan, sz_launch_simt_t launch,
+    sz_stream_t stream) {
+    sz_substrings_engine_t engine_copy = sz_substrings_engine_on_device_(engine);
+    sz_strings_view_t haystacks_copy = *haystacks;
+    sz_substrings_bm25_t parameters_copy = *parameters;
+    void *arguments[12];
+    arguments[0] = &engine_copy, arguments[1] = &haystacks_copy, arguments[2] = &document_lengths;
+    arguments[3] = &parameters_copy, arguments[4] = &needle_weights, arguments[5] = &overflow_rows;
+    arguments[6] = &scores, arguments[7] = &scores_stride_entries, arguments[8] = &plan.staged_accepts_words;
+    arguments[9] = &plan.staged_rows, arguments[10] = &sums, arguments[11] = &overflowed;
+    return sz_substrings_launch_simt_(kernel, (unsigned)blocks, arguments, plan.shared_bytes, launch, stream);
+}
+
+#pragma endregion Launches
 
 #ifdef __cplusplus
 }

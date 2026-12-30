@@ -930,7 +930,7 @@ STRINGZILLA_DEVICE sz_regex_result_simt_t sz_regex_settle_simt_(sz_regex_round_s
 }
 
 /** Writes where haystack @p index begins among the kept matches: into the matches offsets of a
- *  find, or, for a count, as the total before it into the count of the haystack before it, which
+ *  search, or, for a count, as the total before it into the count of the haystack before it, which
  *  the counts kernels difference. */
 STRINGZILLA_DEVICE void sz_regex_boundary_store_simt_(sz_regex_round_simt_t const *round, sz_size_t index,
                                                       sz_size_t value) {

@@ -694,6 +694,85 @@ STRINGZILLA_DEVICE void sz_strings_normalize_simt_(sz_strings_view_t strings, sz
 
 #pragma endregion Kernels
 
+/*  What each vendor's host side takes from here, handing over its own runtime steps. */
+#pragma region Launches
+
+/** Whether the device reaches the tape @p strings views and @p order, for @p count strings. */
+STRINGZILLA_INLINE sz_status_t sz_strings_check_simt_(sz_strings_view_t const *strings, sz_size_t const *order,
+                                                      sz_size_t count, sz_memory_accessible_simt_t memory_accessible,
+                                                      sz_strings_accessible_simt_t strings_accessible) {
+    if (strings->layout == sz_strings_accessor_k) return sz_device_memory_mismatch_k;
+    if (count && (!strings_accessible(strings) ||
+                  (order && !memory_accessible(order, sz_size_saturating_mul(count, sizeof(sz_size_t))))))
+        return sz_device_memory_mismatch_k;
+    return sz_success_k;
+}
+
+/** Launches @p kernel over @p items, @p items_per_block to a block, capping the grid where the
+ *  kernel strides past it. */
+STRINGZILLA_INLINE sz_status_t sz_strings_launch_simt_(void const *kernel, sz_size_t items, sz_size_t items_per_block,
+                                                       void **arguments, sz_launch_simt_t launch, sz_stream_t stream) {
+    sz_size_t const blocks = sz_min_of_two(sz_size_divide_round_up(items, items_per_block),
+                                           (sz_size_t)sz_strings_blocks_max_simt_k);
+    return launch(kernel, dim3((unsigned)blocks), dim3(sz_strings_threads_simt_k), arguments, 0, stream);
+}
+
+/** The scratch bytes of a verb over @p count strings, or @c STRINGZILLA_SIZE_MAX past the address
+ *  space: their offsets, the first malformed position, the count that fits, and the block sums. */
+STRINGZILLA_INLINE sz_size_t sz_strings_workspace_bytes_simt_(sz_size_t count) {
+    if (count > STRINGZILLA_SIZE_MAX / (2 * sizeof(sz_u64_t))) return STRINGZILLA_SIZE_MAX;
+    return (count + 3 + sz_size_divide_round_up(count, (sz_size_t)sz_strings_threads_simt_k)) * sizeof(sz_u64_t);
+}
+
+/** Checks the output of a verb writing @p count strings into the caller's @p tape, as every backend
+ *  does, then @p workspace against the scratch, then that the device reaches the blocks of @p tape,
+ *  a non-null @p malformed_index, the scratch, and the strings through @p order unless @p in_place,
+ *  where they are @p tape. */
+STRINGZILLA_INLINE sz_status_t sz_strings_check_tape_simt_(sz_strings_view_t const *strings, sz_size_t const *order,
+                                                           sz_size_t count, sz_strings_span_t const *tape,
+                                                           sz_size_t const *malformed_index, void const *workspace,
+                                                           sz_size_t workspace_bytes, sz_bool_t in_place,
+                                                           sz_memory_accessible_simt_t memory_accessible,
+                                                           sz_strings_accessible_simt_t strings_accessible) {
+    sz_size_t const scratch_bytes = sz_strings_workspace_bytes_simt_(count);
+    sz_status_t const status = sz_strings_check_output_(strings, count, tape, workspace, in_place);
+    if (status != sz_success_k) return status;
+    if (!workspace || workspace_bytes < scratch_bytes) return sz_unexpected_dimensions_k;
+    if (!memory_accessible(sz_strings_offsets_block_(tape), sz_strings_offsets_bytes_(tape->layout, tape->count)) ||
+        (tape->payload_bytes && !memory_accessible(sz_strings_payload_(tape), tape->payload_bytes)) ||
+        (malformed_index && !memory_accessible(malformed_index, sizeof(sz_size_t))) ||
+        !memory_accessible(workspace, scratch_bytes))
+        return sz_device_memory_mismatch_k;
+    return in_place ? sz_success_k
+                    : sz_strings_check_simt_(strings, order, count, memory_accessible, strings_accessible);
+}
+
+/** Launches a vendor's @p kernel over @ref sz_strings_to_rows_simt_ on the caller's current device,
+ *  once the longest string's slot is cleared. */
+STRINGZILLA_INLINE sz_status_t sz_strings_to_rows_launch_simt_(
+    sz_strings_view_t const *strings, sz_size_t const *order, sz_size_t count, sz_strings_rows_t const *rows,
+    sz_size_t *longest, void const *kernel, sz_memory_accessible_simt_t memory_accessible,
+    sz_strings_accessible_simt_t strings_accessible, sz_fill_simt_t fill, sz_launch_simt_t launch, sz_stream_t stream) {
+    sz_strings_view_t launch_strings = *strings;
+    sz_strings_rows_t launch_rows = *rows;
+    sz_size_t launch_count = count;
+    void *arguments[] = {&launch_strings, &order, &launch_count, &launch_rows, &longest};
+    sz_status_t status = sz_strings_check_simt_(strings, order, count, memory_accessible, strings_accessible);
+    if (status != sz_success_k) return status;
+    if (count > 1 && rows->width && rows->stride > (STRINGZILLA_SIZE_MAX - rows->width) / (count - 1))
+        return sz_unexpected_dimensions_k;
+    if (!memory_accessible(longest, sizeof(sz_size_t)) ||
+        (count && rows->width && !memory_accessible(rows->data, (count - 1) * rows->stride + rows->width)))
+        return sz_device_memory_mismatch_k;
+    status = fill(longest, sizeof(sz_size_t), 0, stream);
+    if (status == sz_success_k && count)
+        status = sz_strings_launch_simt_(kernel, count, sz_strings_threads_simt_k / sz_strings_lanes_simt_k, arguments,
+                                         launch, stream);
+    return status;
+}
+
+#pragma endregion Launches
+
 #ifdef __cplusplus
 }
 #endif

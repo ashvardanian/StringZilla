@@ -21,7 +21,7 @@
 #if STRINGZILLA_ARCH_ROCM_
 #if STRINGZILLA_ARCH_ROCM_CDNA3_
 
-#include "stringzilla/levenshtein/rocm.cuh" // `sz_levenshtein_entry_points_rocm_t`
+#include "stringzilla/levenshtein/rocm.cuh" // `sz_levenshtein_engine_init_scoped_rocm_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -341,10 +341,10 @@ static __global__ void __launch_bounds__(sz_levenshtein_length_keys_simt_k)
     sz_levenshtein_length_counts_simt_(candidates, counts);
 }
 
-/** @ref sz_levenshtein_length_offsets_rocm_ in one block. */
+/** @ref sz_levenshtein_length_offsets_simt_ in one block. */
 static __global__ void __launch_bounds__(sz_levenshtein_length_keys_simt_k)
     sz_levenshtein_length_offsets_cdna3_kernel_(sz_size_t *counts) {
-    sz_levenshtein_length_offsets_rocm_(counts);
+    sz_levenshtein_length_offsets_simt_(counts, sz_block_scan_bounded_rocm_);
 }
 
 /** @ref sz_levenshtein_length_scatter_simt_. */
@@ -516,9 +516,9 @@ __launch_bounds__(sz_levenshtein_tiled_threads_max_rocm_k) void sz_levenshtein_t
                                      sz_levenshtein_publish_rocm_, sz_levenshtein_await_rocm_);
 }
 
-/** The CDNA3 tier's entry points: threaded rungs over the shared sweeps, and warped and tiled ones
+/** The CDNA3 tier's entry points: threaded rungs over the shared walks, and warped and tiled ones
  *  shifting through DPP. */
-static sz_levenshtein_entry_points_rocm_t const sz_levenshtein_entry_points_cdna3_ = {
+static sz_levenshtein_entry_points_simt_t const sz_levenshtein_entry_points_cdna3_ = {
     {
         (void const *)sz_levenshtein_distances_w1_cdna3_kernel_,
         (void const *)sz_levenshtein_distances_w2_cdna3_kernel_,

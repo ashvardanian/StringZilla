@@ -22,7 +22,7 @@
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_AMPERE_
 
-#include "stringzilla/substrings/cuda.cuh" // `sz_substrings_entry_points_cuda_t`
+#include "stringzilla/substrings/cuda.cuh" // `sz_substrings_engine_init_scoped_cuda_`
 #include "stringzilla/strings/ampere.cuh" // `sz_block_sum_ampere_`, `sz_block_sum_bounded_ampere_`
 
 #if defined(__cplusplus)
@@ -253,7 +253,7 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
 }
 
 /** The Ampere tier's entry points, totalling each scan's tiles with @c redux.sync . */
-static sz_substrings_entry_points_cuda_t const sz_substrings_entry_points_ampere_ = {
+static sz_substrings_entry_points_simt_t const sz_substrings_entry_points_ampere_ = {
     (void const *)sz_substrings_scan_ampere_kernel_,
     (void const *)sz_substrings_scan_bounded_ampere_kernel_,
     (void const *)sz_substrings_scan_sized_ampere_kernel_,
@@ -324,8 +324,8 @@ STRINGZILLA_API sz_status_t sz_substrings_search_ampere(sz_substrings_engine_t c
                                                         sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                         sz_stream_t stream) {
     if (engine->capability != sz_cap_ampere_k) return sz_device_code_mismatch_k;
-    return sz_substrings_find_scoped_cuda_(engine, haystacks, matches, matches_capacity, matches_offsets, overflow,
-                                           workspace, workspace_bytes, &sz_substrings_entry_points_ampere_, stream);
+    return sz_substrings_search_scoped_cuda_(engine, haystacks, matches, matches_capacity, matches_offsets, overflow,
+                                             workspace, workspace_bytes, &sz_substrings_entry_points_ampere_, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_substrings_replace_ampere(sz_substrings_engine_t const *engine,

@@ -21,7 +21,7 @@
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_AMPERE_
 
-#include "stringzilla/ngrams/cuda.cuh" // `sz_ngrams_sketch_threads_per_block_cuda_k`
+#include "stringzilla/ngrams/cuda.cuh" // `sz_ngrams_engine_init_scoped_cuda_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -53,7 +53,7 @@ static __global__ __launch_bounds__(
 }
 
 static __global__ __launch_bounds__(
-    sz_ngrams_sketch_threads_per_block_cuda_k) void sz_ngrams_sketches_ampere_kernel_( //
+    sz_ngrams_sketch_threads_per_block_simt_k) void sz_ngrams_sketches_ampere_kernel_( //
     sz_size_t const *widths, sz_size_t widths_count, sz_strings_view_t texts, sz_size_t slots, sz_u8_t *sketches,
     sz_size_t sketches_stride) {
     sz_ngrams_sketches_simt_(widths, widths_count, texts, slots, sketches, sketches_stride);

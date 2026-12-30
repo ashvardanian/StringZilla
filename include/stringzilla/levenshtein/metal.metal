@@ -1116,7 +1116,7 @@ kernel void sz_levenshtein_length_counts_metal_kernel_(
 }
 
 /** Turns @p counts into the first position of every key in one threadgroup, as
- *  @c sz_levenshtein_length_offsets_cuda_ scans them, a round being kept below 2^31 candidates. */
+ *  @c sz_levenshtein_length_offsets_simt_ scans them, a round being kept below 2^31 candidates. */
 kernel void sz_levenshtein_length_offsets_metal_kernel_(device uint *counts [[buffer(2)]],
                                                         uint lane [[thread_index_in_threadgroup]],
                                                         uint simdgroup [[simdgroup_index_in_threadgroup]],

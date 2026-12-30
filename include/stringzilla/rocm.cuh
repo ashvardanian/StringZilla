@@ -357,6 +357,16 @@ STRINGZILLA_INLINE sz_status_t sz_launch_rocm_(void const *kernel, dim3 grid, di
                : sz_device_code_mismatch_k;
 }
 
+/** Launches @p kernel like @ref sz_launch_rocm_, every block of @p grid resident at once, so blocks
+ *  may wait on one another. */
+STRINGZILLA_INLINE sz_status_t sz_launch_cooperative_rocm_(void const *kernel, dim3 grid, dim3 block, void **arguments,
+                                                           sz_size_t shared_bytes, sz_stream_t stream) {
+    hipStream_t const queue = sz_stream_queue_rocm_(stream);
+    return hipLaunchCooperativeKernel(kernel, grid, block, arguments, shared_bytes, queue) == hipSuccess
+               ? sz_success_k
+               : sz_device_code_mismatch_k;
+}
+
 /** Sets @p length bytes at device-reachable @p target to @p value, in order on @p stream. */
 STRINGZILLA_INLINE sz_status_t sz_fill_rocm_(void *target, sz_size_t length, sz_u8_t value, sz_stream_t stream) {
     return hipMemsetAsync(target, value, length, sz_stream_queue_rocm_(stream)) == hipSuccess

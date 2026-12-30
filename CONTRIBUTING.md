@@ -950,7 +950,7 @@ Only `include/stringzilla/` reads one, and there the compiler's own predefines d
 `c/stringzilla/` declares every vendor's producers and twins in every build, and `src/` never asks which vendors it holds: CMake compiles each vendor's unit, or its `src/missing/` stand-in answering `sz_missing_gpu_k`.
 A header that assumes a single vendor says so, as `include/stringzilla/types.cuh` does with `#if STRINGZILLA_ARCH_CUDA_ + STRINGZILLA_ARCH_ROCM_ > 1` and an `#error`.
 Only `c/stringzilla/types.h` tests `__CUDACC__`, `__HIPCC__`, `__HIP__` or `__HIP_DEVICE_COMPILE__`; every other file reads the switches it derives.
-A `simt.cuh` compiles with no vendor header in sight, so it includes no `cuda.cuh` or `rocm.cuh`, and shared code needing a vendor's rounding or barrier is a generator over `vendor` that each vendor's header expands.
+A `simt.cuh` compiles with no vendor header in sight, so it includes no `cuda.cuh` or `rocm.cuh`, and shared code needing a vendor's rounding or barrier receives that vendor's function as an argument, as `sz_levenshtein_walk_warp_simt_` does.
 Anything in a shared header whose meaning depends on the vendor takes internal linkage or the vendor's name, since the shards link into one binary, where two inline definitions of one name would silently merge into one.
 
 `STRINGZILLA_DEVICES=cuda:0,rocm:1` picks the devices to check by `backend:ordinal`, where the ordinal counts within its vendor.

@@ -22,7 +22,7 @@
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_BLACKWELL_
 
-#include "stringzilla/levenshtein/cuda.cuh" // `sz_levenshtein_entry_points_cuda_t`
+#include "stringzilla/levenshtein/cuda.cuh" // `sz_levenshtein_engine_init_scoped_cuda_`
 #include "stringzilla/strings/hopper.cuh" // `sz_mbarrier_expect_bytes_hopper_`, `sz_mbarrier_init_fence_hopper_` & kin
 
 #if defined(__cplusplus)
@@ -421,10 +421,10 @@ static __global__ void __launch_bounds__(sz_levenshtein_length_keys_simt_k)
     sz_levenshtein_length_counts_simt_(candidates, counts);
 }
 
-/** @ref sz_levenshtein_length_offsets_cuda_ in one block. */
+/** @ref sz_levenshtein_length_offsets_simt_ in one block. */
 static __global__ void __launch_bounds__(sz_levenshtein_length_keys_simt_k)
     sz_levenshtein_length_offsets_blackwell_kernel_(sz_size_t *counts) {
-    sz_levenshtein_length_offsets_cuda_(counts);
+    sz_levenshtein_length_offsets_simt_(counts, sz_block_scan_bounded_cuda_);
 }
 
 /** @ref sz_levenshtein_length_scatter_simt_. */
@@ -612,9 +612,9 @@ __launch_bounds__(sz_levenshtein_tiled_threads_per_block_cuda_k) void sz_levensh
                                      sz_shuffle_up_cuda_, sz_levenshtein_publish_cuda_, sz_levenshtein_await_cuda_);
 }
 
-/** The Blackwell tier's entry points: threaded rungs over the shared sweeps, warped ones whose
+/** The Blackwell tier's entry points: threaded rungs over the shared walks, warped ones whose
  *  blocks take over unstarted ones, and its own tiled one. */
-static sz_levenshtein_entry_points_cuda_t const sz_levenshtein_entry_points_blackwell_ = {
+static sz_levenshtein_entry_points_simt_t const sz_levenshtein_entry_points_blackwell_ = {
     {
         (void const *)sz_levenshtein_distances_w1_blackwell_kernel_,
         (void const *)sz_levenshtein_distances_w2_blackwell_kernel_,

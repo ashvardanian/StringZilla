@@ -22,7 +22,7 @@
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_AMPERE_
 
-#include "stringzilla/subdocuments/cuda.cuh" // `sz_subdocuments_entry_points_cuda_t`
+#include "stringzilla/subdocuments/cuda.cuh" // `sz_subdocuments_engine_init_scoped_cuda_`
 #include "stringzilla/strings/ampere.cuh"    // `sz_block_sum_ampere_`, `sz_u32_lanes_max_ampere_`
 
 #if defined(__cplusplus)
@@ -188,7 +188,7 @@ static __global__ void __launch_bounds__(sz_subdocuments_threads_per_block_simt_
 }
 
 /** The Ampere tier's entry points, its scans and depths reduced with @c redux.sync . */
-static sz_subdocuments_entry_points_cuda_t const sz_subdocuments_entry_points_ampere_ = {
+static sz_subdocuments_entry_points_simt_t const sz_subdocuments_entry_points_ampere_ = {
     (void const *)sz_subdocuments_scan_ampere_kernel_,
     (void const *)sz_subdocuments_large_drop_ampere_kernel_,
     (void const *)sz_subdocuments_walk_ampere_kernel_,
@@ -284,9 +284,9 @@ STRINGZILLA_API sz_status_t sz_subdocuments_search_ampere(sz_subdocuments_engine
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_subdocuments_find_scoped_cuda_(engine, documents, matches, matches_capacity, matches_offsets,
-                                               malformed_index, overflow, workspace, workspace_bytes,
-                                               &sz_subdocuments_entry_points_ampere_, stream);
+    status = sz_subdocuments_search_scoped_cuda_(engine, documents, matches, matches_capacity, matches_offsets,
+                                                 malformed_index, overflow, workspace, workspace_bytes,
+                                                 &sz_subdocuments_entry_points_ampere_, stream);
     sz_device_leave_cuda_(caller);
     return status;
 }
