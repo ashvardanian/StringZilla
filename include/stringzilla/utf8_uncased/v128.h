@@ -31,10 +31,7 @@ extern "C" {
  *  serial @ref sz_utf8_uncased_verify_match_. Alarmed chunks and the sub-window tail go to the
  *  serial danger-zone scanner. The fold math is the length-preserving subset of
  *  `utf8_uncased_fold/v128.h`; the cross-chunk predecessor and successor are read straight from the
- *  padded chunk buffer, so every byte folds with the same neighbours the whole-chunk vector would
- *  have seen. Matches the Ice Lake, NEON, and RVV SIMD backends exactly; those may differ from the
- *  serial folded-rune scanner on a few expanding-needle ties, a cross-backend property that is not
- *  specific to WebAssembly. */
+ *  padded chunk buffer, so every byte folds with its real neighbours. */
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("simd128"))), apply_to = function)
 #endif
@@ -67,9 +64,9 @@ STRINGZILLA_INLINE sz_u8_t const *sz_utf8_uncased_load_padded_u8x16_v128_(sz_cpt
 }
 
 /** C4/C5/C6 +1 parity delta for the continuation byte's low 6 bits, irregular flag kept. */
-STRINGZILLA_INLINE v128_t sz_utf8_uncased_latin_delta_v128_(v128_t source_u8x16, v128_t after_c4_u8x16,
-                                                            v128_t after_c5_u8x16, v128_t after_c6_u8x16,
-                                                            v128_t is_continuation_u8x16) {
+STRINGZILLA_INLINE v128_t sz_utf8_uncased_latin_delta_u8x16_v128_(v128_t source_u8x16, v128_t after_c4_u8x16,
+                                                                  v128_t after_c5_u8x16, v128_t after_c6_u8x16,
+                                                                  v128_t is_continuation_u8x16) {
     v128_t low6_u8x16 = wasm_v128_and(source_u8x16, wasm_i8x16_splat(0x3F));
     v128_t c4_u8x16 = sz_utf8_gather64_v128_(wasm_v128_load(&sz_utf8_fold_latin_c4_deltas_v128_[0]),
                                              wasm_v128_load(&sz_utf8_fold_latin_c4_deltas_v128_[16]),
@@ -90,26 +87,27 @@ STRINGZILLA_INLINE v128_t sz_utf8_uncased_latin_delta_v128_(v128_t source_u8x16,
     return wasm_v128_and(delta_u8x16, is_continuation_u8x16);
 }
 
-/** A 16-byte fold window: the chunk at <tt>text + pos</tt> plus its cross-boundary neighbours. */
+/** A 16-byte fold window: the chunk at <tt>text + position</tt> plus its cross-boundary neighbours. */
 typedef struct {
 
-    /** The 16 bytes at <tt>text + pos</tt>. */
+    /** The 16 bytes at <tt>text + position</tt>. */
     v128_t source_u8x16;
 
-    /** @c source_u8x16 slid up one lane, carrying the real predecessor byte, zero at <tt>pos == 0</tt>. */
+    /** @c source_u8x16 slid up one lane, with the real predecessor byte, or zero at the start. */
     v128_t previous_u8x16;
 
     /** @c source_u8x16 slid down one lane, carrying the real successor byte. */
     v128_t next_u8x16;
 } sz_utf8_uncased_window_v128_t;
 
-/** Loads the fold window at <tt>text + pos</tt>, reading one byte on each side for cross-window folds. */
+/** Loads the fold window at <tt>text + position</tt>, reading a byte on each side of it too. */
 STRINGZILLA_INLINE sz_utf8_uncased_window_v128_t sz_utf8_uncased_load_window_u8x16_v128_(sz_u8_t const *text,
-                                                                                         sz_size_t pos) {
+                                                                                         sz_size_t position) {
     sz_utf8_uncased_window_v128_t window;
-    window.source_u8x16 = wasm_v128_load(text + pos);
-    window.previous_u8x16 = sz_utf8_uncased_previous_u8x16_v128_(window.source_u8x16, pos > 0 ? text[pos - 1] : 0);
-    window.next_u8x16 = sz_utf8_slide1down_v128_(window.source_u8x16, text[pos + 16]);
+    window.source_u8x16 = wasm_v128_load(text + position);
+    window.previous_u8x16 = sz_utf8_uncased_previous_u8x16_v128_(window.source_u8x16,
+                                                                 position > 0 ? text[position - 1] : 0);
+    window.next_u8x16 = sz_utf8_slide1down_v128_(window.source_u8x16, text[position + 16]);
     return window;
 }
 
@@ -117,19 +115,20 @@ STRINGZILLA_INLINE sz_utf8_uncased_window_v128_t sz_utf8_uncased_load_window_u8x
 
 #pragma region Script Folds
 
-STRINGZILLA_OUTLINED void sz_utf8_uncased_search_ascii_fold_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
-                                                                        sz_u8_t *folded) {
-    for (sz_size_t pos = 0; pos < length; pos += 16) {
-        sz_size_t window = length - pos < 16 ? length - pos : 16;
-        sz_store_partial_v128_((sz_ptr_t)(folded + pos), sz_ascii_fold_v128_(wasm_v128_load(text + pos)), window);
+STRINGZILLA_INLINE void sz_utf8_uncased_search_ascii_fold_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
+                                                                      sz_u8_t *folded) {
+    for (sz_size_t position = 0; position < length; position += 16) {
+        sz_size_t window = length - position < 16 ? length - position : 16;
+        sz_store_partial_v128_((sz_ptr_t)(folded + position), sz_ascii_fold_v128_(wasm_v128_load(text + position)),
+                               window);
     }
 }
 
-STRINGZILLA_OUTLINED void sz_utf8_uncased_search_western_europe_fold_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
-                                                                                 sz_u8_t *folded) {
-    for (sz_size_t pos = 0; pos < length; pos += 16) {
-        sz_size_t window = length - pos < 16 ? length - pos : 16;
-        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, pos);
+STRINGZILLA_INLINE void sz_utf8_uncased_search_western_europe_fold_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
+                                                                               sz_u8_t *folded) {
+    for (sz_size_t position = 0; position < length; position += 16) {
+        sz_size_t window = length - position < 16 ? length - position : 16;
+        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, position);
         v128_t source_u8x16 = chunk.source_u8x16, previous_u8x16 = chunk.previous_u8x16, next_u8x16 = chunk.next_u8x16;
         v128_t after_c3_u8x16 = wasm_i8x16_eq(previous_u8x16, wasm_i8x16_splat((sz_i8_t)0xC3));
         v128_t folded_u8x16 = sz_ascii_fold_v128_(source_u8x16);
@@ -143,15 +142,15 @@ STRINGZILLA_OUTLINED void sz_utf8_uncased_search_western_europe_fold_u8x16_v128_
                                                    wasm_i8x16_eq(source_u8x16, wasm_i8x16_splat((sz_i8_t)0x9F)));
         folded_u8x16 = wasm_v128_bitselect(wasm_i8x16_splat('s'), folded_u8x16,
                                            wasm_v128_or(eszett_lead_u8x16, eszett_second_u8x16));
-        sz_store_partial_v128_((sz_ptr_t)(folded + pos), folded_u8x16, window);
+        sz_store_partial_v128_((sz_ptr_t)(folded + position), folded_u8x16, window);
     }
 }
 
-STRINGZILLA_OUTLINED void sz_utf8_uncased_search_central_europe_fold_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
-                                                                                 sz_u8_t *folded) {
-    for (sz_size_t pos = 0; pos < length; pos += 16) {
-        sz_size_t window = length - pos < 16 ? length - pos : 16;
-        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, pos);
+STRINGZILLA_INLINE void sz_utf8_uncased_search_central_europe_fold_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
+                                                                               sz_u8_t *folded) {
+    for (sz_size_t position = 0; position < length; position += 16) {
+        sz_size_t window = length - position < 16 ? length - position : 16;
+        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, position);
         v128_t source_u8x16 = chunk.source_u8x16, previous_u8x16 = chunk.previous_u8x16, next_u8x16 = chunk.next_u8x16;
         sz_unused_(next_u8x16);
         v128_t is_continuation_u8x16 = wasm_i8x16_eq(wasm_v128_and(source_u8x16, wasm_i8x16_splat((sz_i8_t)0xC0)),
@@ -164,20 +163,20 @@ STRINGZILLA_OUTLINED void sz_utf8_uncased_search_central_europe_fold_u8x16_v128_
         v128_t is_latin1_upper_u8x16 = wasm_v128_andnot(wasm_v128_and(after_c3_u8x16, latin1_range_u8x16),
                                                         wasm_i8x16_eq(source_u8x16, wasm_i8x16_splat((sz_i8_t)0x97)));
         folded_u8x16 = sz_utf8_masked_add_v128_(folded_u8x16, is_latin1_upper_u8x16, 0x20);
-        v128_t delta_u8x16 = sz_utf8_uncased_latin_delta_v128_(source_u8x16, after_c4_u8x16, after_c5_u8x16,
-                                                               wasm_i8x16_splat(0), is_continuation_u8x16);
+        v128_t delta_u8x16 = sz_utf8_uncased_latin_delta_u8x16_v128_(source_u8x16, after_c4_u8x16, after_c5_u8x16,
+                                                                     wasm_i8x16_splat(0), is_continuation_u8x16);
         folded_u8x16 = wasm_i8x16_add(folded_u8x16, wasm_v128_and(delta_u8x16, wasm_i8x16_splat(0x01)));
-        sz_store_partial_v128_((sz_ptr_t)(folded + pos), folded_u8x16, window);
+        sz_store_partial_v128_((sz_ptr_t)(folded + position), folded_u8x16, window);
     }
 }
 
-STRINGZILLA_OUTLINED void sz_utf8_uncased_search_cyrillic_fold_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
-                                                                           sz_u8_t *folded) {
+STRINGZILLA_INLINE void sz_utf8_uncased_search_cyrillic_fold_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
+                                                                         sz_u8_t *folded) {
     static sz_align_(16) sz_u8_t const offsets[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x20, 0xE0, 0, 0, 0, 0, 0};
     v128_t offsets_lut_u8x16 = wasm_v128_load(offsets);
-    for (sz_size_t pos = 0; pos < length; pos += 16) {
-        sz_size_t window = length - pos < 16 ? length - pos : 16;
-        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, pos);
+    for (sz_size_t position = 0; position < length; position += 16) {
+        sz_size_t window = length - position < 16 ? length - position : 16;
+        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, position);
         v128_t source_u8x16 = chunk.source_u8x16, previous_u8x16 = chunk.previous_u8x16, next_u8x16 = chunk.next_u8x16;
         v128_t after_d0_u8x16 = wasm_i8x16_eq(previous_u8x16, wasm_i8x16_splat((sz_i8_t)0xD0));
         v128_t is_d0_u8x16 = wasm_i8x16_eq(source_u8x16, wasm_i8x16_splat((sz_i8_t)0xD0));
@@ -189,27 +188,15 @@ STRINGZILLA_OUTLINED void sz_utf8_uncased_search_cyrillic_fold_u8x16_v128_(sz_u8
                                               wasm_v128_or(sz_utf8_in_range_v128_(next_u8x16, 0x80, 0x10),
                                                            sz_utf8_in_range_v128_(next_u8x16, 0xA0, 0x10)));
         folded_u8x16 = sz_utf8_masked_add_v128_(folded_u8x16, needs_d1_u8x16, 1);
-        sz_store_partial_v128_((sz_ptr_t)(folded + pos), folded_u8x16, window);
+        sz_store_partial_v128_((sz_ptr_t)(folded + position), folded_u8x16, window);
     }
 }
 
-STRINGZILLA_OUTLINED void sz_utf8_uncased_search_greek_fold_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
-                                                                        sz_u8_t *folded) {
-    // Greek monotonic second-byte deltas after a CE lead, indexed by `text & 0x3F`.
-    static sz_align_(16) sz_u8_t const ce_deltas[64] = {
-        0,    0,    0,    0,    0,    0,    0x26, 0,    0x25, 0x25, 0x25, 0,    0,    0,    0xFF, 0xFF, // CE 80-8F
-        0,    0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, // CE 90-9F
-        0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0,    0,    0,    0,    // CE A0-AF
-        0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0};   // CE B0-BF
-    // CE→CF (+1) lead-promotion flags for second-byte classes whose lowercase lands in the CF block.
-    static sz_align_(16) sz_u8_t const ce_promotes[64] = {
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, // CE 80-8F: 8C, 8E, 8F promote
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // CE 90-9F stay
-        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, // CE A0-AB promote
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-    for (sz_size_t pos = 0; pos < length; pos += 16) {
-        sz_size_t window = length - pos < 16 ? length - pos : 16;
-        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, pos);
+STRINGZILLA_INLINE void sz_utf8_uncased_search_greek_fold_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
+                                                                      sz_u8_t *folded) {
+    for (sz_size_t position = 0; position < length; position += 16) {
+        sz_size_t window = length - position < 16 ? length - position : 16;
+        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, position);
         v128_t source_u8x16 = chunk.source_u8x16, previous_u8x16 = chunk.previous_u8x16, next_u8x16 = chunk.next_u8x16;
         v128_t is_continuation_u8x16 = wasm_i8x16_eq(wasm_v128_and(source_u8x16, wasm_i8x16_splat((sz_i8_t)0xC0)),
                                                      wasm_i8x16_splat((sz_i8_t)0x80));
@@ -220,16 +207,11 @@ STRINGZILLA_OUTLINED void sz_utf8_uncased_search_greek_fold_u8x16_v128_(sz_u8_t 
         v128_t after_ce_cont_u8x16 = wasm_v128_and(after_ce_u8x16, is_continuation_u8x16);
         v128_t folded_u8x16 = sz_ascii_fold_v128_(source_u8x16);
 
-        v128_t deltas_lo_u8x16 = wasm_v128_load(&ce_deltas[0]);
-        v128_t deltas_1_u8x16 = wasm_v128_load(&ce_deltas[16]);
-        v128_t deltas_2_u8x16 = wasm_v128_load(&ce_deltas[32]);
-        v128_t deltas_3_u8x16 = wasm_v128_load(&ce_deltas[48]);
-        v128_t promo_lo_u8x16 = wasm_v128_load(&ce_promotes[0]);
-        v128_t promo_1_u8x16 = wasm_v128_load(&ce_promotes[16]);
-        v128_t promo_2_u8x16 = wasm_v128_load(&ce_promotes[32]);
-        v128_t promo_3_u8x16 = wasm_v128_load(&ce_promotes[48]);
         v128_t ce_delta_u8x16 = wasm_v128_and(
-            sz_utf8_gather64_v128_(deltas_lo_u8x16, deltas_1_u8x16, deltas_2_u8x16, deltas_3_u8x16,
+            sz_utf8_gather64_v128_(wasm_v128_load(&sz_utf8_uncased_greek_ce_deltas_lut_[0]),
+                                   wasm_v128_load(&sz_utf8_uncased_greek_ce_deltas_lut_[16]),
+                                   wasm_v128_load(&sz_utf8_uncased_greek_ce_deltas_lut_[32]),
+                                   wasm_v128_load(&sz_utf8_uncased_greek_ce_deltas_lut_[48]),
                                    wasm_v128_and(source_u8x16, wasm_i8x16_splat(0x3F))),
             after_ce_cont_u8x16);
         folded_u8x16 = wasm_i8x16_add(folded_u8x16, ce_delta_u8x16);
@@ -242,50 +224,54 @@ STRINGZILLA_OUTLINED void sz_utf8_uncased_search_greek_fold_u8x16_v128_(sz_u8_t 
         folded_u8x16 = wasm_v128_bitselect(wasm_i8x16_splat((sz_i8_t)0xBC), folded_u8x16, micro_second_u8x16);
 
         // Lead rewrites computed directly from the lead + its `next` byte (cross-window safe).
-        v128_t next_promote_u8x16 = sz_utf8_gather64_v128_(promo_lo_u8x16, promo_1_u8x16, promo_2_u8x16, promo_3_u8x16,
+        v128_t next_promote_u8x16 = sz_utf8_gather64_v128_(wasm_v128_load(&sz_utf8_uncased_greek_ce_promotes_lut_[0]),
+                                                           wasm_v128_load(&sz_utf8_uncased_greek_ce_promotes_lut_[16]),
+                                                           wasm_v128_load(&sz_utf8_uncased_greek_ce_promotes_lut_[32]),
+                                                           wasm_v128_load(&sz_utf8_uncased_greek_ce_promotes_lut_[48]),
                                                            wasm_v128_and(next_u8x16, wasm_i8x16_splat(0x3F)));
+        next_promote_u8x16 = wasm_v128_and(next_promote_u8x16, sz_utf8_in_range_v128_(next_u8x16, 0x80, 0x40));
         v128_t promote_lead_u8x16 = wasm_v128_and(is_ce_lead_u8x16,
                                                   wasm_i8x16_ne(next_promote_u8x16, wasm_i8x16_splat(0)));
         v128_t micro_lead_u8x16 = wasm_v128_and(wasm_i8x16_eq(source_u8x16, wasm_i8x16_splat((sz_i8_t)0xC2)),
                                                 wasm_i8x16_eq(next_u8x16, wasm_i8x16_splat((sz_i8_t)0xB5)));
         folded_u8x16 = sz_utf8_masked_add_v128_(folded_u8x16, promote_lead_u8x16, 0x01);
         folded_u8x16 = sz_utf8_masked_add_v128_(folded_u8x16, micro_lead_u8x16, 0x0C);
-        sz_store_partial_v128_((sz_ptr_t)(folded + pos), folded_u8x16, window);
+        sz_store_partial_v128_((sz_ptr_t)(folded + position), folded_u8x16, window);
     }
 }
 
-STRINGZILLA_OUTLINED void sz_utf8_uncased_search_armenian_fold_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
-                                                                           sz_u8_t *folded) {
-    for (sz_size_t pos = 0; pos < length; pos += 16) {
-        sz_size_t window = length - pos < 16 ? length - pos : 16;
-        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, pos);
+STRINGZILLA_INLINE void sz_utf8_uncased_search_armenian_fold_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
+                                                                         sz_u8_t *folded) {
+    for (sz_size_t position = 0; position < length; position += 16) {
+        sz_size_t window = length - position < 16 ? length - position : 16;
+        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, position);
         v128_t source_u8x16 = chunk.source_u8x16, previous_u8x16 = chunk.previous_u8x16, next_u8x16 = chunk.next_u8x16;
         v128_t is_d4_u8x16 = wasm_i8x16_eq(source_u8x16, wasm_i8x16_splat((sz_i8_t)0xD4));
         v128_t is_d5_u8x16 = wasm_i8x16_eq(source_u8x16, wasm_i8x16_splat((sz_i8_t)0xD5));
         v128_t after_d4_u8x16 = wasm_i8x16_eq(previous_u8x16, wasm_i8x16_splat((sz_i8_t)0xD4));
         v128_t after_d5_u8x16 = wasm_i8x16_eq(previous_u8x16, wasm_i8x16_splat((sz_i8_t)0xD5));
         v128_t folded_u8x16 = sz_ascii_fold_v128_(source_u8x16);
-        v128_t d4_second_u8x16 = wasm_v128_and(after_d4_u8x16,
-                                               wasm_u8x16_ge(source_u8x16, wasm_i8x16_splat((sz_i8_t)0xB1)));
+        v128_t d4_second_u8x16 = wasm_v128_and(after_d4_u8x16, sz_utf8_in_range_v128_(source_u8x16, 0xB1, 0x0F));
         v128_t d5_plus30_u8x16 = wasm_v128_and(after_d5_u8x16, sz_utf8_in_range_v128_(source_u8x16, 0x80, 0x10));
         v128_t d5_minus10_u8x16 = wasm_v128_and(after_d5_u8x16, sz_utf8_in_range_v128_(source_u8x16, 0x90, 0x07));
         folded_u8x16 = sz_utf8_masked_add_v128_(folded_u8x16, wasm_v128_or(d4_second_u8x16, d5_minus10_u8x16), 0xF0);
         folded_u8x16 = sz_utf8_masked_add_v128_(folded_u8x16, d5_plus30_u8x16, 0x30);
-        v128_t promotes_d4_u8x16 = wasm_v128_and(is_d4_u8x16,
-                                                 wasm_u8x16_ge(next_u8x16, wasm_i8x16_splat((sz_i8_t)0xB1)));
+        v128_t promotes_d4_u8x16 = wasm_v128_and(is_d4_u8x16, sz_utf8_in_range_v128_(next_u8x16, 0xB1, 0x0F));
         v128_t promotes_d5_u8x16 = wasm_v128_and(is_d5_u8x16, sz_utf8_in_range_v128_(next_u8x16, 0x90, 0x07));
         folded_u8x16 = sz_utf8_masked_add_v128_(folded_u8x16, wasm_v128_or(promotes_d4_u8x16, promotes_d5_u8x16), 0x01);
-        sz_store_partial_v128_((sz_ptr_t)(folded + pos), folded_u8x16, window);
+        sz_store_partial_v128_((sz_ptr_t)(folded + position), folded_u8x16, window);
     }
 }
 
-STRINGZILLA_OUTLINED void sz_utf8_uncased_search_vietnamese_fold_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
-                                                                             sz_u8_t *folded) {
-    for (sz_size_t pos = 0; pos < length; pos += 16) {
-        sz_size_t window = length - pos < 16 ? length - pos : 16;
-        v128_t source_u8x16 = wasm_v128_load(text + pos);
-        v128_t previous_u8x16 = sz_utf8_uncased_previous_u8x16_v128_(source_u8x16, pos > 0 ? text[pos - 1] : 0);
-        v128_t previous2_u8x16 = sz_utf8_uncased_previous_u8x16_v128_(previous_u8x16, pos > 1 ? text[pos - 2] : 0);
+STRINGZILLA_INLINE void sz_utf8_uncased_search_vietnamese_fold_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
+                                                                           sz_u8_t *folded) {
+    for (sz_size_t position = 0; position < length; position += 16) {
+        sz_size_t window = length - position < 16 ? length - position : 16;
+        v128_t source_u8x16 = wasm_v128_load(text + position);
+        v128_t previous_u8x16 = sz_utf8_uncased_previous_u8x16_v128_(source_u8x16,
+                                                                     position > 0 ? text[position - 1] : 0);
+        v128_t previous2_u8x16 = sz_utf8_uncased_previous_u8x16_v128_(previous_u8x16,
+                                                                      position > 1 ? text[position - 2] : 0);
         v128_t is_continuation_u8x16 = wasm_i8x16_eq(wasm_v128_and(source_u8x16, wasm_i8x16_splat((sz_i8_t)0xC0)),
                                                      wasm_i8x16_splat((sz_i8_t)0x80));
         v128_t after_c3_u8x16 = wasm_i8x16_eq(previous_u8x16, wasm_i8x16_splat((sz_i8_t)0xC3));
@@ -297,16 +283,20 @@ STRINGZILLA_OUTLINED void sz_utf8_uncased_search_vietnamese_fold_u8x16_v128_(sz_
         v128_t is_latin1_upper_u8x16 = wasm_v128_andnot(wasm_v128_and(after_c3_u8x16, latin1_range_u8x16),
                                                         wasm_i8x16_eq(source_u8x16, wasm_i8x16_splat((sz_i8_t)0x97)));
         folded_u8x16 = sz_utf8_masked_add_v128_(folded_u8x16, is_latin1_upper_u8x16, 0x20);
-        v128_t delta_u8x16 = sz_utf8_uncased_latin_delta_v128_(source_u8x16, after_c4_u8x16, after_c5_u8x16,
-                                                               after_c6_u8x16, is_continuation_u8x16);
+        v128_t delta_u8x16 = sz_utf8_uncased_latin_delta_u8x16_v128_(source_u8x16, after_c4_u8x16, after_c5_u8x16,
+                                                                     after_c6_u8x16, is_continuation_u8x16);
         folded_u8x16 = wasm_i8x16_add(folded_u8x16, wasm_v128_and(delta_u8x16, wasm_i8x16_splat(0x01)));
         v128_t after_e1_pair_u8x16 = wasm_v128_and(wasm_i8x16_eq(previous2_u8x16, wasm_i8x16_splat((sz_i8_t)0xE1)),
                                                    sz_utf8_in_range_v128_(previous_u8x16, 0xB8, 0x04));
         v128_t third_even_u8x16 = wasm_i8x16_eq(wasm_v128_and(source_u8x16, wasm_i8x16_splat(0x01)),
                                                 wasm_i8x16_splat(0));
-        folded_u8x16 = sz_utf8_masked_add_v128_(folded_u8x16, wasm_v128_and(after_e1_pair_u8x16, third_even_u8x16),
-                                                0x01);
-        sz_store_partial_v128_((sz_ptr_t)(folded + pos), folded_u8x16, window);
+        v128_t excluded_third_u8x16 = wasm_v128_and(wasm_i8x16_eq(previous_u8x16, wasm_i8x16_splat((sz_i8_t)0xBA)),
+                                                    sz_utf8_in_range_v128_(source_u8x16, 0x96, 0x0A));
+        v128_t fold_e1_u8x16 = wasm_v128_and(after_e1_pair_u8x16,
+                                             wasm_v128_and(third_even_u8x16, is_continuation_u8x16));
+        fold_e1_u8x16 = wasm_v128_andnot(fold_e1_u8x16, excluded_third_u8x16);
+        folded_u8x16 = sz_utf8_masked_add_v128_(folded_u8x16, fold_e1_u8x16, 0x01);
+        sz_store_partial_v128_((sz_ptr_t)(folded + position), folded_u8x16, window);
     }
 }
 
@@ -314,28 +304,18 @@ STRINGZILLA_OUTLINED void sz_utf8_uncased_search_vietnamese_fold_u8x16_v128_(sz_
 
 #pragma region Script Alarms
 
-/** Fold the first lead-danger from a window's 0/1 second-byte danger vector into <tt>*best</tt> (min). */
-STRINGZILLA_INLINE void sz_utf8_uncased_alarm_window_(v128_t danger_second_u8x16, sz_size_t pos, sz_size_t window,
-                                                      long *best) {
-    sz_u32_t bits = (sz_u32_t)wasm_i8x16_bitmask(wasm_i8x16_ne(danger_second_u8x16, wasm_i8x16_splat(0)));
-    if (window < 16) bits &= ((sz_u32_t)1 << window) - 1;
-    while (bits) {
-        sz_size_t g = pos + sz_u32_ctz(bits);
-        if (g >= 1) { // index-0 danger has its lead before the strip
-            long lead = (long)(g - 1);
-            if (*best < 0 || lead < *best) *best = lead;
-            return;
-        }
-        bits &= bits - 1;
-    }
+/** Keeps the dangers whose lead byte, one lane before, may hide the needle's folded window. */
+STRINGZILLA_INLINE v128_t sz_utf8_uncased_mask_relevant_u8x16_v128_(v128_t danger_u8x16, v128_t previous_u8x16,
+                                                                    v128_t relevant_leads_u8x16) {
+    v128_t nibbles_u8x16 = wasm_v128_and(previous_u8x16, wasm_i8x16_splat(0x0F));
+    return wasm_v128_and(danger_u8x16, wasm_i8x16_swizzle(relevant_leads_u8x16, nibbles_u8x16));
 }
 
-STRINGZILLA_OUTLINED long sz_utf8_uncased_search_western_europe_alarm_u8x16_v128_(sz_u8_t const *text,
-                                                                                  sz_size_t length) {
-    long best = -1;
-    for (sz_size_t pos = 0; pos < length; pos += 16) {
-        sz_size_t window = length - pos < 16 ? length - pos : 16;
-        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, pos);
+STRINGZILLA_INLINE int sz_utf8_uncased_search_western_europe_alarm_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
+                                                                               v128_t relevant_leads_u8x16) {
+    v128_t any_danger_u8x16 = wasm_i8x16_splat(0);
+    for (sz_size_t position = 0; position < length; position += 16) {
+        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, position);
         v128_t source_u8x16 = chunk.source_u8x16, previous_u8x16 = chunk.previous_u8x16, next_u8x16 = chunk.next_u8x16;
         v128_t after_c3_u8x16 = sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xC3);
         v128_t after_c5_u8x16 = sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xC5);
@@ -356,19 +336,19 @@ STRINGZILLA_OUTLINED long sz_utf8_uncased_search_western_europe_alarm_u8x16_v128
             danger_u8x16, wasm_v128_and(after_c5_u8x16, sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0xB8)));
         danger_u8x16 = wasm_v128_or(
             danger_u8x16, wasm_v128_and(after_c3_u8x16, sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0x9F)));
-        sz_utf8_uncased_alarm_window_(danger_u8x16, pos, window, &best);
-        if (best >= 0) break;
+        danger_u8x16 = sz_utf8_uncased_mask_relevant_u8x16_v128_(danger_u8x16, previous_u8x16, relevant_leads_u8x16);
+        any_danger_u8x16 = wasm_v128_or(any_danger_u8x16, danger_u8x16);
     }
-    return best;
+    return wasm_v128_any_true(any_danger_u8x16);
 }
 
-STRINGZILLA_OUTLINED long sz_utf8_uncased_search_central_europe_alarm_u8x16_v128_(sz_u8_t const *text,
-                                                                                  sz_size_t length) {
-    long best = -1;
-    for (sz_size_t pos = 0; pos < length; pos += 16) {
-        sz_size_t window = length - pos < 16 ? length - pos : 16;
-        v128_t source_u8x16 = wasm_v128_load(text + pos);
-        v128_t previous_u8x16 = sz_utf8_uncased_previous_u8x16_v128_(source_u8x16, pos > 0 ? text[pos - 1] : 0);
+STRINGZILLA_INLINE int sz_utf8_uncased_search_central_europe_alarm_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
+                                                                               v128_t relevant_leads_u8x16) {
+    v128_t any_danger_u8x16 = wasm_i8x16_splat(0);
+    for (sz_size_t position = 0; position < length; position += 16) {
+        v128_t source_u8x16 = wasm_v128_load(text + position);
+        v128_t previous_u8x16 = sz_utf8_uncased_previous_u8x16_v128_(source_u8x16,
+                                                                     position > 0 ? text[position - 1] : 0);
         v128_t after_c3_u8x16 = sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xC3);
         v128_t after_c4_u8x16 = sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xC4);
         v128_t after_c5_u8x16 = sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xC5);
@@ -387,40 +367,39 @@ STRINGZILLA_OUTLINED long sz_utf8_uncased_search_central_europe_alarm_u8x16_v128
         danger_u8x16 = wasm_v128_or(danger_u8x16,
                                     wasm_v128_and(sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0xAC),
                                                   sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xEF)));
-        sz_utf8_uncased_alarm_window_(danger_u8x16, pos, window, &best);
-        if (best >= 0) break;
+        danger_u8x16 = sz_utf8_uncased_mask_relevant_u8x16_v128_(danger_u8x16, previous_u8x16, relevant_leads_u8x16);
+        any_danger_u8x16 = wasm_v128_or(any_danger_u8x16, danger_u8x16);
     }
-    return best;
+    return wasm_v128_any_true(any_danger_u8x16);
 }
 
-STRINGZILLA_OUTLINED long sz_utf8_uncased_search_cyrillic_alarm_u8x16_v128_(sz_u8_t const *text, sz_size_t length) {
-    long best = -1;
-    for (sz_size_t pos = 0; pos < length; pos += 16) {
-        sz_size_t window = length - pos < 16 ? length - pos : 16;
-        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, pos);
+STRINGZILLA_INLINE int sz_utf8_uncased_search_cyrillic_alarm_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
+                                                                         v128_t relevant_leads_u8x16) {
+    v128_t any_danger_u8x16 = wasm_i8x16_splat(0);
+    for (sz_size_t position = 0; position < length; position += 16) {
+        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, position);
         v128_t source_u8x16 = chunk.source_u8x16, previous_u8x16 = chunk.previous_u8x16, next_u8x16 = chunk.next_u8x16;
         v128_t danger_u8x16 = wasm_v128_and(wasm_v128_and(sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0xB2),
                                                           sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xE1)),
                                             sz_utf8_uncased_in_range_u8x16_v128_(next_u8x16, 0x80, 0x09));
-        sz_utf8_uncased_alarm_window_(danger_u8x16, pos, window, &best);
-        if (best >= 0) break;
+        danger_u8x16 = sz_utf8_uncased_mask_relevant_u8x16_v128_(danger_u8x16, previous_u8x16, relevant_leads_u8x16);
+        any_danger_u8x16 = wasm_v128_or(any_danger_u8x16, danger_u8x16);
     }
-    return best;
+    return wasm_v128_any_true(any_danger_u8x16);
 }
 
-STRINGZILLA_OUTLINED long sz_utf8_uncased_search_greek_alarm_u8x16_v128_(sz_u8_t const *text, sz_size_t length) {
-    long best = -1, blanket = -1;
-    for (sz_size_t pos = 0; pos < length; pos += 16) {
-        sz_size_t window = length - pos < 16 ? length - pos : 16;
-        v128_t source_u8x16 = wasm_v128_load(text + pos);
-        v128_t previous_u8x16 = sz_utf8_uncased_previous_u8x16_v128_(source_u8x16, pos > 0 ? text[pos - 1] : 0);
+STRINGZILLA_INLINE int sz_utf8_uncased_search_greek_alarm_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
+                                                                      v128_t relevant_leads_u8x16) {
+    v128_t any_danger_u8x16 = wasm_i8x16_splat(0);
+    for (sz_size_t position = 0; position < length; position += 16) {
+        v128_t source_u8x16 = wasm_v128_load(text + position);
+        v128_t previous_u8x16 = sz_utf8_uncased_previous_u8x16_v128_(source_u8x16,
+                                                                     position > 0 ? text[position - 1] : 0);
         v128_t after_ce_u8x16 = sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xCE);
         v128_t after_cf_u8x16 = sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xCF);
-        v128_t second_90_b0_a2_u8x16 = wasm_v128_or(
-            wasm_v128_or(sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0x90),
-                         sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0xB0)),
-            sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0xA2));
-        v128_t danger_u8x16 = wasm_v128_and(after_ce_u8x16, second_90_b0_a2_u8x16);
+        v128_t second_90_b0_u8x16 = wasm_v128_or(sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0x90),
+                                                 sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0xB0));
+        v128_t danger_u8x16 = wasm_v128_and(after_ce_u8x16, second_90_b0_u8x16);
         v128_t second_9x_u8x16 = wasm_v128_or(wasm_v128_or(sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0x90),
                                                            sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0x91)),
                                               wasm_v128_or(sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0x95),
@@ -434,42 +413,38 @@ STRINGZILLA_OUTLINED long sz_utf8_uncased_search_greek_alarm_u8x16_v128_(sz_u8_t
         danger_u8x16 = wasm_v128_or(danger_u8x16,
                                     wasm_v128_and(sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0x84),
                                                   sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xE2)));
-        sz_utf8_uncased_alarm_window_(danger_u8x16, pos, window, &best);
-        if (blanket < 0) {
-            v128_t lead_blanket_u8x16 = wasm_v128_or(wasm_i8x16_eq(source_u8x16, wasm_i8x16_splat((sz_i8_t)0xE1)),
-                                                     wasm_i8x16_eq(source_u8x16, wasm_i8x16_splat((sz_i8_t)0xCD)));
-            int first = sz_utf8_first_set_v128_(lead_blanket_u8x16, window);
-            if (first >= 0) blanket = (long)(pos + (sz_size_t)first);
-        }
-        if (best >= 0 || blanket >= 0) break;
+        danger_u8x16 = wasm_v128_or(danger_u8x16,
+                                    wasm_v128_or(sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xE1),
+                                                 sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xCD)));
+        danger_u8x16 = sz_utf8_uncased_mask_relevant_u8x16_v128_(danger_u8x16, previous_u8x16, relevant_leads_u8x16);
+        any_danger_u8x16 = wasm_v128_or(any_danger_u8x16, danger_u8x16);
     }
-    if (best < 0) return blanket;
-    if (blanket < 0) return best;
-    return best < blanket ? best : blanket;
+    return wasm_v128_any_true(any_danger_u8x16);
 }
 
-STRINGZILLA_OUTLINED long sz_utf8_uncased_search_armenian_alarm_u8x16_v128_(sz_u8_t const *text, sz_size_t length) {
-    long best = -1;
-    for (sz_size_t pos = 0; pos < length; pos += 16) {
-        sz_size_t window = length - pos < 16 ? length - pos : 16;
-        v128_t source_u8x16 = wasm_v128_load(text + pos);
-        v128_t previous_u8x16 = sz_utf8_uncased_previous_u8x16_v128_(source_u8x16, pos > 0 ? text[pos - 1] : 0);
+STRINGZILLA_INLINE int sz_utf8_uncased_search_armenian_alarm_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
+                                                                         v128_t relevant_leads_u8x16) {
+    v128_t any_danger_u8x16 = wasm_i8x16_splat(0);
+    for (sz_size_t position = 0; position < length; position += 16) {
+        v128_t source_u8x16 = wasm_v128_load(text + position);
+        v128_t previous_u8x16 = sz_utf8_uncased_previous_u8x16_v128_(source_u8x16,
+                                                                     position > 0 ? text[position - 1] : 0);
         v128_t danger_u8x16 = wasm_v128_and(sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0x87),
                                             sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xD6));
         danger_u8x16 = wasm_v128_or(danger_u8x16,
                                     wasm_v128_and(sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0xAC),
                                                   sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xEF)));
-        sz_utf8_uncased_alarm_window_(danger_u8x16, pos, window, &best);
-        if (best >= 0) break;
+        danger_u8x16 = sz_utf8_uncased_mask_relevant_u8x16_v128_(danger_u8x16, previous_u8x16, relevant_leads_u8x16);
+        any_danger_u8x16 = wasm_v128_or(any_danger_u8x16, danger_u8x16);
     }
-    return best;
+    return wasm_v128_any_true(any_danger_u8x16);
 }
 
-STRINGZILLA_OUTLINED long sz_utf8_uncased_search_vietnamese_alarm_u8x16_v128_(sz_u8_t const *text, sz_size_t length) {
-    long best = -1;
-    for (sz_size_t pos = 0; pos < length; pos += 16) {
-        sz_size_t window = length - pos < 16 ? length - pos : 16;
-        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, pos);
+STRINGZILLA_INLINE int sz_utf8_uncased_search_vietnamese_alarm_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
+                                                                           v128_t relevant_leads_u8x16) {
+    v128_t any_danger_u8x16 = wasm_i8x16_splat(0);
+    for (sz_size_t position = 0; position < length; position += 16) {
+        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, position);
         v128_t source_u8x16 = chunk.source_u8x16, previous_u8x16 = chunk.previous_u8x16, next_u8x16 = chunk.next_u8x16;
         v128_t danger_u8x16 = wasm_v128_and(wasm_v128_and(sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0xBA),
                                                           sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xE1)),
@@ -486,27 +461,27 @@ STRINGZILLA_OUTLINED long sz_utf8_uncased_search_vietnamese_alarm_u8x16_v128_(sz
         danger_u8x16 = wasm_v128_or(danger_u8x16,
                                     wasm_v128_and(sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0x84),
                                                   sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xE2)));
-        v128_t is_cont_u8x16 = wasm_i8x16_eq(wasm_v128_and(source_u8x16, wasm_i8x16_splat((sz_i8_t)0xC0)),
-                                             wasm_i8x16_splat((sz_i8_t)0x80));
-        v128_t delta_u8x16 = sz_utf8_uncased_latin_delta_v128_(
+        v128_t is_continuation_u8x16 = wasm_i8x16_eq(wasm_v128_and(source_u8x16, wasm_i8x16_splat((sz_i8_t)0xC0)),
+                                                     wasm_i8x16_splat((sz_i8_t)0x80));
+        v128_t delta_u8x16 = sz_utf8_uncased_latin_delta_u8x16_v128_(
             source_u8x16, wasm_i8x16_eq(previous_u8x16, wasm_i8x16_splat((sz_i8_t)0xC4)),
             wasm_i8x16_eq(previous_u8x16, wasm_i8x16_splat((sz_i8_t)0xC5)),
-            wasm_i8x16_eq(previous_u8x16, wasm_i8x16_splat((sz_i8_t)0xC6)), is_cont_u8x16);
+            wasm_i8x16_eq(previous_u8x16, wasm_i8x16_splat((sz_i8_t)0xC6)), is_continuation_u8x16);
         v128_t irregular_u8x16 = wasm_v128_and(
             wasm_i8x16_eq(wasm_v128_and(delta_u8x16, wasm_i8x16_splat((sz_i8_t)0x80)), wasm_i8x16_splat((sz_i8_t)0x80)),
             wasm_i8x16_splat(1));
         danger_u8x16 = wasm_v128_or(danger_u8x16, irregular_u8x16);
-        sz_utf8_uncased_alarm_window_(danger_u8x16, pos, window, &best);
-        if (best >= 0) break;
+        danger_u8x16 = sz_utf8_uncased_mask_relevant_u8x16_v128_(danger_u8x16, previous_u8x16, relevant_leads_u8x16);
+        any_danger_u8x16 = wasm_v128_or(any_danger_u8x16, danger_u8x16);
     }
-    return best;
+    return wasm_v128_any_true(any_danger_u8x16);
 }
 
-STRINGZILLA_OUTLINED long sz_utf8_uncased_search_georgian_alarm_u8x16_v128_(sz_u8_t const *text, sz_size_t length) {
-    long best = -1;
-    for (sz_size_t pos = 0; pos < length; pos += 16) {
-        sz_size_t window = length - pos < 16 ? length - pos : 16;
-        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, pos);
+STRINGZILLA_INLINE int sz_utf8_uncased_search_georgian_alarm_u8x16_v128_(sz_u8_t const *text, sz_size_t length,
+                                                                         v128_t relevant_leads_u8x16) {
+    v128_t any_danger_u8x16 = wasm_i8x16_splat(0);
+    for (sz_size_t position = 0; position < length; position += 16) {
+        sz_utf8_uncased_window_v128_t chunk = sz_utf8_uncased_load_window_u8x16_v128_(text, position);
         v128_t source_u8x16 = chunk.source_u8x16, previous_u8x16 = chunk.previous_u8x16, next_u8x16 = chunk.next_u8x16;
         v128_t after_e1_u8x16 = sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xE1);
         v128_t danger_u8x16 = wasm_v128_and(sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0xB2), after_e1_u8x16);
@@ -517,18 +492,22 @@ STRINGZILLA_OUTLINED long sz_utf8_uncased_search_georgian_alarm_u8x16_v128_(sz_u
         danger_u8x16 = wasm_v128_or(danger_u8x16,
                                     wasm_v128_and(sz_utf8_uncased_equals_u8x16_v128_(source_u8x16, 0xB4),
                                                   sz_utf8_uncased_equals_u8x16_v128_(previous_u8x16, 0xE2)));
-        sz_utf8_uncased_alarm_window_(danger_u8x16, pos, window, &best);
-        if (best >= 0) break;
+        danger_u8x16 = sz_utf8_uncased_mask_relevant_u8x16_v128_(danger_u8x16, previous_u8x16, relevant_leads_u8x16);
+        any_danger_u8x16 = wasm_v128_or(any_danger_u8x16, danger_u8x16);
     }
-    return best;
+    return wasm_v128_any_true(any_danger_u8x16);
 }
 
 #pragma endregion Script Alarms
 
 #pragma region Scripted driver
 
+/** Folds one zero-padded chunk using script-specific rules. */
 typedef void (*sz_utf8_uncased_search_fold_v128_t_)(sz_u8_t const *text, sz_size_t length, sz_u8_t *folded);
-typedef long (*sz_utf8_uncased_search_alarm_v128_t_)(sz_u8_t const *text, sz_size_t length);
+
+/** Non-zero when the chunk holds "danger" characters that its fold misreads, with a lead among the
+ *  @c relevant_leads of the needle, as other dangers are harmless. */
+typedef int (*sz_utf8_uncased_search_alarm_v128_t_)(sz_u8_t const *text, sz_size_t length, v128_t relevant_leads_u8x16);
 
 STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_v128_(                           //
     sz_utf8_uncased_search_fold_v128_t_ fold, sz_utf8_uncased_search_alarm_v128_t_ alarm,     //
@@ -544,6 +523,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_v128_(             
     sz_u8_t const probe_second = needle_metadata->folded_slice[offset_second];
     sz_u8_t const probe_third = needle_metadata->folded_slice[offset_third];
     sz_u8_t const probe_last = needle_metadata->folded_slice[offset_last];
+    v128_t const relevant_leads_u8x16 = wasm_v128_load(needle_metadata->relevant_leads);
 
     sz_rune_t needle_first_safe_folded_rune = 0;
     if (alarm) sz_rune_decode_unchecked((sz_cptr_t)needle_metadata->folded_slice, &needle_first_safe_folded_rune);
@@ -565,15 +545,13 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_v128_(             
         sz_u8_t const *source = sz_utf8_uncased_load_padded_u8x16_v128_(haystack_ptr, chunk_size, source_buffer,
                                                                         chunk_capacity_k + fold_pad_k);
 
-        if (alarm) {
-            if (alarm(source, chunk_size) >= 0) {
-                sz_cptr_t match = sz_utf8_uncased_search_in_danger_zone_( //
-                    haystack, haystack_length, needle, needle_length, haystack_ptr, chunk_size,
-                    needle_first_safe_folded_rune, needle_metadata->offset_in_unfolded, match_length);
-                if (match) return match;
-                haystack_ptr += step;
-                continue;
-            }
+        if (alarm && alarm(source, chunk_size, relevant_leads_u8x16)) {
+            sz_cptr_t match = sz_utf8_uncased_search_in_danger_zone_( //
+                haystack, haystack_length, needle, needle_length, haystack_ptr, chunk_size,
+                needle_first_safe_folded_rune, needle_metadata->offset_in_unfolded, match_length);
+            if (match) return match;
+            haystack_ptr += step;
+            continue;
         }
 
         fold(source, chunk_size, folded_buffer);

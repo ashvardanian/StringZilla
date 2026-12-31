@@ -183,10 +183,19 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_3probe_haswell_( //
 typedef __m256i (*sz_utf8_uncased_search_fold_haswell_t_)(__m256i text_u8x32);
 
 /**
- *  @brief Flags positions of "danger" characters that fold to a different byte width.
- *  @param[in] load_mask Bitmask of the bytes loaded from the haystack, for tail-safe range checks.
+ *  @brief Flags the second bytes of "danger" characters that fold to a different byte width.
+ *  @param[in] relevant_leads_u8x32 The needle's @c relevant_leads in each 16-byte lane.
  */
-typedef sz_u32_t (*sz_utf8_uncased_search_alarm_haswell_t_)(__m256i text_u8x32, sz_u32_t load_mask);
+typedef sz_u32_t (*sz_utf8_uncased_search_alarm_haswell_t_)(__m256i text_u8x32, __m256i relevant_leads_u8x32);
+
+/** Keeps the flagged second bytes whose lead byte is relevant to the needle. */
+STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_mask_relevant_u8x32_haswell_(sz_u32_t danger_mask, __m256i text_u8x32,
+                                                                         __m256i relevant_leads_u8x32) {
+    if (!danger_mask) return 0;
+    __m256i const low_nibbles_u8x32 = _mm256_and_si256(text_u8x32, _mm256_set1_epi8(0x0F));
+    return danger_mask &
+           ((sz_u32_t)_mm256_movemask_epi8(_mm256_shuffle_epi8(relevant_leads_u8x32, low_nibbles_u8x32)) << 1);
+}
 
 /**
  *  @brief Shared scan loop behind all script-specific uncased searches.
@@ -244,6 +253,8 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_haswell_( //
     // Pre-load the first folded rune for danger zone matching
     sz_rune_t needle_first_safe_folded_rune = 0;
     if (alarm) sz_rune_decode_unchecked((sz_cptr_t)(needle_metadata->folded_slice), &needle_first_safe_folded_rune);
+    __m256i const relevant_leads_u8x32 = _mm256_broadcastsi128_si256(
+        _mm_lddqu_si128((__m128i const *)needle_metadata->relevant_leads));
 
     sz_cptr_t haystack_ptr = haystack;
     while (haystack_ptr < haystack_end) {
@@ -257,7 +268,6 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_haswell_( //
         // For tail chunks (valid_starts <= 2), step = 1 ensures progress.
         // Scripts without danger characters advance by the full window count.
         sz_size_t const step = !alarm ? valid_starts : valid_starts > 2 ? valid_starts - 2 : 1;
-        sz_u32_t const load_mask = sz_utf8_uncased_mask_until_haswell_(chunk_size);
         sz_u32_t const valid_mask = sz_utf8_uncased_mask_until_haswell_(valid_starts);
 
         __m256i text_u8x32 = available >= 32 ? _mm256_lddqu_si256((__m256i const *)haystack_ptr)
@@ -265,7 +275,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_haswell_( //
 
         // Check for anomalies (characters that fold to different byte widths)
         if (alarm) {
-            sz_u32_t danger_mask = alarm(text_u8x32, load_mask);
+            sz_u32_t danger_mask = alarm(text_u8x32, relevant_leads_u8x32);
             if (danger_mask) {
                 // The danger zone handler scans for the needle's first safe rune (at offset_in_unfolded).
                 // The whole chunk is scanned, not just `valid_starts` positions: an expanding danger
@@ -350,7 +360,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_haswell_( //
  *  excluding the caseless '×' C3 97), and 'ß' (U+00DF, C3 9F) → "ss" where both bytes of the
  *  pair become 's' so the folded image matches the needle's "ss".
  */
-STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_western_europe_fold_u8x32_haswell_(__m256i text_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_uncased_search_western_europe_fold_u8x32_haswell_(__m256i text_u8x32) {
     __m256i result_u8x32 = sz_utf8_uncased_search_ascii_fold_u8x32_haswell_(text_u8x32);
     __m256i previous_bytes_u8x32 = sz_utf8_uncased_previous_u8x32_haswell_(text_u8x32);
     __m256i is_after_c3_u8x32 = _mm256_cmpeq_epi8(previous_bytes_u8x32, _mm256_set1_epi8((char)0xC3));
@@ -394,10 +404,8 @@ STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_western_europe_fold_u8x32_ha
  *  Lake's k-masks, including the boundary behavior where a lead at lane 31 defers to the next
  *  chunk, which overlaps this one.
  */
-STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_western_europe_alarm_u8x32_haswell_(__m256i text_u8x32,
-                                                                                         sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_search_alarm_haswell_t_` signature
-
+STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_search_western_europe_alarm_u8x32_haswell_(__m256i text_u8x32,
+                                                                                       __m256i relevant_leads_u8x32) {
     // Lead bytes (5 CMPEQ + movemask)
     sz_u32_t is_e1_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xE1)));
     sz_u32_t is_e2_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xE2)));
@@ -425,12 +433,14 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_western_europe_alarm_u8x32_
     }
 
     // Danger mask construction (checking third bytes for E1 BA and E2 84 to avoid false positives)
-    return is_e1_ba_danger_mask |                                                // Capital Sharp S & co (E1 BA 96-9E)
-           ((is_e2_mask << 1) & is_84_mask & ((is_aa_mask | is_ab_mask) >> 1)) | // Kelvin/Angstrom (E2 84 AA/AB)
-           ((is_ef_mask << 1) & is_ac_mask) |                                    // Ligatures (EF AC xx)
-           ((is_c5_mask << 1) & is_bf_mask) |                                    // Long S (C5 BF)
-           ((is_c5_mask << 1) & is_b8_mask) |                                    // 'Ÿ' (C5 B8) → 'ÿ' (C3 BF)
-           ((is_c3_mask << 1) & is_9f_mask);                                     // Sharp S (C3 9F)
+    sz_u32_t danger_mask = is_e1_ba_danger_mask | // Capital Sharp S & co (E1 BA 96-9E)
+                           ((is_e2_mask << 1) & is_84_mask &
+                            ((is_aa_mask | is_ab_mask) >> 1)) | // Kelvin/Angstrom (E2 84 AA/AB)
+                           ((is_ef_mask << 1) & is_ac_mask) |   // Ligatures (EF AC xx)
+                           ((is_c5_mask << 1) & is_bf_mask) |   // Long S (C5 BF)
+                           ((is_c5_mask << 1) & is_b8_mask) |   // 'Ÿ' (C5 B8) → 'ÿ' (C3 BF)
+                           ((is_c3_mask << 1) & is_9f_mask);    // Sharp S (C3 9F)
+    return sz_utf8_uncased_mask_relevant_u8x32_haswell_(danger_mask, text_u8x32, relevant_leads_u8x32);
 }
 
 #pragma endregion Western European Uncased Find
@@ -450,10 +460,10 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_western_europe_alarm_u8x32_
  *  - C5 8A-B6 (U+014A-U+0176): uppercase = even ('Ŋ'-'Ŷ')
  *  - C5 B9-BD (U+0179-U+017D): uppercase = odd ('Ź','Ż','Ž')
  *
- *  In the C4 B9-BD sub-range, 'ĸ' (C4 B8) is caseless and 'Ŀ' (C4 BF) folds across leads to 'ŀ' (C5
- *  80), so it is routed through the alarm instead.
+ *  In between, 'ĸ' (C4 B8) is caseless, while 'İ' (C4 B0) grows to "i̇" and 'Ŀ' (C4 BF) folds
+ *  across leads to 'ŀ' (C5 80), so both are left to the alarm.
  */
-STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_central_europe_fold_u8x32_haswell_(__m256i text_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_uncased_search_central_europe_fold_u8x32_haswell_(__m256i text_u8x32) {
     __m256i result_u8x32 = sz_utf8_uncased_search_ascii_fold_u8x32_haswell_(text_u8x32);
     __m256i previous_bytes_u8x32 = sz_utf8_uncased_previous_u8x32_haswell_(text_u8x32);
     __m256i is_after_c3_u8x32 = _mm256_cmpeq_epi8(previous_bytes_u8x32, _mm256_set1_epi8((char)0xC3));
@@ -471,8 +481,9 @@ STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_central_europe_fold_u8x32_ha
     __m256i is_odd_u8x32 = _mm256_cmpeq_epi8(_mm256_and_si256(text_u8x32, _mm256_set1_epi8(0x01)),
                                              _mm256_set1_epi8(0x01));
     __m256i c4_ranges_u8x32 = _mm256_or_si256(
-        _mm256_andnot_si256(is_odd_u8x32,
-                            sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0x80, 0x38)), // C4 80-B7 even
+        _mm256_andnot_si256(
+            _mm256_or_si256(is_odd_u8x32, _mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xB0))),
+            sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0x80, 0x38)), // C4 80-B7 even, except B0
         _mm256_and_si256(is_odd_u8x32,
                          sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0xB9, 0x05))); // C4 B9-BD odd
     __m256i c5_ranges_u8x32 = _mm256_or_si256(
@@ -499,10 +510,8 @@ STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_central_europe_fold_u8x32_ha
  *  - C5 B8: 'Ÿ' (U+0178) → 'ÿ' (C3 BF), crosses lead bytes
  *  - EF AC 80-86: Latin ligatures 'ﬀ'-'ﬆ' → ASCII pairs/triples
  */
-STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_central_europe_alarm_u8x32_haswell_(__m256i text_u8x32,
-                                                                                         sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_search_alarm_haswell_t_` signature
-
+STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_search_central_europe_alarm_u8x32_haswell_(__m256i text_u8x32,
+                                                                                       __m256i relevant_leads_u8x32) {
     // Lead bytes (5 CMPEQ + movemask)
     sz_u32_t is_e2_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xE2)));
     sz_u32_t is_c3_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xC3)));
@@ -519,13 +528,14 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_central_europe_alarm_u8x32_
     sz_u32_t is_b8_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xB8)));
 
     // Danger mask construction
-    return ((is_e2_mask << 1) & is_84_mask) | // Kelvin (E2 84 AA)
-           ((is_c3_mask << 1) & is_9f_mask) | // Sharp S (C3 9F)
-           ((is_c4_mask << 1) & is_b0_mask) | // Dotted I (C4 B0)
-           ((is_c4_mask << 1) & is_bf_mask) | // 'Ŀ' (C4 BF) → 'ŀ' (C5 80), crosses lead bytes
-           ((is_c5_mask << 1) & is_bf_mask) | // Long S (C5 BF)
-           ((is_c5_mask << 1) & is_b8_mask) | // 'Ÿ' (C5 B8) → 'ÿ' (C3 BF)
-           ((is_ef_mask << 1) & is_ac_mask);  // Ligatures (EF AC xx)
+    sz_u32_t danger_mask = ((is_e2_mask << 1) & is_84_mask) | // Kelvin (E2 84 AA)
+                           ((is_c3_mask << 1) & is_9f_mask) | // Sharp S (C3 9F)
+                           ((is_c4_mask << 1) & is_b0_mask) | // Dotted I (C4 B0)
+                           ((is_c4_mask << 1) & is_bf_mask) | // 'Ŀ' (C4 BF) → 'ŀ' (C5 80), crosses lead bytes
+                           ((is_c5_mask << 1) & is_bf_mask) | // Long S (C5 BF)
+                           ((is_c5_mask << 1) & is_b8_mask) | // 'Ÿ' (C5 B8) → 'ÿ' (C3 BF)
+                           ((is_ef_mask << 1) & is_ac_mask);  // Ligatures (EF AC xx)
+    return sz_utf8_uncased_mask_relevant_u8x32_haswell_(danger_mask, text_u8x32, relevant_leads_u8x32);
 }
 
 #pragma endregion Central European Uncased Find
@@ -547,7 +557,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_central_europe_alarm_u8x32_
  *  both 128-bit lanes since @c VPSHUFB works per lane. Extended Cyrillic (D2/D3) needles are banned
  *  at classification time, so only the D0 continuations need any folding.
  */
-STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_cyrillic_fold_u8x32_haswell_(__m256i text_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_uncased_search_cyrillic_fold_u8x32_haswell_(__m256i text_u8x32) {
     __m256i result_u8x32 = sz_utf8_uncased_search_ascii_fold_u8x32_haswell_(text_u8x32);
     __m256i previous_bytes_u8x32 = sz_utf8_uncased_previous_u8x32_haswell_(text_u8x32);
     __m256i is_after_d0_u8x32 = _mm256_cmpeq_epi8(previous_bytes_u8x32, _mm256_set1_epi8((char)0xD0));
@@ -581,9 +591,8 @@ STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_cyrillic_fold_u8x32_haswell_
  *  through the serial danger-zone scanner. The E1 B2 pair is absent from nearly all real Cyrillic
  *  text, so the third-byte refinement hides behind a branch and the hot path is two compares.
  */
-STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_cyrillic_alarm_u8x32_haswell_(__m256i text_u8x32,
-                                                                                   sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_search_alarm_haswell_t_` signature
+STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_search_cyrillic_alarm_u8x32_haswell_(__m256i text_u8x32,
+                                                                                 __m256i relevant_leads_u8x32) {
     sz_u32_t is_e1_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xE1)));
     sz_u32_t is_b2_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xB2)));
     sz_u32_t danger_mask = (is_e1_mask << 1) & is_b2_mask;
@@ -592,7 +601,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_cyrillic_alarm_u8x32_haswel
             sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0x80, 0x09));
         danger_mask &= is_folding_third_mask >> 1;
     }
-    return danger_mask;
+    return sz_utf8_uncased_mask_relevant_u8x32_haswell_(danger_mask, text_u8x32, relevant_leads_u8x32);
 }
 
 #pragma endregion Cyrillic Uncased Find
@@ -610,19 +619,17 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_cyrillic_alarm_u8x32_haswel
  *  - D5 90-96: 'Ր'-'Ֆ' → D6 80-86 'ր'-'ֆ' (second −0x10, lead D5 → D6)
  *
  *  Both lead rewrites are a +1 increment (D4 → D5, D5 → D6), so the second-byte flags propagate one
- *  lane back through @c next and join the single merged offset add - all rule masks flag disjoint
- *  byte positions. The D4 range checks only the lower bound, mirroring the Ice Lake reference:
- *  valid continuation bytes never exceed BF.
+ *  lane back through @c next and join the single merged offset add, as all rule masks are disjoint.
  */
-STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_armenian_fold_u8x32_haswell_(__m256i text_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_uncased_search_armenian_fold_u8x32_haswell_(__m256i text_u8x32) {
     __m256i result_u8x32 = sz_utf8_uncased_search_ascii_fold_u8x32_haswell_(text_u8x32);
     __m256i previous_bytes_u8x32 = sz_utf8_uncased_previous_u8x32_haswell_(text_u8x32);
     __m256i is_after_d4_u8x32 = _mm256_cmpeq_epi8(previous_bytes_u8x32, _mm256_set1_epi8((char)0xD4));
     __m256i is_after_d5_u8x32 = _mm256_cmpeq_epi8(previous_bytes_u8x32, _mm256_set1_epi8((char)0xD5));
 
-    // Second-byte classes; the [B1, FF] range realizes the unbounded `≥ B1` check
+    // Second-byte classes
     __m256i is_d4_upper_u8x32 = _mm256_and_si256(is_after_d4_u8x32, //
-                                                 sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0xB1, 0x4F));
+                                                 sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0xB1, 0x0F));
     __m256i is_d5_low_u8x32 = _mm256_and_si256(is_after_d5_u8x32, //
                                                sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0x80, 0x10));
     __m256i is_d5_high_u8x32 = _mm256_and_si256(is_after_d5_u8x32, //
@@ -650,10 +657,8 @@ STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_armenian_fold_u8x32_haswell_
  *  reference: the only EF AC neighbors are the Latin/Hebrew presentation forms, which
  *  never appear inside Armenian haystacks, so the coarser test costs nothing in practice.
  */
-STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_armenian_alarm_u8x32_haswell_(__m256i text_u8x32,
-                                                                                   sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_search_alarm_haswell_t_` signature
-
+STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_search_armenian_alarm_u8x32_haswell_(__m256i text_u8x32,
+                                                                                 __m256i relevant_leads_u8x32) {
     // Lead bytes (2 CMPEQ + movemask)
     sz_u32_t is_d6_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xD6)));
     sz_u32_t is_ef_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xEF)));
@@ -663,8 +668,9 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_armenian_alarm_u8x32_haswel
     sz_u32_t is_ac_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xAC)));
 
     // Danger mask construction
-    return ((is_d6_mask << 1) & is_87_mask) | // Ech-Yiwn (D6 87)
-           ((is_ef_mask << 1) & is_ac_mask);  // Ligatures (EF AC xx)
+    sz_u32_t danger_mask = ((is_d6_mask << 1) & is_87_mask) | // Ech-Yiwn (D6 87)
+                           ((is_ef_mask << 1) & is_ac_mask);  // Ligatures (EF AC xx)
+    return sz_utf8_uncased_mask_relevant_u8x32_haswell_(danger_mask, text_u8x32, relevant_leads_u8x32);
 }
 
 #pragma endregion Armenian Uncased Find
@@ -678,7 +684,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_armenian_alarm_u8x32_haswel
  *  Monotonic Greek folds entirely on the byte after a CE/CF/C2 lead:
  *
  *  - CE 91-9F: 'Α'-'Ο' → CE B1-BF 'α'-'ο' (second +0x20)
- *  - CE A0-A9: 'Π'-'Ω' → CF 80-89 'π'-'ω' (second −0x20, lead CE → CF)
+ *  - CE A0-A9: 'Π'-'Ω' → CF 80-89 'π'-'ω' (second −0x20, lead CE → CF), except the unassigned CE A2
  *  - CE 86: 'Ά' → CE AC 'ά' (second +0x26)
  *  - CE 88-8A: 'Έ'-'Ί' → CE AD-AF 'έ'-'ί' (second +0x25)
  *  - CE 8C: 'Ό' → CF 8C 'ό' (lead change only)
@@ -692,7 +698,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_armenian_alarm_u8x32_haswel
  *  propagated back from the second-byte flags through @c next like the Eszett rewrite in the
  *  Western European fold.
  */
-STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_greek_fold_u8x32_haswell_(__m256i text_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_uncased_search_greek_fold_u8x32_haswell_(__m256i text_u8x32) {
     __m256i result_u8x32 = sz_utf8_uncased_search_ascii_fold_u8x32_haswell_(text_u8x32);
     __m256i previous_bytes_u8x32 = sz_utf8_uncased_previous_u8x32_haswell_(text_u8x32);
     __m256i is_after_ce_u8x32 = _mm256_cmpeq_epi8(previous_bytes_u8x32, _mm256_set1_epi8((char)0xCE));
@@ -702,8 +708,9 @@ STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_greek_fold_u8x32_haswell_(__
     // Second-byte classes after a CE lead
     __m256i is_basic1_u8x32 = _mm256_and_si256(is_after_ce_u8x32, //
                                                sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0x91, 0x0F));
-    __m256i is_basic2_u8x32 = _mm256_and_si256(is_after_ce_u8x32, //
-                                               sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0xA0, 0x0A));
+    __m256i is_basic2_u8x32 = _mm256_and_si256(
+        is_after_ce_u8x32, _mm256_or_si256(sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0xA0, 0x02),
+                                           sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0xA3, 0x07)));
     __m256i is_86_u8x32 = _mm256_and_si256(is_after_ce_u8x32, //
                                            _mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0x86)));
     __m256i is_88_8a_u8x32 = _mm256_and_si256(is_after_ce_u8x32, //
@@ -756,10 +763,8 @@ STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_greek_fold_u8x32_haswell_(__
  *  never fire - but when they do, the driver's step−2 retreat keeps a 3-byte danger
  *  sequence straddling the chunk edge fully visible in the next chunk.
  */
-STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_greek_alarm_u8x32_haswell_(__m256i text_u8x32,
-                                                                                sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_search_alarm_haswell_t_` signature
-
+STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_search_greek_alarm_u8x32_haswell_(__m256i text_u8x32,
+                                                                              __m256i relevant_leads_u8x32) {
     // Lead bytes (5 CMPEQ + movemask)
     sz_u32_t is_ce_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xCE)));
     sz_u32_t is_cf_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xCF)));
@@ -781,10 +786,11 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_greek_alarm_u8x32_haswell_(
     sz_u32_t is_84_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0x84)));
 
     // Danger mask construction
-    return ((is_ce_mask << 1) & (is_90_mask | is_b0_mask)) | // 'ΐ', 'ΰ' (CE 90 / CE B0)
-           ((is_cf_mask << 1) & (is_9x_mask | is_bx_mask)) | // Greek symbols (CF 9x / CF Bx)
-           ((is_e2_mask << 1) & is_84_mask) |                // Ohm sign (E2 84 A6)
-           is_e1_mask | is_cd_mask;                          // Blanket polytonic & archaic leads
+    sz_u32_t danger_mask = ((is_ce_mask << 1) & (is_90_mask | is_b0_mask)) | // 'ΐ', 'ΰ' (CE 90 / CE B0)
+                           ((is_cf_mask << 1) & (is_9x_mask | is_bx_mask)) | // Greek symbols (CF 9x / CF Bx)
+                           ((is_e2_mask << 1) & is_84_mask) |                // Ohm sign (E2 84 A6)
+                           ((is_e1_mask | is_cd_mask) << 1);                 // Blanket polytonic & archaic leads
+    return sz_utf8_uncased_mask_relevant_u8x32_haswell_(danger_mask, text_u8x32, relevant_leads_u8x32);
 }
 
 #pragma endregion Greek Uncased Find
@@ -810,7 +816,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_greek_alarm_u8x32_haswell_(
  *  The third-byte rule needs the byte two lanes back, so a second @c previous pass
  *  materializes it; all rule masks flag disjoint positions and merge into one offset add.
  */
-STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_vietnamese_fold_u8x32_haswell_(__m256i text_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_uncased_search_vietnamese_fold_u8x32_haswell_(__m256i text_u8x32) {
     __m256i result_u8x32 = sz_utf8_uncased_search_ascii_fold_u8x32_haswell_(text_u8x32);
     __m256i previous_bytes_u8x32 = sz_utf8_uncased_previous_u8x32_haswell_(text_u8x32);
     __m256i previous2_bytes_u8x32 = sz_utf8_uncased_previous_u8x32_haswell_(previous_bytes_u8x32);
@@ -825,12 +831,14 @@ STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_vietnamese_fold_u8x32_haswel
                                                sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0x80, 0x1F)));
 
     // 2. Latin Extended-A: +1 on even seconds, except the inverted sub-ranges C4 B9-BE and
-    //    C5 00-88 (the unsigned `≤ 88` bound mirrors the Ice Lake reference) which fold odd
+    //    C5 80-88 which fold odd, and 'İ' (C4 B0) which grows to "i̇"
     __m256i is_odd_u8x32 = _mm256_cmpeq_epi8(_mm256_and_si256(text_u8x32, _mm256_set1_epi8(0x01)),
                                              _mm256_set1_epi8(0x01));
     __m256i is_inverted_u8x32 = _mm256_or_si256(
-        _mm256_and_si256(is_after_c4_u8x32, sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0xB9, 0x06)),
-        _mm256_and_si256(is_after_c5_u8x32, sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0x00, 0x89)));
+        _mm256_and_si256(is_after_c4_u8x32,
+                         _mm256_or_si256(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xB0)),
+                                         sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0xB9, 0x06))),
+        _mm256_and_si256(is_after_c5_u8x32, sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0x80, 0x09)));
     __m256i is_extended_even_u8x32 = _mm256_andnot_si256(
         is_odd_u8x32, _mm256_andnot_si256(is_inverted_u8x32, _mm256_or_si256(is_after_c4_u8x32, is_after_c5_u8x32)));
     __m256i fold_extended_u8x32 = _mm256_or_si256(is_extended_even_u8x32,
@@ -853,8 +861,10 @@ STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_vietnamese_fold_u8x32_haswel
                                                 _mm256_andnot_si256(is_excluded_third_u8x32, is_after_e1_pair_u8x32));
 
     // Disjoint positions merge into one offset vector and a single add
-    __m256i is_plus_one_u8x32 = _mm256_or_si256(fold_extended_u8x32,
-                                                _mm256_or_si256(is_c6_target_u8x32, fold_e1_u8x32));
+    __m256i is_continuation_u8x32 = _mm256_cmpgt_epi8(_mm256_set1_epi8((char)0xC0), text_u8x32);
+    __m256i is_plus_one_u8x32 = _mm256_and_si256(
+        is_continuation_u8x32,
+        _mm256_or_si256(fold_extended_u8x32, _mm256_or_si256(is_c6_target_u8x32, fold_e1_u8x32)));
     __m256i offsets_u8x32 = _mm256_or_si256(_mm256_and_si256(is_c3_target_u8x32, _mm256_set1_epi8(0x20)),
                                             _mm256_and_si256(is_plus_one_u8x32, _mm256_set1_epi8(0x01)));
     return _mm256_add_epi8(result_u8x32, offsets_u8x32);
@@ -874,16 +884,9 @@ STRINGZILLA_OUTLINED __m256i sz_utf8_uncased_search_vietnamese_fold_u8x32_haswel
  *  The E1 BA third-byte qualification matters because the rest of E1 BA covers Vietnamese letters
  *  that fold in place - flagging them blanket-style would send dense Vietnamese text into the
  *  serial danger-zone scanner on every chunk.
- *
- *  Ice Lake qualifies the third-byte range compare with the load mask; here the driver's padded
- *  loads already zero every absent byte, and zero never lands inside [96, 9F], so the unqualified
- *  compare is exactly as safe-negative on tail chunks. Unlike the other alarms, the result is
- *  shifted back to the sequence-start positions, mirroring the Ice Lake reference bit-for-bit.
  */
-STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_vietnamese_alarm_u8x32_haswell_(__m256i text_u8x32,
-                                                                                     sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Padded loads zero absent bytes, so range compares are safe-negative
-
+STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_search_vietnamese_alarm_u8x32_haswell_(__m256i text_u8x32,
+                                                                                   __m256i relevant_leads_u8x32) {
     // Lead bytes (5 CMPEQ + movemask)
     sz_u32_t is_e1_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xE1)));
     sz_u32_t is_c3_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xC3)));
@@ -898,9 +901,9 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_vietnamese_alarm_u8x32_hasw
     // E1 BA pairs refine on the expanding 96-9F third byte
     sz_u32_t is_ba_second_mask = (is_e1_mask << 1) & (sz_u32_t)_mm256_movemask_epi8(
                                                          _mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xBA)));
-    sz_u32_t is_bad_third_mask = (is_ba_second_mask << 1) &
-                                 (sz_u32_t)_mm256_movemask_epi8(
-                                     sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0x96, 0x0A));
+    sz_u32_t is_expanding_mask =
+        is_ba_second_mask &
+        ((sz_u32_t)_mm256_movemask_epi8(sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0x96, 0x0A)) >> 1);
 
     // Two-byte pair alarms (4 CMPEQ + movemask)
     sz_u32_t sharp_s_mask = (is_c3_mask << 1) &
@@ -912,8 +915,8 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_vietnamese_alarm_u8x32_hasw
     sz_u32_t kelvin_mask = (is_e2_mask << 1) &
                            (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0x84)));
 
-    // Shift back to sequence-start positions
-    return (is_bad_third_mask >> 2) | ((sharp_s_mask | long_s_mask | ligature_mask | kelvin_mask) >> 1);
+    sz_u32_t danger_mask = is_expanding_mask | sharp_s_mask | long_s_mask | ligature_mask | kelvin_mask;
+    return sz_utf8_uncased_mask_relevant_u8x32_haswell_(danger_mask, text_u8x32, relevant_leads_u8x32);
 }
 
 #pragma endregion Vietnamese Uncased Find
@@ -930,16 +933,10 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_vietnamese_alarm_u8x32_hasw
  *  - E1 82 A0-E5: Asomtavruli historical uppercase, folds to Nuskhuri
  *  - E2 B4 xx: Nuskhuri, target of Asomtavruli folds
  *
- *  Modern Georgian is E1 83 leads, so neither second-byte pair matches and the kernel almost never
- *  alarms. The Asomtavruli third-byte range compare is unqualified by the load mask: the driver's
- *  padded loads zero absent bytes, and zero never lands inside [A0, E5], so tail chunks stay
- *  safe-negative. The result is shifted back to the sequence-start positions, mirroring the Ice
- *  Lake reference bit-for-bit.
+ *  Modern Georgian is E1 83 leads, so no second-byte pair matches and the kernel rarely alarms.
  */
-STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_georgian_alarm_u8x32_haswell_(__m256i text_u8x32,
-                                                                                   sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Padded loads zero absent bytes, so range compares are safe-negative
-
+STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_search_georgian_alarm_u8x32_haswell_(__m256i text_u8x32,
+                                                                                 __m256i relevant_leads_u8x32) {
     // Lead bytes (2 CMPEQ + movemask)
     sz_u32_t is_e1_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xE1)));
     sz_u32_t is_e2_mask = (sz_u32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(text_u8x32, _mm256_set1_epi8((char)0xE2)));
@@ -951,13 +948,13 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_georgian_alarm_u8x32_haswel
 
     // E1 B2 = Mtavruli; E1 82 refines on the A0-E5 third byte for Asomtavruli; E2 B4 = Nuskhuri
     sz_u32_t mtavruli_mask = (is_e1_mask << 1) & is_b2_mask;
-    sz_u32_t asomtavruli_mask = (((is_e1_mask << 1) & is_82_mask) << 1) &
-                                (sz_u32_t)_mm256_movemask_epi8(
-                                    sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0xA0, 0x46));
+    sz_u32_t asomtavruli_mask =
+        (is_e1_mask << 1) & is_82_mask &
+        ((sz_u32_t)_mm256_movemask_epi8(sz_utf8_uncased_in_range_u8x32_haswell_(text_u8x32, 0xA0, 0x46)) >> 1);
     sz_u32_t nuskhuri_mask = (is_e2_mask << 1) & is_b4_mask;
 
-    // Shift back to sequence-start positions
-    return (mtavruli_mask >> 1) | (asomtavruli_mask >> 2) | (nuskhuri_mask >> 1);
+    return sz_utf8_uncased_mask_relevant_u8x32_haswell_(mtavruli_mask | asomtavruli_mask | nuskhuri_mask, text_u8x32,
+                                                        relevant_leads_u8x32);
 }
 
 #pragma endregion Georgian Uncased Find
@@ -1105,7 +1102,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_haswell_( //
         else
             return sz_utf8_uncased_search_scripted_haswell_( //
                 sz_utf8_uncased_search_ascii_fold_u8x32_haswell_,
-                (sz_utf8_uncased_search_alarm_haswell_t_)STRINGZILLA_NULL, //
+                STRINGZILLA_NULL, //
                 haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
     }
 

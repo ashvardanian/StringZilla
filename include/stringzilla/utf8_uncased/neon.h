@@ -105,6 +105,13 @@ STRINGZILLA_INLINE uint8x16x2_t sz_utf8_uncased_next_u8x16x2_neon_(uint8x16x2_t 
     return result_u8x16x2;
 }
 
+/** Keeps the dangers whose lead byte, one lane before, may hide the needle's folded window. */
+STRINGZILLA_INLINE uint8x16_t sz_utf8_uncased_mask_relevant_u8x16_neon_(uint8x16_t danger_u8x16,
+                                                                        uint8x16_t previous_u8x16,
+                                                                        uint8x16_t relevant_leads_u8x16) {
+    return vandq_u8(danger_u8x16, vqtbl1q_u8(relevant_leads_u8x16, vandq_u8(previous_u8x16, vdupq_n_u8(0x0F))));
+}
+
 /** First N bits set, defined for <tt>n == 32</tt> (where <tt>(1u << n) − 1</tt> is undefined). */
 STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_mask_until_neon_(sz_size_t n) {
     return n >= 32 ? 0xFFFFFFFFu : ((sz_u32_t)1 << n) - 1;
@@ -224,11 +231,9 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_3probe_neon_( //
 /** Folds one 32-byte chunk of haystack text using script-specific rules. */
 typedef uint8x16x2_t (*sz_utf8_uncased_search_fold_neon_t_)(uint8x16x2_t text_u8x16x2);
 
-/**
- *  @brief Flags positions of "danger" characters that fold to a different byte width.
- *  @param[in] load_mask Bitmask of the bytes loaded from the haystack, for tail-safe range checks.
- */
-typedef sz_u32_t (*sz_utf8_uncased_search_alarm_neon_t_)(uint8x16x2_t text_u8x16x2, sz_u32_t load_mask);
+/** Non-zero when the chunk holds "danger" characters that its fold misreads, with a lead among the
+ *  @c relevant_leads of the needle, as other dangers are harmless. */
+typedef sz_u32_t (*sz_utf8_uncased_search_alarm_neon_t_)(uint8x16x2_t text_u8x16x2, uint8x16_t relevant_leads_u8x16);
 
 /**
  *  @brief Shared scan loop behind all script-specific uncased searches.
@@ -269,7 +274,8 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_neon_( //
     // `maskz` window load: bytes past the window are zeroed before folding, so a lead byte at the
     // window edge never borrows fold context from haystack bytes outside the window
     sz_u32_t const folded_window_mask = sz_utf8_uncased_mask_until_neon_(folded_window_length);
-    uint8x16_t const needle_window_u8x16 = vld1q_u8((sz_u8_t const *)needle_metadata->folded_slice);
+    uint8x16_t const needle_window_u8x16 = vld1q_u8(needle_metadata->folded_slice);
+    uint8x16_t const relevant_leads_u8x16 = vld1q_u8(needle_metadata->relevant_leads);
     static sz_u8_t const lane_indices[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
     uint8x16_t const lane_indices_u8x16 = vld1q_u8(lane_indices);
     uint8x16_t const window_keep_u8x16 = vcltq_u8(lane_indices_u8x16, vdupq_n_u8((sz_u8_t)folded_window_length));
@@ -300,32 +306,27 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_neon_( //
         // For tail chunks (valid_starts <= 2), step = 1 ensures progress.
         // Scripts without danger characters advance by the full window count.
         sz_size_t const step = !alarm ? valid_starts : valid_starts > 2 ? valid_starts - 2 : 1;
-        sz_u32_t const load_mask = sz_utf8_uncased_mask_until_neon_(chunk_size);
         sz_u32_t const valid_mask = sz_utf8_uncased_mask_until_neon_(valid_starts);
 
         uint8x16x2_t text_u8x16x2 = available >= 32
                                         ? vld1q_u8_x2((sz_u8_t const *)haystack_ptr)
                                         : sz_utf8_uncased_load_padded_u8x16x2_neon_(haystack_ptr, chunk_size);
 
-        // Check for anomalies (characters that fold to different byte widths)
-        if (alarm) {
-            sz_u32_t danger_mask = alarm(text_u8x16x2, load_mask);
-            if (danger_mask) {
-                // The danger zone handler scans for the needle's first safe rune (at offset_in_unfolded).
-                // The whole chunk is scanned, not just `valid_starts` positions: an expanding danger
-                // character makes the haystack span shorter than the folded window, so a real match
-                // can start within the window's length of the chunk end.
-                sz_cptr_t match = sz_utf8_uncased_search_in_danger_zone_( //
-                    haystack, haystack_length,                            //
-                    needle, needle_length,                                //
-                    haystack_ptr, chunk_size,                             // extended danger zone
-                    needle_first_safe_folded_rune,                        // pivot point
-                    needle_metadata->offset_in_unfolded,                  // its location in the needle
-                    match_length);
-                if (match) return match;
-                haystack_ptr += step;
-                continue;
-            }
+        // The danger zone handler scans for the needle's first safe rune (at offset_in_unfolded).
+        // The whole chunk is scanned, not just `valid_starts` positions: an expanding danger
+        // character makes the haystack span shorter than the folded window, so a real match can
+        // start within the window's length of the chunk end.
+        if (alarm && alarm(text_u8x16x2, relevant_leads_u8x16)) {
+            sz_cptr_t match = sz_utf8_uncased_search_in_danger_zone_( //
+                haystack, haystack_length,                            //
+                needle, needle_length,                                //
+                haystack_ptr, chunk_size,                             // extended danger zone
+                needle_first_safe_folded_rune,                        // pivot point
+                needle_metadata->offset_in_unfolded,                  // its location in the needle
+                match_length);
+            if (match) return match;
+            haystack_ptr += step;
+            continue;
         }
 
         // Fold once, then filter candidates with 4 probe positions: scalar shifts over the
@@ -405,27 +406,23 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_neon_( //
  *  excluding the caseless '×' C3 97), and 'ß' (U+00DF, C3 9F) → "ss" where both bytes of the
  *  pair become 's' so the folded image matches the needle's "ss".
  */
-STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_western_europe_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
+STRINGZILLA_INLINE uint8x16x2_t sz_utf8_uncased_search_western_europe_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
     uint8x16x2_t result_u8x16x2 = sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_(text_u8x16x2);
     uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t next_bytes_u8x16x2 = sz_utf8_uncased_next_u8x16x2_neon_(text_u8x16x2);
 
     for (sz_size_t register_index = 0; register_index != 2; ++register_index) {
         uint8x16_t text_u8x16 = text_u8x16x2.val[register_index];
         uint8x16_t previous_bytes_u8x16 = previous_bytes_u8x16x2.val[register_index];
+        uint8x16_t next_bytes_u8x16 = next_bytes_u8x16x2.val[register_index];
         uint8x16_t result_u8x16 = result_u8x16x2.val[register_index];
         uint8x16_t is_after_c3_u8x16 = vceqq_u8(previous_bytes_u8x16, vdupq_n_u8(0xC3));
 
-        // 1. Handle Eszett: 'ß' (U+00DF, C3 9F) → "ss" (U+0073 U+0073, 73 73): the second-byte
-        //    flag propagates one lane back to also rewrite the C3 lead. The back-propagation must
-        //    cross the internal boundary, so the per-register next-shift carries the high
-        //    register's lane 0 flag onto the low register's lane 15.
+        // 1. Handle Eszett: 'ß' (U+00DF, C3 9F) → "ss" (73 73): both bytes become 's'
         uint8x16_t is_eszett_second_u8x16 = vandq_u8(is_after_c3_u8x16, vceqq_u8(text_u8x16, vdupq_n_u8(0x9F)));
-        uint8x16x2_t is_eszett_second_u8x16x2;
-        is_eszett_second_u8x16x2.val[register_index] = is_eszett_second_u8x16;
-        is_eszett_second_u8x16x2.val[register_index ^ 1] = vdupq_n_u8(0x00);
-        uint8x16_t next_eszett_second_u8x16 =
-            sz_utf8_uncased_next_u8x16x2_neon_(is_eszett_second_u8x16x2).val[register_index];
-        uint8x16_t is_eszett_u8x16 = vorrq_u8(is_eszett_second_u8x16, next_eszett_second_u8x16);
+        uint8x16_t is_eszett_lead_u8x16 = vandq_u8(vceqq_u8(text_u8x16, vdupq_n_u8(0xC3)),
+                                                   vceqq_u8(next_bytes_u8x16, vdupq_n_u8(0x9F)));
+        uint8x16_t is_eszett_u8x16 = vorrq_u8(is_eszett_second_u8x16, is_eszett_lead_u8x16);
         result_u8x16 = vbslq_u8(is_eszett_u8x16, vdupq_n_u8('s'), result_u8x16);
 
         // 2. Handle Latin-1 supplement uppercase letters (C3 80-9E) → add 0x20,
@@ -460,10 +457,8 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_western_europe_fold_u8x
  *  Lake's k-masks, including the boundary behavior where a lead at lane 31 defers to the next
  *  chunk, which overlaps this one.
  */
-STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_western_europe_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
-                                                                                        sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_search_alarm_neon_t_` signature
-
+STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_search_western_europe_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
+                                                                                      uint8x16_t relevant_leads_u8x16) {
     // The driver only tests the danger mask for non-emptiness, so the whole alarm stays in the
     // byte-mask domain: every pattern is anchored at its second byte, with the lead read from the
     // `previous` view and the third byte from the `next` view. AVX2's `movemask <</>> 1` predecessor
@@ -494,6 +489,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_western_europe_alarm_u8x16x
             danger_u8x16, vandq_u8(is_after_c5_u8x16, vceqq_u8(text_u8x16, vdupq_n_u8(0xB8))));
         danger_u8x16 = vorrq_u8( // Sharp S (C3 9F)
             danger_u8x16, vandq_u8(vceqq_u8(text_u8x16, vdupq_n_u8(0x9F)), vceqq_u8(previous_u8x16, vdupq_n_u8(0xC3))));
+        danger_u8x16 = sz_utf8_uncased_mask_relevant_u8x16_neon_(danger_u8x16, previous_u8x16, relevant_leads_u8x16);
         any_danger_u8x16 = vorrq_u8(any_danger_u8x16, danger_u8x16);
     }
     return vmaxvq_u8(any_danger_u8x16);
@@ -519,7 +515,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_western_europe_alarm_u8x16x
  *  In the C4 B9-BD sub-range, 'ĸ' (C4 B8) is caseless and 'Ŀ' (C4 BF) folds across leads to 'ŀ' (C5
  *  80), so it is routed through the alarm instead.
  */
-STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_central_europe_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
+STRINGZILLA_INLINE uint8x16x2_t sz_utf8_uncased_search_central_europe_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
     uint8x16x2_t result_u8x16x2 = sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_(text_u8x16x2);
     uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
     uint8x16x4_t const c4_deltas_lut_u8x16x4 = vld1q_u8_x4(sz_utf8_uncased_central_c4_deltas_lut_);
@@ -566,10 +562,8 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_central_europe_fold_u8x
  *  - C5 B8: 'Ÿ' (U+0178) → 'ÿ' (C3 BF), crosses lead bytes
  *  - EF AC 80-86: Latin ligatures 'ﬀ'-'ﬆ' → ASCII pairs/triples
  */
-STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_central_europe_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
-                                                                                        sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_search_alarm_neon_t_` signature
-
+STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_search_central_europe_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
+                                                                                      uint8x16_t relevant_leads_u8x16) {
     // Byte-mask danger detection anchored at the second byte; the lead comes from the `previous`
     // view. All pairs are two-byte, so no `next` lookup is needed, and one `vmaxvq_u8` gates the
     // driver's danger branch in place of seven per-value movemasks.
@@ -596,6 +590,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_central_europe_alarm_u8x16x
             danger_u8x16, vandq_u8(is_after_c5_u8x16, vceqq_u8(text_u8x16, vdupq_n_u8(0xB8))));
         danger_u8x16 = vorrq_u8( // Ligatures (EF AC xx)
             danger_u8x16, vandq_u8(vceqq_u8(text_u8x16, vdupq_n_u8(0xAC)), vceqq_u8(previous_u8x16, vdupq_n_u8(0xEF))));
+        danger_u8x16 = sz_utf8_uncased_mask_relevant_u8x16_neon_(danger_u8x16, previous_u8x16, relevant_leads_u8x16);
         any_danger_u8x16 = vorrq_u8(any_danger_u8x16, danger_u8x16);
     }
     return vmaxvq_u8(any_danger_u8x16);
@@ -620,7 +615,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_central_europe_alarm_u8x16x
  *  Extended Cyrillic (D2/D3) needles are banned at classification time, so only the D0
  *  continuations need any folding.
  */
-STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_cyrillic_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
+STRINGZILLA_INLINE uint8x16x2_t sz_utf8_uncased_search_cyrillic_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
     uint8x16x2_t result_u8x16x2 = sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_(text_u8x16x2);
     uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
     uint8x16x2_t next_bytes_u8x16x2 = sz_utf8_uncased_next_u8x16x2_neon_(text_u8x16x2);
@@ -662,10 +657,8 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_cyrillic_fold_u8x16x2_n
  *  through the serial danger-zone scanner. As the E1 B2 pair is absent from virtually all real
  *  Cyrillic text, the third-byte refinement hides behind a branch and the hot path is two compares.
  */
-STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_cyrillic_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
-                                                                                  sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_search_alarm_neon_t_` signature
-
+STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_search_cyrillic_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
+                                                                                uint8x16_t relevant_leads_u8x16) {
     // E1 B2 is dangerous only when the third (next) byte folds, i.e. lands in 80-88. Anchored at the
     // B2 second byte: lead from `previous`, third from `next`, gated by one `vmaxvq_u8`.
     uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
@@ -673,10 +666,12 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_cyrillic_alarm_u8x16x2_neon
 
     uint8x16_t any_danger_u8x16 = vdupq_n_u8(0);
     for (sz_size_t register_index = 0; register_index != 2; ++register_index) {
+        uint8x16_t previous_u8x16 = previous_u8x16x2.val[register_index];
         uint8x16_t danger_u8x16 = vandq_u8(
             vandq_u8(vceqq_u8(text_u8x16x2.val[register_index], vdupq_n_u8(0xB2)),
-                     vceqq_u8(previous_u8x16x2.val[register_index], vdupq_n_u8(0xE1))),
+                     vceqq_u8(previous_u8x16, vdupq_n_u8(0xE1))),
             sz_utf8_uncased_in_range_u8x16_neon_(next_u8x16x2.val[register_index], 0x80, 0x09));
+        danger_u8x16 = sz_utf8_uncased_mask_relevant_u8x16_neon_(danger_u8x16, previous_u8x16, relevant_leads_u8x16);
         any_danger_u8x16 = vorrq_u8(any_danger_u8x16, danger_u8x16);
     }
     return vmaxvq_u8(any_danger_u8x16);
@@ -698,10 +693,9 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_cyrillic_alarm_u8x16x2_neon
  *
  *  Both lead rewrites are a +1 increment (D4 → D5, D5 → D6), so the second-byte flags propagate one
  *  lane back through @c next_bytes and join the single merged offset add - all rule masks flag
- *  disjoint byte positions. The D4 range checks only the lower bound, mirroring the reference:
- *  valid continuation bytes never exceed BF.
+ *  disjoint byte positions.
  */
-STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_armenian_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
+STRINGZILLA_INLINE uint8x16x2_t sz_utf8_uncased_search_armenian_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
     uint8x16x2_t result_u8x16x2 = sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_(text_u8x16x2);
     uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
 
@@ -716,9 +710,9 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_armenian_fold_u8x16x2_n
         uint8x16_t is_after_d4_u8x16 = vceqq_u8(previous_bytes_u8x16, vdupq_n_u8(0xD4));
         uint8x16_t is_after_d5_u8x16 = vceqq_u8(previous_bytes_u8x16, vdupq_n_u8(0xD5));
 
-        // Second-byte classes; the [B1, FF] range realizes the unbounded `≥ B1` check
+        // Second-byte classes
         uint8x16_t is_d4_upper_u8x16 = vandq_u8(is_after_d4_u8x16, //
-                                                sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0xB1, 0x4F));
+                                                sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0xB1, 0x0F));
         uint8x16_t is_d5_low_u8x16 = vandq_u8(is_after_d5_u8x16, //
                                               sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0x80, 0x10));
         uint8x16_t is_d5_high_u8x16 = vandq_u8(is_after_d5_u8x16, //
@@ -749,10 +743,8 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_armenian_fold_u8x16x2_n
  *  EF AC neighbors are the Latin/Hebrew presentation forms, which never appear inside Armenian
  *  haystacks, so the coarser test costs nothing in practice.
  */
-STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_armenian_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
-                                                                                  sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_search_alarm_neon_t_` signature
-
+STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_search_armenian_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
+                                                                                uint8x16_t relevant_leads_u8x16) {
     // Two two-byte pairs anchored at their second byte; lead from `previous`, gated by `vmaxvq_u8`.
     uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
 
@@ -764,6 +756,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_armenian_alarm_u8x16x2_neon
             vceqq_u8(text_u8x16, vdupq_n_u8(0x87)), vceqq_u8(previous_u8x16, vdupq_n_u8(0xD6)));
         danger_u8x16 = vorrq_u8( // Ligatures (EF AC xx)
             danger_u8x16, vandq_u8(vceqq_u8(text_u8x16, vdupq_n_u8(0xAC)), vceqq_u8(previous_u8x16, vdupq_n_u8(0xEF))));
+        danger_u8x16 = sz_utf8_uncased_mask_relevant_u8x16_neon_(danger_u8x16, previous_u8x16, relevant_leads_u8x16);
         any_danger_u8x16 = vorrq_u8(any_danger_u8x16, danger_u8x16);
     }
     return vmaxvq_u8(any_danger_u8x16);
@@ -796,7 +789,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_armenian_alarm_u8x16x2_neon
  *  class masks are assembled per register first, then a single 32-byte @c next_bytes carries the
  *  high register's lane 0 to the low register's lane 15.
  */
-STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_greek_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
+STRINGZILLA_INLINE uint8x16x2_t sz_utf8_uncased_search_greek_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
     uint8x16x2_t result_u8x16x2 = sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_(text_u8x16x2);
     uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
 
@@ -862,12 +855,10 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_greek_fold_u8x16x2_neon
  *  never fire - but when they do, the driver's step−2 retreat keeps a 3-byte danger
  *  sequence straddling the chunk edge fully visible in the next chunk.
  */
-STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_greek_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
-                                                                               sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_search_alarm_neon_t_` signature
-
-    // Pair danger anchored at the second byte (lead from `previous`); the polytonic & archaic leads
-    // E1/CD are blanket hazards flagged at their own lane. One `vmaxvq_u8` gates the danger branch.
+STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_search_greek_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
+                                                                             uint8x16_t relevant_leads_u8x16) {
+    // Danger anchored at the second byte (lead from `previous`), blanket for the polytonic and
+    // archaic leads E1/CD. One `vmaxvq_u8` gates the danger branch.
     uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
 
     uint8x16_t any_danger_u8x16 = vdupq_n_u8(0);
@@ -895,8 +886,9 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_greek_alarm_u8x16x2_neon_(u
             danger_u8x16, vandq_u8(vceqq_u8(text_u8x16, vdupq_n_u8(0x84)), vceqq_u8(previous_u8x16, vdupq_n_u8(0xE2))));
 
         // Blanket polytonic & archaic leads
-        danger_u8x16 = vorrq_u8(
-            danger_u8x16, vorrq_u8(vceqq_u8(text_u8x16, vdupq_n_u8(0xE1)), vceqq_u8(text_u8x16, vdupq_n_u8(0xCD))));
+        danger_u8x16 = vorrq_u8(danger_u8x16, vorrq_u8(vceqq_u8(previous_u8x16, vdupq_n_u8(0xE1)),
+                                                       vceqq_u8(previous_u8x16, vdupq_n_u8(0xCD))));
+        danger_u8x16 = sz_utf8_uncased_mask_relevant_u8x16_neon_(danger_u8x16, previous_u8x16, relevant_leads_u8x16);
         any_danger_u8x16 = vorrq_u8(any_danger_u8x16, danger_u8x16);
     }
     return vmaxvq_u8(any_danger_u8x16);
@@ -925,7 +917,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_greek_alarm_u8x16x2_neon_(u
  *  The third-byte rule needs the byte two lanes back, so a second @c previous_bytes pass
  *  materializes it; all rule masks flag disjoint positions and merge into one offset add.
  */
-STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_vietnamese_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
+STRINGZILLA_INLINE uint8x16x2_t sz_utf8_uncased_search_vietnamese_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
     uint8x16x2_t result_u8x16x2 = sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_(text_u8x16x2);
     uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
     uint8x16x2_t previous2_bytes_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(previous_bytes_u8x16x2);
@@ -939,6 +931,7 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_vietnamese_fold_u8x16x2
         uint8x16_t is_after_c4_u8x16 = vceqq_u8(previous_bytes_u8x16, vdupq_n_u8(0xC4));
         uint8x16_t is_after_c5_u8x16 = vceqq_u8(previous_bytes_u8x16, vdupq_n_u8(0xC5));
         uint8x16_t is_after_c6_u8x16 = vceqq_u8(previous_bytes_u8x16, vdupq_n_u8(0xC6));
+        uint8x16_t is_continuation_u8x16 = sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0x80, 0x40);
 
         // 1. Latin-1 Supplement: C3 80-9E → +0x20, except '×' (C3 97)
         uint8x16_t is_c3_target_u8x16 = vandq_u8(is_after_c3_u8x16,
@@ -946,11 +939,12 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_vietnamese_fold_u8x16x2
                                                           vceqq_u8(text_u8x16, vdupq_n_u8(0x97))));
 
         // 2. Latin Extended-A: +1 on even seconds, except the inverted sub-ranges C4 B9-BE and
-        //    C5 00-88 (the unsigned `≤ 88` bound mirrors the reference) which fold odd
+        //    C5 80-88 which fold odd, and 'İ' (C4 B0), which joins them to stay as it is
         uint8x16_t is_odd_u8x16 = vceqq_u8(vandq_u8(text_u8x16, vdupq_n_u8(0x01)), vdupq_n_u8(0x01));
         uint8x16_t is_inverted_u8x16 = vorrq_u8(
-            vandq_u8(is_after_c4_u8x16, sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0xB9, 0x06)),
-            vandq_u8(is_after_c5_u8x16, sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0x00, 0x89)));
+            vandq_u8(is_after_c4_u8x16, vorrq_u8(sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0xB9, 0x06),
+                                                 vceqq_u8(text_u8x16, vdupq_n_u8(0xB0)))),
+            vandq_u8(is_after_c5_u8x16, sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0x80, 0x09)));
         uint8x16_t is_extended_even_u8x16 = vbicq_u8(
             vbicq_u8(vorrq_u8(is_after_c4_u8x16, is_after_c5_u8x16), is_inverted_u8x16), is_odd_u8x16);
         uint8x16_t fold_extended_u8x16 = vorrq_u8(is_extended_even_u8x16, vandq_u8(is_inverted_u8x16, is_odd_u8x16));
@@ -969,7 +963,8 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_vietnamese_fold_u8x16x2
         uint8x16_t fold_e1_u8x16 = vbicq_u8(vbicq_u8(is_after_e1_pair_u8x16, is_excluded_third_u8x16), is_odd_u8x16);
 
         // Disjoint positions merge into one offset vector and a single add
-        uint8x16_t is_plus_one_u8x16 = vorrq_u8(fold_extended_u8x16, vorrq_u8(is_c6_target_u8x16, fold_e1_u8x16));
+        uint8x16_t is_plus_one_u8x16 = vandq_u8(
+            is_continuation_u8x16, vorrq_u8(fold_extended_u8x16, vorrq_u8(is_c6_target_u8x16, fold_e1_u8x16)));
         uint8x16_t offsets_u8x16 = vorrq_u8(vandq_u8(is_c3_target_u8x16, vdupq_n_u8(0x20)),
                                             vandq_u8(is_plus_one_u8x16, vdupq_n_u8(0x01)));
         result_u8x16x2.val[register_index] = vaddq_u8(result_u8x16, offsets_u8x16);
@@ -992,15 +987,11 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_vietnamese_fold_u8x16x2
  *  that fold in place - flagging them blanket-style would send dense Vietnamese text into the
  *  serial danger-zone scanner on every chunk.
  *
- *  Ice Lake qualifies the third-byte range compare with the load mask; here the driver's padded
- *  loads already zero every absent byte, and zero never lands inside [96, 9F], so the unqualified
- *  compare is exactly as safe-negative on tail chunks. Unlike the other alarms, the result is
- *  shifted back to the sequence-start positions, mirroring the reference bit-for-bit.
+ *  The driver's padded loads zero every absent byte, and zero never lands inside [96, 9F], so the
+ *  third-byte range compare is safe-negative on tail chunks.
  */
-STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_vietnamese_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
-                                                                                    sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Padded loads zero absent bytes, so range compares are safe-negative
-
+STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_search_vietnamese_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
+                                                                                  uint8x16_t relevant_leads_u8x16) {
     // All hazards anchored at their second byte: lead from `previous`, the E1 BA expanding third
     // byte from `next`. The dense-E1 early exit is unnecessary now that the per-value movemasks are
     // gone - the whole alarm is a handful of `vceqq`/`vand` ops gated by one `vmaxvq_u8`.
@@ -1024,6 +1015,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_vietnamese_alarm_u8x16x2_ne
             danger_u8x16, vandq_u8(vceqq_u8(text_u8x16, vdupq_n_u8(0xAC)), vceqq_u8(previous_u8x16, vdupq_n_u8(0xEF))));
         danger_u8x16 = vorrq_u8( // Kelvin (E2 84 xx)
             danger_u8x16, vandq_u8(vceqq_u8(text_u8x16, vdupq_n_u8(0x84)), vceqq_u8(previous_u8x16, vdupq_n_u8(0xE2))));
+        danger_u8x16 = sz_utf8_uncased_mask_relevant_u8x16_neon_(danger_u8x16, previous_u8x16, relevant_leads_u8x16);
         any_danger_u8x16 = vorrq_u8(any_danger_u8x16, danger_u8x16);
     }
     return vmaxvq_u8(any_danger_u8x16);
@@ -1044,15 +1036,11 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_vietnamese_alarm_u8x16x2_ne
  *  - E2 B4 xx: Nuskhuri, target of Asomtavruli folds
  *
  *  Modern Georgian is E1 83 leads, so neither second-byte pair matches and the kernel almost never
- *  alarms. The Asomtavruli third-byte range compare is unqualified by the load mask: the driver's
- *  padded loads zero absent bytes, and zero never lands inside [A0, E5], so tail chunks stay
- *  safe-negative. Like the reference, bit-for-bit, the result is shifted back to the sequence-start
- *  positions of each flagged sequence.
+ *  alarms. The driver's padded loads zero absent bytes, and zero never lands inside [A0, E5], so
+ *  the Asomtavruli third-byte range compare is safe-negative on tail chunks.
  */
-STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_georgian_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
-                                                                                  sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Padded loads zero absent bytes, so range compares are safe-negative
-
+STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_search_georgian_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
+                                                                                uint8x16_t relevant_leads_u8x16) {
     // E1 B2 = Mtavruli; E1 82 refines on the A0-E5 third (next) byte for Asomtavruli; E2 B4 =
     // Nuskhuri. Anchored at the second byte (lead from `previous`), gated by one `vmaxvq_u8`.
     uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
@@ -1072,6 +1060,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_georgian_alarm_u8x16x2_neon
                                    sz_utf8_uncased_in_range_u8x16_neon_(next_u8x16, 0xA0, 0x46)));
         danger_u8x16 = vorrq_u8( // Nuskhuri (E2 B4)
             danger_u8x16, vandq_u8(vceqq_u8(text_u8x16, vdupq_n_u8(0xB4)), vceqq_u8(previous_u8x16, vdupq_n_u8(0xE2))));
+        danger_u8x16 = sz_utf8_uncased_mask_relevant_u8x16_neon_(danger_u8x16, previous_u8x16, relevant_leads_u8x16);
         any_danger_u8x16 = vorrq_u8(any_danger_u8x16, danger_u8x16);
     }
     return vmaxvq_u8(any_danger_u8x16);

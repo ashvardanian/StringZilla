@@ -24,12 +24,11 @@
 extern "C" {
 #endif
 
-/*  The scalable twin of the NEON uncased search. One Z register is the scan chunk, so the NEON
- *  two-register boundary dance disappears: the previous-byte view is a single @c svtbl down-shift,
- *  with lane 0 reading zero per the chunk-start convention every backend shares; the next-byte view
- *  is one @c svext; and tail chunks load through predicated @c svld1, with no zero-padded stack
- *  buffers at all. Candidate masks lower once per chunk through the predicate bridge and iterate
- *  through the shared serial candidate pop. */
+/*  The scalable twin of the NEON uncased search. A chunk is at most 64 bytes, as candidate masks
+ *  live in a 64-bit integer, and is walked in as many vectors as it takes, with the neighbors'
+ *  bytes in shifted views. Predicated loads zero every byte past the chunk, so tail chunks need no
+ *  padded stack buffers. Candidate masks lower through the predicate bridge and iterate through
+ *  the shared serial candidate pop. */
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("+sve+sve2"))), apply_to = function)
 #elif defined(__GNUC__)
@@ -43,10 +42,10 @@ STRINGZILLA_INLINE svbool_t sz_utf8_uncased_in_range_u8x_sve2_(svuint8_t values_
     return svcmplt_n_u8(all_b8x, svsub_n_u8_x(all_b8x, values_u8x, start), span);
 }
 
-/** The previous byte per lane (lane 0 reads zero - a match never needs its lead's predecessor). */
-STRINGZILLA_INLINE svuint8_t sz_utf8_uncased_previous_u8x_sve2_(svuint8_t values_u8x) {
-    svbool_t const all_b8x = svptrue_b8();
-    return svtbl_u8(values_u8x, svsub_n_u8_x(all_b8x, svindex_u8(0, 1), 1));
+/** The previous byte per lane, with @p carry in lane 0: zero at a chunk's start, as a match never
+ *  needs its lead's predecessor. */
+STRINGZILLA_INLINE svuint8_t sz_utf8_uncased_previous_u8x_sve2_(svuint8_t values_u8x, sz_u8_t carry) {
+    return svinsr_n_u8(values_u8x, carry);
 }
 
 /** Next byte per lane; the last reads zero, as the overlapping scan re-derives it next chunk. */
@@ -54,16 +53,16 @@ STRINGZILLA_INLINE svuint8_t sz_utf8_uncased_next_u8x_sve2_(svuint8_t values_u8x
     return svext_u8(values_u8x, svdup_n_u8(0), 1);
 }
 
-/** One bit per byte of two registers, or of the low one alone once that fills 64 bits. */
-STRINGZILLA_INLINE sz_u64_t sz_utf8_uncased_movemask_u8x_sve2_(svbool_t low_b8x, svbool_t high_b8x) {
-    sz_u64_t const low_mask = sz_utf8_rune_pred_to_u64_sve2_(low_b8x);
-    return svcntb() < 64 ? low_mask | sz_utf8_rune_pred_to_u64_sve2_(high_b8x) << svcntb() : low_mask;
+/** Keeps the dangers whose lead byte, one lane before, may hide the needle's folded window. */
+STRINGZILLA_INLINE svbool_t sz_utf8_uncased_mask_relevant_u8x_sve2_(svbool_t danger_b8x, svuint8_t previous_u8x,
+                                                                    svuint8_t relevant_leads_u8x) {
+    svuint8_t const nibbles_u8x = svand_n_u8_x(danger_b8x, previous_u8x, 0x0F);
+    return svcmpne_n_u8(danger_b8x, svtbl_u8(relevant_leads_u8x, nibbles_u8x), 0);
 }
 
 /** ASCII fold, for Georgian too, as Mkhedruli is caseless: only the raw bytes matter. */
-STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_ascii_fold_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
-                                                                           svuint8_t previous2_u8x,
-                                                                           svuint8_t next_u8x) {
+STRINGZILLA_INLINE svuint8_t sz_utf8_uncased_search_ascii_fold_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
+                                                                         svuint8_t previous2_u8x, svuint8_t next_u8x) {
     sz_unused_(previous_u8x);
     sz_unused_(previous2_u8x);
     sz_unused_(next_u8x);
@@ -77,9 +76,10 @@ STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_ascii_fold_u8x_sve2_(svuin
 typedef svuint8_t (*sz_utf8_uncased_search_fold_sve2_t_)(svuint8_t text_u8x, svuint8_t previous_u8x,
                                                          svuint8_t previous2_u8x, svuint8_t next_u8x);
 
-/** Non-zero when the sub-vector holds "danger" characters that fold to a different byte width. */
+/** Non-zero when the sub-vector holds "danger" characters that its fold misreads, with a lead among
+ *  the @c relevant_leads of the needle, as other dangers are harmless. */
 typedef int (*sz_utf8_uncased_search_alarm_sve2_t_)(svuint8_t text_u8x, svuint8_t previous_u8x, svuint8_t next_u8x,
-                                                    svbool_t loaded_b8x);
+                                                    svuint8_t relevant_leads_u8x);
 
 /** Shared scan loop behind all script-specific uncased searches - the SVE2 twin of
  *  @ref sz_utf8_uncased_search_scripted_neon_ over one-vector chunks. The driver is force-inlined,
@@ -97,18 +97,15 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_sve2_( //
 
     sz_size_t const folded_window_length = needle_metadata->folded_slice_length;
     sz_cptr_t const haystack_end = haystack + haystack_length;
-    sz_size_t const vector_bytes = svcntb();
-    // Two sub-vectors per chunk (like NEON's 32-byte pair) so long folded windows keep many valid starts;
-    // the candidate masks live in a u64, capping the chunk at 64 bytes on very wide registers.
+    sz_size_t const vector_bytes = svcntb() < 64 ? svcntb() : 64;
+    // Two vectors per chunk, like NEON's 32-byte pair, leave long folded windows many valid starts
     sz_size_t const chunk_capacity = vector_bytes * 2 < 64 ? vector_bytes * 2 : 64;
-    sz_size_t const sub_vectors = chunk_capacity > vector_bytes ? 2 : 1;
-    svuint8_t const lane_iota_u8x = svindex_u8(0, 1);
     sz_assert_(folded_window_length <= 16 && "expect folded needle part to fit in 16 bytes");
 
     svbool_t const all_b8x = svptrue_b8();
     svbool_t const window_b8x = svwhilelt_b8_u64(0, (sz_u64_t)folded_window_length);
-    svuint8_t const needle_window_u8x = svld1_u8(svwhilelt_b8_u64(0, 16),
-                                                 (sz_u8_t const *)needle_metadata->folded_slice);
+    svuint8_t const needle_window_u8x = svld1_u8(svwhilelt_b8_u64(0, 16), needle_metadata->folded_slice);
+    svuint8_t const relevant_leads_u8x = svld1_u8(svwhilelt_b8_u64(0, 16), needle_metadata->relevant_leads);
 
     sz_size_t const offset_second = needle_metadata->probe_second;
     sz_size_t const offset_third = needle_metadata->probe_third;
@@ -129,25 +126,25 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_sve2_( //
         sz_size_t const chunk_size = available < chunk_capacity ? available : chunk_capacity;
         sz_size_t const valid_starts = chunk_size - folded_window_length + 1;
         sz_size_t const step = !alarm ? valid_starts : valid_starts > 2 ? valid_starts - 2 : 1;
-        sz_size_t const low_size = chunk_size < vector_bytes ? chunk_size : vector_bytes;
-        sz_size_t const high_size = chunk_size > vector_bytes ? chunk_size - vector_bytes : 0;
-        svbool_t const low_b8x = svwhilelt_b8_u64(0, (sz_u64_t)low_size);
-        svbool_t const high_b8x = svwhilelt_b8_u64(0, (sz_u64_t)high_size);
-        svuint8_t const low_u8x = svld1_u8(low_b8x, (sz_u8_t const *)haystack_ptr);
-        svuint8_t const high_u8x = svld1_u8(high_b8x, (sz_u8_t const *)haystack_ptr + (high_size ? vector_bytes : 0));
 
-        // Driver-built neighbour views with the cross-sub-vector carries the fold semantics require.
-        svuint8_t const low_previous_u8x = sz_utf8_uncased_previous_u8x_sve2_(low_u8x);
-        svuint8_t const low_previous2_u8x = sz_utf8_uncased_previous_u8x_sve2_(low_previous_u8x);
-        svuint8_t const low_next_u8x = svext_u8(low_u8x, high_u8x, 1);
-        svuint8_t const high_previous_u8x = sz_utf8_shift_value_up_pair_sve2_(low_u8x, high_u8x, 1, lane_iota_u8x,
-                                                                              (sz_u8_t)vector_bytes);
-        svuint8_t const high_previous2_u8x = sz_utf8_shift_value_up_pair_sve2_(low_u8x, high_u8x, 2, lane_iota_u8x,
-                                                                               (sz_u8_t)vector_bytes);
-        svuint8_t const high_next_u8x = svext_u8(high_u8x, svdup_n_u8(0), 1);
+        // Fold each vector of the chunk and look for the 4 probes, a bit per byte of the chunk
+        sz_u8_t const *const text = (sz_u8_t const *)haystack_ptr;
+        sz_u64_t first_matches = 0, second_matches = 0, third_matches = 0, last_matches = 0;
+        int alarmed = 0;
+        for (sz_size_t base = 0; base < chunk_size && !alarmed; base += vector_bytes) {
+            svuint8_t const text_u8x = svld1_u8(svwhilelt_b8_u64(base, chunk_size), text + base);
+            svuint8_t const next_u8x = svld1_u8(svwhilelt_b8_u64(base + 1, chunk_size), text + base + 1);
+            svuint8_t const previous_u8x = sz_utf8_uncased_previous_u8x_sve2_(text_u8x, base ? text[base - 1] : 0);
+            svuint8_t const previous2_u8x = sz_utf8_uncased_previous_u8x_sve2_(previous_u8x, base ? text[base - 2] : 0);
+            alarmed = alarm && alarm(text_u8x, previous_u8x, next_u8x, relevant_leads_u8x);
+            svuint8_t const folded_u8x = fold(text_u8x, previous_u8x, previous2_u8x, next_u8x);
+            first_matches |= sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_u8x, probe_first)) << base;
+            second_matches |= sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_u8x, probe_second)) << base;
+            third_matches |= sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_u8x, probe_third)) << base;
+            last_matches |= sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_u8x, probe_last)) << base;
+        }
 
-        if (alarm && (alarm(low_u8x, low_previous_u8x, low_next_u8x, low_b8x) ||
-                      (sub_vectors > 1 && alarm(high_u8x, high_previous_u8x, high_next_u8x, high_b8x)))) {
+        if (alarmed) {
             sz_cptr_t match = sz_utf8_uncased_search_in_danger_zone_( //
                 haystack, haystack_length, needle, needle_length, haystack_ptr, chunk_size,
                 needle_first_safe_folded_rune, needle_metadata->offset_in_unfolded, match_length);
@@ -156,23 +153,8 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_sve2_( //
             continue;
         }
 
-        // Fold once, then filter candidates with 4 probe positions: scalar shifts over the lowered
-        // candidate mask substitute the Ice Lake k-mask shifts bit-for-bit.
-        svuint8_t const folded_low_u8x = fold(low_u8x, low_previous_u8x, low_previous2_u8x, low_next_u8x);
-        svuint8_t const folded_high_u8x = fold(high_u8x, high_previous_u8x, high_previous2_u8x, high_next_u8x);
-        sz_u64_t matches = sz_utf8_uncased_movemask_u8x_sve2_(svcmpeq_n_u8(all_b8x, folded_low_u8x, probe_first),
-                                                              svcmpeq_n_u8(all_b8x, folded_high_u8x, probe_first));
-        matches &= sz_utf8_uncased_movemask_u8x_sve2_(svcmpeq_n_u8(all_b8x, folded_low_u8x, probe_second),
-                                                      svcmpeq_n_u8(all_b8x, folded_high_u8x, probe_second)) >>
-                   offset_second;
-        matches &= sz_utf8_uncased_movemask_u8x_sve2_(svcmpeq_n_u8(all_b8x, folded_low_u8x, probe_third),
-                                                      svcmpeq_n_u8(all_b8x, folded_high_u8x, probe_third)) >>
-                   offset_third;
-        matches &= sz_utf8_uncased_movemask_u8x_sve2_(svcmpeq_n_u8(all_b8x, folded_low_u8x, probe_last),
-                                                      svcmpeq_n_u8(all_b8x, folded_high_u8x, probe_last)) >>
-                   offset_last;
-        matches &= sz_u64_mask_until_serial_(valid_starts);
-
+        sz_u64_t matches = first_matches & (second_matches >> offset_second) & (third_matches >> offset_third) &
+                           (last_matches >> offset_last) & sz_u64_mask_until_serial_(valid_starts);
         while (matches) {
             sz_size_t const candidate_offset = sz_utf8_uncased_pop_candidate_(&matches);
             sz_cptr_t const haystack_candidate_ptr = haystack_ptr + candidate_offset;
@@ -184,9 +166,9 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_sve2_( //
             svbool_t const window_load_b8x = svwhilelt_b8_u64(
                 0, (sz_u64_t)(candidate_available < folded_window_length ? candidate_available : folded_window_length));
             svuint8_t const window_u8x = svld1_u8(window_load_b8x, (sz_u8_t const *)haystack_candidate_ptr);
-            svuint8_t const window_previous_u8x = sz_utf8_uncased_previous_u8x_sve2_(window_u8x);
+            svuint8_t const window_previous_u8x = sz_utf8_uncased_previous_u8x_sve2_(window_u8x, 0);
             svuint8_t const folded_window_u8x = fold(window_u8x, window_previous_u8x,
-                                                     sz_utf8_uncased_previous_u8x_sve2_(window_previous_u8x),
+                                                     sz_utf8_uncased_previous_u8x_sve2_(window_previous_u8x, 0),
                                                      sz_utf8_uncased_next_u8x_sve2_(window_u8x));
             svbool_t const equal_b8x = svcmpeq_u8(window_b8x, folded_window_u8x, needle_window_u8x);
             if (svcntp_b8(window_b8x, equal_b8x) != folded_window_length) continue;
@@ -223,7 +205,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_3probe_sve2_( //
 
     sz_size_t const folded_window_length = needle_metadata->folded_slice_length;
     sz_cptr_t const haystack_end = haystack + haystack_length;
-    sz_size_t const vector_bytes = svcntb();
+    sz_size_t const vector_bytes = svcntb() < 64 ? svcntb() : 64;
     sz_size_t const chunk_capacity = vector_bytes * 2 < 64 ? vector_bytes * 2 : 64;
     svbool_t const all_b8x = svptrue_b8();
 
@@ -240,22 +222,17 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_3probe_sve2_( //
         sz_size_t const chunk_size = available < chunk_capacity ? available : chunk_capacity;
         sz_size_t const valid_starts = chunk_size - folded_window_length + 1;
 
-        sz_size_t const low_size = chunk_size < vector_bytes ? chunk_size : vector_bytes;
-        sz_size_t const high_size = chunk_size > vector_bytes ? chunk_size - vector_bytes : 0;
-        svuint8_t const folded_low_u8x = sz_utf8_fold_ascii_sve2_(
-            svld1_u8(svwhilelt_b8_u64(0, (sz_u64_t)low_size), (sz_u8_t const *)haystack_ptr));
-        svuint8_t const folded_high_u8x = sz_utf8_fold_ascii_sve2_(svld1_u8(
-            svwhilelt_b8_u64(0, (sz_u64_t)high_size), (sz_u8_t const *)haystack_ptr + (high_size ? vector_bytes : 0)));
-
-        sz_u64_t matches = sz_utf8_uncased_movemask_u8x_sve2_(svcmpeq_n_u8(all_b8x, folded_low_u8x, probe_first),
-                                                              svcmpeq_n_u8(all_b8x, folded_high_u8x, probe_first));
-        matches &= sz_utf8_uncased_movemask_u8x_sve2_(svcmpeq_n_u8(all_b8x, folded_low_u8x, probe_second),
-                                                      svcmpeq_n_u8(all_b8x, folded_high_u8x, probe_second)) >>
-                   offset_second;
-        matches &= sz_utf8_uncased_movemask_u8x_sve2_(svcmpeq_n_u8(all_b8x, folded_low_u8x, probe_last),
-                                                      svcmpeq_n_u8(all_b8x, folded_high_u8x, probe_last)) >>
-                   offset_last;
-        matches &= sz_u64_mask_until_serial_(valid_starts);
+        sz_u8_t const *const text = (sz_u8_t const *)haystack_ptr;
+        sz_u64_t first_matches = 0, second_matches = 0, last_matches = 0;
+        for (sz_size_t base = 0; base < chunk_size; base += vector_bytes) {
+            svuint8_t const text_u8x = svld1_u8(svwhilelt_b8_u64(base, chunk_size), text + base);
+            svuint8_t const folded_u8x = sz_utf8_fold_ascii_sve2_(text_u8x);
+            first_matches |= sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_u8x, probe_first)) << base;
+            second_matches |= sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_u8x, probe_second)) << base;
+            last_matches |= sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_u8x, probe_last)) << base;
+        }
+        sz_u64_t matches = first_matches & (second_matches >> offset_second) & (last_matches >> offset_last) &
+                           sz_u64_mask_until_serial_(valid_starts);
 
         while (matches) {
             sz_size_t const candidate_offset = sz_utf8_uncased_pop_candidate_(&matches);
@@ -278,10 +255,10 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_3probe_sve2_( //
 #pragma region Script Folds and Alarms
 
 /** Western European fold: ASCII, Latin-1 uppercase +0x20 (minus multiply sign), Eszett to "ss". */
-STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_western_europe_fold_u8x_sve2_(svuint8_t text_u8x,
-                                                                                    svuint8_t previous_u8x,
-                                                                                    svuint8_t previous2_u8x,
-                                                                                    svuint8_t next_u8x) {
+STRINGZILLA_INLINE svuint8_t sz_utf8_uncased_search_western_europe_fold_u8x_sve2_(svuint8_t text_u8x,
+                                                                                  svuint8_t previous_u8x,
+                                                                                  svuint8_t previous2_u8x,
+                                                                                  svuint8_t next_u8x) {
     sz_unused_(previous2_u8x);
     svbool_t const all_b8x = svptrue_b8();
     svuint8_t result_u8x = sz_utf8_fold_ascii_sve2_(text_u8x);
@@ -299,10 +276,9 @@ STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_western_europe_fold_u8x_sv
 }
 
 /** Western European alarm: width-changing folds route to the serial danger-zone scanner. */
-STRINGZILLA_OUTLINED int sz_utf8_uncased_search_western_europe_alarm_u8x_sve2_(svuint8_t text_u8x,
-                                                                               svuint8_t previous_u8x,
-                                                                               svuint8_t next_u8x,
-                                                                               svbool_t loaded_b8x) {
+STRINGZILLA_INLINE int sz_utf8_uncased_search_western_europe_alarm_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
+                                                                             svuint8_t next_u8x,
+                                                                             svuint8_t relevant_leads_u8x) {
     svbool_t const all_b8x = svptrue_b8();
     svbool_t const after_c5_b8x = svcmpeq_n_u8(all_b8x, previous_u8x, 0xC5);
 
@@ -324,14 +300,14 @@ STRINGZILLA_OUTLINED int sz_utf8_uncased_search_western_europe_alarm_u8x_sve2_(s
     danger_b8x = svorr_b_z( // Sharp S (C3 9F)
         all_b8x, danger_b8x,
         svand_b_z(all_b8x, svcmpeq_n_u8(all_b8x, text_u8x, 0x9F), svcmpeq_n_u8(all_b8x, previous_u8x, 0xC3)));
-    return svptest_any(loaded_b8x, svand_b_z(loaded_b8x, danger_b8x, loaded_b8x));
+    return svptest_any(all_b8x, sz_utf8_uncased_mask_relevant_u8x_sve2_(danger_b8x, previous_u8x, relevant_leads_u8x));
 }
 
 /** Central European fold: Latin-1 +0x20 and Latin Extended-A parity via the shared delta LUTs. */
-STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_central_europe_fold_u8x_sve2_(svuint8_t text_u8x,
-                                                                                    svuint8_t previous_u8x,
-                                                                                    svuint8_t previous2_u8x,
-                                                                                    svuint8_t next_u8x) {
+STRINGZILLA_INLINE svuint8_t sz_utf8_uncased_search_central_europe_fold_u8x_sve2_(svuint8_t text_u8x,
+                                                                                  svuint8_t previous_u8x,
+                                                                                  svuint8_t previous2_u8x,
+                                                                                  svuint8_t next_u8x) {
     sz_unused_(previous2_u8x);
     sz_unused_(next_u8x);
     svbool_t const all_b8x = svptrue_b8();
@@ -359,10 +335,9 @@ STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_central_europe_fold_u8x_sv
 }
 
 /** Central European alarm: cross-block and width-changing folds. */
-STRINGZILLA_OUTLINED int sz_utf8_uncased_search_central_europe_alarm_u8x_sve2_(svuint8_t text_u8x,
-                                                                               svuint8_t previous_u8x,
-                                                                               svuint8_t next_u8x,
-                                                                               svbool_t loaded_b8x) {
+STRINGZILLA_INLINE int sz_utf8_uncased_search_central_europe_alarm_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
+                                                                             svuint8_t next_u8x,
+                                                                             svuint8_t relevant_leads_u8x) {
     sz_unused_(next_u8x);
     svbool_t const all_b8x = svptrue_b8();
     svbool_t const after_c4_b8x = svcmpeq_n_u8(all_b8x, previous_u8x, 0xC4);
@@ -384,14 +359,13 @@ STRINGZILLA_OUTLINED int sz_utf8_uncased_search_central_europe_alarm_u8x_sve2_(s
     danger_b8x = svorr_b_z( // Ligatures (EF AC xx)
         all_b8x, danger_b8x,
         svand_b_z(all_b8x, svcmpeq_n_u8(all_b8x, text_u8x, 0xAC), svcmpeq_n_u8(all_b8x, previous_u8x, 0xEF)));
-    return svptest_any(loaded_b8x, svand_b_z(loaded_b8x, danger_b8x, loaded_b8x));
+    return svptest_any(all_b8x, sz_utf8_uncased_mask_relevant_u8x_sve2_(danger_b8x, previous_u8x, relevant_leads_u8x));
 }
 
 /** Cyrillic fold: second-byte high-nibble offsets after D0 plus the D0 → D1 lead promotion. */
-STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_cyrillic_fold_u8x_sve2_(svuint8_t text_u8x,
-                                                                              svuint8_t previous_u8x,
-                                                                              svuint8_t previous2_u8x,
-                                                                              svuint8_t next_u8x) {
+STRINGZILLA_INLINE svuint8_t sz_utf8_uncased_search_cyrillic_fold_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
+                                                                            svuint8_t previous2_u8x,
+                                                                            svuint8_t next_u8x) {
     sz_unused_(previous2_u8x);
     static sz_u8_t const cyrillic_offset_lut[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x20, 0xE0, 0, 0, 0, 0, 0};
     svbool_t const all_b8x = svptrue_b8();
@@ -409,19 +383,19 @@ STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_cyrillic_fold_u8x_sve2_(sv
 }
 
 /** Cyrillic alarm: Cyrillic Extended-C (E1 B2 80-88) folds into basic 2-byte letters. */
-STRINGZILLA_OUTLINED int sz_utf8_uncased_search_cyrillic_alarm_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
-                                                                         svuint8_t next_u8x, svbool_t loaded_b8x) {
+STRINGZILLA_INLINE int sz_utf8_uncased_search_cyrillic_alarm_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
+                                                                       svuint8_t next_u8x,
+                                                                       svuint8_t relevant_leads_u8x) {
     svbool_t const all_b8x = svptrue_b8();
     svbool_t const danger_b8x = svand_b_z(
         all_b8x, svand_b_z(all_b8x, svcmpeq_n_u8(all_b8x, text_u8x, 0xB2), svcmpeq_n_u8(all_b8x, previous_u8x, 0xE1)),
         sz_utf8_uncased_in_range_u8x_sve2_(next_u8x, 0x80, 0x09));
-    return svptest_any(loaded_b8x, svand_b_z(loaded_b8x, danger_b8x, loaded_b8x));
+    return svptest_any(all_b8x, sz_utf8_uncased_mask_relevant_u8x_sve2_(danger_b8x, previous_u8x, relevant_leads_u8x));
 }
 
 /** Greek fold: the shared CE delta / promotion LUTs, final sigma, and the micro sign join. */
-STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_greek_fold_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
-                                                                           svuint8_t previous2_u8x,
-                                                                           svuint8_t next_u8x) {
+STRINGZILLA_INLINE svuint8_t sz_utf8_uncased_search_greek_fold_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
+                                                                         svuint8_t previous2_u8x, svuint8_t next_u8x) {
     sz_unused_(previous2_u8x);
     svbool_t const all_b8x = svptrue_b8();
     svuint8_t result_u8x = sz_utf8_fold_ascii_sve2_(text_u8x);
@@ -458,8 +432,8 @@ STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_greek_fold_u8x_sve2_(svuin
 }
 
 /** Greek alarm: expanding diaeresis vowels, Greek symbols, Ohm sign, polytonic/archaic leads. */
-STRINGZILLA_OUTLINED int sz_utf8_uncased_search_greek_alarm_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
-                                                                      svuint8_t next_u8x, svbool_t loaded_b8x) {
+STRINGZILLA_INLINE int sz_utf8_uncased_search_greek_alarm_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
+                                                                    svuint8_t next_u8x, svuint8_t relevant_leads_u8x) {
     sz_unused_(next_u8x);
     svbool_t const all_b8x = svptrue_b8();
 
@@ -481,15 +455,14 @@ STRINGZILLA_OUTLINED int sz_utf8_uncased_search_greek_alarm_u8x_sve2_(svuint8_t 
         svand_b_z(all_b8x, svcmpeq_n_u8(all_b8x, text_u8x, 0x84), svcmpeq_n_u8(all_b8x, previous_u8x, 0xE2)));
     danger_b8x = svorr_b_z( // Blanket polytonic & archaic leads
         all_b8x, danger_b8x,
-        svorr_b_z(all_b8x, svcmpeq_n_u8(all_b8x, text_u8x, 0xE1), svcmpeq_n_u8(all_b8x, text_u8x, 0xCD)));
-    return svptest_any(loaded_b8x, svand_b_z(loaded_b8x, danger_b8x, loaded_b8x));
+        svorr_b_z(all_b8x, svcmpeq_n_u8(all_b8x, previous_u8x, 0xE1), svcmpeq_n_u8(all_b8x, previous_u8x, 0xCD)));
+    return svptest_any(all_b8x, sz_utf8_uncased_mask_relevant_u8x_sve2_(danger_b8x, previous_u8x, relevant_leads_u8x));
 }
 
 /** Armenian fold: three second-byte offsets on disjoint lanes plus the two +1 lead promotions. */
-STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_armenian_fold_u8x_sve2_(svuint8_t text_u8x,
-                                                                              svuint8_t previous_u8x,
-                                                                              svuint8_t previous2_u8x,
-                                                                              svuint8_t next_u8x) {
+STRINGZILLA_INLINE svuint8_t sz_utf8_uncased_search_armenian_fold_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
+                                                                            svuint8_t previous2_u8x,
+                                                                            svuint8_t next_u8x) {
     sz_unused_(previous2_u8x);
     svbool_t const all_b8x = svptrue_b8();
     svuint8_t result_u8x = sz_utf8_fold_ascii_sve2_(text_u8x);
@@ -497,7 +470,7 @@ STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_armenian_fold_u8x_sve2_(sv
     svbool_t const after_d5_b8x = svcmpeq_n_u8(all_b8x, previous_u8x, 0xD5);
 
     svbool_t const d4_upper_b8x = svand_b_z(all_b8x, after_d4_b8x,
-                                            sz_utf8_uncased_in_range_u8x_sve2_(text_u8x, 0xB1, 0x4F));
+                                            sz_utf8_uncased_in_range_u8x_sve2_(text_u8x, 0xB1, 0x0F));
     svbool_t const d5_low_b8x = svand_b_z(all_b8x, after_d5_b8x,
                                           sz_utf8_uncased_in_range_u8x_sve2_(text_u8x, 0x80, 0x10));
     svbool_t const d5_high_b8x = svand_b_z(all_b8x, after_d5_b8x,
@@ -509,15 +482,16 @@ STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_armenian_fold_u8x_sve2_(sv
     // Lead +1 rewrites anchor on the lead's own carried next byte, so they survive sub-vector boundaries:
     // D4 -> D5 where next is B1-BF, D5 -> D6 where next is 90-96.
     svbool_t const promotes_d4_b8x = svand_b_z(all_b8x, svcmpeq_n_u8(all_b8x, text_u8x, 0xD4),
-                                               sz_utf8_uncased_in_range_u8x_sve2_(next_u8x, 0xB1, 0x4F));
+                                               sz_utf8_uncased_in_range_u8x_sve2_(next_u8x, 0xB1, 0x0F));
     svbool_t const promotes_d5_b8x = svand_b_z(all_b8x, svcmpeq_n_u8(all_b8x, text_u8x, 0xD5),
                                                sz_utf8_uncased_in_range_u8x_sve2_(next_u8x, 0x90, 0x07));
     return svadd_n_u8_m(svorr_b_z(all_b8x, promotes_d4_b8x, promotes_d5_b8x), result_u8x, 0x01);
 }
 
 /** Armenian alarm: the Ech-Yiwn ligature (D6 87) and the presentation-form ligatures (EF AC xx). */
-STRINGZILLA_OUTLINED int sz_utf8_uncased_search_armenian_alarm_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
-                                                                         svuint8_t next_u8x, svbool_t loaded_b8x) {
+STRINGZILLA_INLINE int sz_utf8_uncased_search_armenian_alarm_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
+                                                                       svuint8_t next_u8x,
+                                                                       svuint8_t relevant_leads_u8x) {
     sz_unused_(next_u8x);
     svbool_t const all_b8x = svptrue_b8();
     svbool_t danger_b8x = svand_b_z(all_b8x, svcmpeq_n_u8(all_b8x, text_u8x, 0x87),
@@ -525,14 +499,14 @@ STRINGZILLA_OUTLINED int sz_utf8_uncased_search_armenian_alarm_u8x_sve2_(svuint8
     danger_b8x = svorr_b_z(
         all_b8x, danger_b8x,
         svand_b_z(all_b8x, svcmpeq_n_u8(all_b8x, text_u8x, 0xAC), svcmpeq_n_u8(all_b8x, previous_u8x, 0xEF)));
-    return svptest_any(loaded_b8x, svand_b_z(loaded_b8x, danger_b8x, loaded_b8x));
+    return svptest_any(all_b8x, sz_utf8_uncased_mask_relevant_u8x_sve2_(danger_b8x, previous_u8x, relevant_leads_u8x));
 }
 
 /** Vietnamese fold: four Latin blocks folding in place, incl. the E1 B8-BB third-byte parity. */
-STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_vietnamese_fold_u8x_sve2_(svuint8_t text_u8x,
-                                                                                svuint8_t previous_u8x,
-                                                                                svuint8_t previous2_u8x,
-                                                                                svuint8_t next_u8x) {
+STRINGZILLA_INLINE svuint8_t sz_utf8_uncased_search_vietnamese_fold_u8x_sve2_(svuint8_t text_u8x,
+                                                                              svuint8_t previous_u8x,
+                                                                              svuint8_t previous2_u8x,
+                                                                              svuint8_t next_u8x) {
     sz_unused_(next_u8x);
     svbool_t const all_b8x = svptrue_b8();
     svuint8_t result_u8x = sz_utf8_fold_ascii_sve2_(text_u8x);
@@ -540,15 +514,20 @@ STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_vietnamese_fold_u8x_sve2_(
     svbool_t const after_c4_b8x = svcmpeq_n_u8(all_b8x, previous_u8x, 0xC4);
     svbool_t const after_c5_b8x = svcmpeq_n_u8(all_b8x, previous_u8x, 0xC5);
     svbool_t const after_c6_b8x = svcmpeq_n_u8(all_b8x, previous_u8x, 0xC6);
+    svbool_t const continuation_b8x = sz_utf8_uncased_in_range_u8x_sve2_(text_u8x, 0x80, 0x40);
 
     svbool_t const c3_target_b8x = svbic_b_z(
         all_b8x, svand_b_z(all_b8x, after_c3_b8x, sz_utf8_uncased_in_range_u8x_sve2_(text_u8x, 0x80, 0x1F)),
         svcmpeq_n_u8(all_b8x, text_u8x, 0x97));
 
     svbool_t const odd_b8x = svcmpeq_n_u8(all_b8x, svand_n_u8_x(all_b8x, text_u8x, 0x01), 0x01);
+    // Odd seconds fold in C4 B9-BE and C5 80-88, which 'İ' (C4 B0) joins to stay as it is
     svbool_t const inverted_b8x = svorr_b_z(
-        all_b8x, svand_b_z(all_b8x, after_c4_b8x, sz_utf8_uncased_in_range_u8x_sve2_(text_u8x, 0xB9, 0x06)),
-        svand_b_z(all_b8x, after_c5_b8x, sz_utf8_uncased_in_range_u8x_sve2_(text_u8x, 0x00, 0x89)));
+        all_b8x,
+        svand_b_z(all_b8x, after_c4_b8x,
+                  svorr_b_z(all_b8x, sz_utf8_uncased_in_range_u8x_sve2_(text_u8x, 0xB9, 0x06),
+                            svcmpeq_n_u8(all_b8x, text_u8x, 0xB0))),
+        svand_b_z(all_b8x, after_c5_b8x, sz_utf8_uncased_in_range_u8x_sve2_(text_u8x, 0x80, 0x09)));
     svbool_t const extended_even_b8x = svbic_b_z(
         all_b8x, svbic_b_z(all_b8x, svorr_b_z(all_b8x, after_c4_b8x, after_c5_b8x), inverted_b8x), odd_b8x);
     svbool_t const fold_extended_b8x = svorr_b_z(all_b8x, extended_even_b8x, svand_b_z(all_b8x, inverted_b8x, odd_b8x));
@@ -563,14 +542,16 @@ STRINGZILLA_OUTLINED svuint8_t sz_utf8_uncased_search_vietnamese_fold_u8x_sve2_(
                                                   sz_utf8_uncased_in_range_u8x_sve2_(text_u8x, 0x96, 0x0A));
     svbool_t const fold_e1_b8x = svbic_b_z(all_b8x, svbic_b_z(all_b8x, after_e1_pair_b8x, excluded_third_b8x), odd_b8x);
 
+    svbool_t const plus_one_b8x = svorr_b_z(continuation_b8x, fold_extended_b8x,
+                                            svorr_b_z(all_b8x, c6_target_b8x, fold_e1_b8x));
     result_u8x = svadd_n_u8_m(c3_target_b8x, result_u8x, 0x20);
-    return svadd_n_u8_m(svorr_b_z(all_b8x, fold_extended_b8x, svorr_b_z(all_b8x, c6_target_b8x, fold_e1_b8x)),
-                        result_u8x, 0x01);
+    return svadd_n_u8_m(plus_one_b8x, result_u8x, 0x01);
 }
 
 /** Vietnamese alarm: the expanding E1 BA 96-9F block and the shared Latin width-changers. */
-STRINGZILLA_OUTLINED int sz_utf8_uncased_search_vietnamese_alarm_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
-                                                                           svuint8_t next_u8x, svbool_t loaded_b8x) {
+STRINGZILLA_INLINE int sz_utf8_uncased_search_vietnamese_alarm_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
+                                                                         svuint8_t next_u8x,
+                                                                         svuint8_t relevant_leads_u8x) {
     svbool_t const all_b8x = svptrue_b8();
 
     svbool_t danger_b8x = svand_b_z( // E1 BA 96-9F (expanding third byte)
@@ -588,12 +569,13 @@ STRINGZILLA_OUTLINED int sz_utf8_uncased_search_vietnamese_alarm_u8x_sve2_(svuin
     danger_b8x = svorr_b_z( // Kelvin (E2 84 xx)
         all_b8x, danger_b8x,
         svand_b_z(all_b8x, svcmpeq_n_u8(all_b8x, text_u8x, 0x84), svcmpeq_n_u8(all_b8x, previous_u8x, 0xE2)));
-    return svptest_any(loaded_b8x, svand_b_z(loaded_b8x, danger_b8x, loaded_b8x));
+    return svptest_any(all_b8x, sz_utf8_uncased_mask_relevant_u8x_sve2_(danger_b8x, previous_u8x, relevant_leads_u8x));
 }
 
 /** Georgian alarm: the historical scripts (Mtavruli, Asomtavruli, Nuskhuri) fold across blocks. */
-STRINGZILLA_OUTLINED int sz_utf8_uncased_search_georgian_alarm_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
-                                                                         svuint8_t next_u8x, svbool_t loaded_b8x) {
+STRINGZILLA_INLINE int sz_utf8_uncased_search_georgian_alarm_u8x_sve2_(svuint8_t text_u8x, svuint8_t previous_u8x,
+                                                                       svuint8_t next_u8x,
+                                                                       svuint8_t relevant_leads_u8x) {
     svbool_t const all_b8x = svptrue_b8();
     svbool_t const after_e1_b8x = svcmpeq_n_u8(all_b8x, previous_u8x, 0xE1);
 
@@ -605,7 +587,7 @@ STRINGZILLA_OUTLINED int sz_utf8_uncased_search_georgian_alarm_u8x_sve2_(svuint8
     danger_b8x = svorr_b_z( // Nuskhuri (E2 B4)
         all_b8x, danger_b8x,
         svand_b_z(all_b8x, svcmpeq_n_u8(all_b8x, text_u8x, 0xB4), svcmpeq_n_u8(all_b8x, previous_u8x, 0xE2)));
-    return svptest_any(loaded_b8x, svand_b_z(loaded_b8x, danger_b8x, loaded_b8x));
+    return svptest_any(all_b8x, sz_utf8_uncased_mask_relevant_u8x_sve2_(danger_b8x, previous_u8x, relevant_leads_u8x));
 }
 
 #pragma endregion Script Folds and Alarms

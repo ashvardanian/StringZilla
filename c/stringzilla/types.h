@@ -2592,10 +2592,8 @@ typedef enum sz_split_kind_t {
  *  @brief A needle analysed once by @c sz_utf8_uncased_needle_init_best for any number of
  *      uncased searches, under any capabilities.
  *
- *  Preparing picks the per-script kernel for the needle in two steps:
- *
- *  1. locating the longest "safe" slice of the needle for the different SIMD folding kernels,
- *  2. shrinking it to the most diverse slice that fits into @c folded_slice when case-folded.
+ *  Preparing picks the script whose kernel searches for the needle, and the slice of the needle
+ *  with the most distinct folded bytes among those that the kernel cannot misread.
  *
  *  Unlike the exact substring search kernels, it uses 4 probe positions instead of 3:
  *
@@ -2617,17 +2615,23 @@ typedef struct sz_utf8_uncased_needle_t {
 
     /** Bytes of the needle that @c folded_slice holds folded. */
     sz_size_t length_in_unfolded;
-    sz_u8_t folded_slice[16];
-    sz_u8_t folded_slice_length;
+
+    /** Bytes used in @c folded_slice. */
+    sz_size_t folded_slice_length;
 
     /** Offset of the second probe in @c folded_slice. */
-    sz_u8_t probe_second;
+    sz_size_t probe_second;
 
     /** Offset of the third probe in @c folded_slice. */
-    sz_u8_t probe_third;
+    sz_size_t probe_third;
+    sz_u8_t folded_slice[16];
+
+    /** Indexed by a lead byte's low nibble, all ones where that letter's alarm matters to
+     *  @c folded_slice. */
+    sz_u8_t relevant_leads[16];
 
     /** The @c sz_utf8_uncased_rune_*_k profile whose kernel searches this needle. */
-    sz_u8_t script;
+    sz_u32_t script;
 } sz_utf8_uncased_needle_t;
 
 /** The one block an engine's tables live in, and the copy its device reads. */

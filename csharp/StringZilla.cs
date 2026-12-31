@@ -1413,11 +1413,12 @@ internal unsafe struct SzUTF8UncasedNeedle {
     public nuint Length;
     public nuint OffsetInUnfolded;
     public nuint LengthInUnfolded;
+    public nuint FoldedSliceLength;
+    public nuint ProbeSecond;
+    public nuint ProbeThird;
     public fixed byte FoldedSlice[16];
-    public byte FoldedSliceLength;
-    public byte ProbeSecond;
-    public byte ProbeThird;
-    public byte Script;
+    public fixed byte RelevantLeads[16];
+    public uint Script;
 }
 
 /// <summary>Incremental SHA-256. Dispose to free the native state.</summary>

@@ -87,11 +87,12 @@ pub struct UTF8UncasedNeedle<'a> {
     length: usize,
     offset_in_unfolded: usize,
     length_in_unfolded: usize,
+    folded_slice_length: usize,
+    probe_second: usize,
+    probe_third: usize,
     folded_slice: [u8; 16],
-    folded_slice_length: u8,
-    probe_second: u8,
-    probe_third: u8,
-    script: u8,
+    relevant_leads: [u8; 16],
+    script: u32,
     _needle: PhantomData<&'a [u8]>,
 }
 

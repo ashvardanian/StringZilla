@@ -174,11 +174,12 @@ public final class Sz {
             JAVA_LONG.withName("length"),
             JAVA_LONG.withName("offset_in_unfolded"),
             JAVA_LONG.withName("length_in_unfolded"),
+            JAVA_LONG.withName("folded_slice_length"),
+            JAVA_LONG.withName("probe_second"),
+            JAVA_LONG.withName("probe_third"),
             MemoryLayout.sequenceLayout(16, JAVA_BYTE).withName("folded_slice"),
-            JAVA_BYTE.withName("folded_slice_length"),
-            JAVA_BYTE.withName("probe_second"),
-            JAVA_BYTE.withName("probe_third"),
-            JAVA_BYTE.withName("script"),
+            MemoryLayout.sequenceLayout(16, JAVA_BYTE).withName("relevant_leads"),
+            JAVA_INT.withName("script"),
             MemoryLayout.paddingLayout(4));
 
     // endregion

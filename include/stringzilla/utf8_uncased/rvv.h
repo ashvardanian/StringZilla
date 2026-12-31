@@ -106,8 +106,10 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_find_cased_rvv_(sz_cptr_t str, sz_size_t le
 /** Folds a length-preserving strip of haystack bytes in place using script-specific rules. */
 typedef void (*sz_utf8_uncased_search_fold_rvv_t_)(sz_u8_t const *text, sz_size_t length, sz_u8_t *folded);
 
-/** Scans a strip for length-changing fold characters; returns the offset of the first, or -1. */
-typedef long (*sz_utf8_uncased_search_alarm_rvv_t_)(sz_u8_t const *text, sz_size_t length);
+/** Scans a strip for characters its fold misreads, with a lead among the @p relevant_leads of the
+ *  needle, as others are harmless; returns the offset of the first, or -1. */
+typedef long (*sz_utf8_uncased_search_alarm_rvv_t_)(sz_u8_t const *text, sz_size_t length,
+                                                    sz_u8_t const *relevant_leads);
 
 /*  Each fold turns @c length bytes of @c text into as many of @c folded, and configures the vector
  *  unit itself, as out-of-line callbacks inherit no configuration. They are only ever called on
@@ -302,7 +304,9 @@ STRINGZILLA_OUTLINED void sz_utf8_uncased_search_armenian_fold_u8m8_rvv_(sz_u8_t
     vuint8m8_t folded_u8m8 = sz_utf8_fold_ascii_rvv_(source_u8m8, vector_length);
 
     vbool1_t d4_second_b1 = __riscv_vmand_mm_b1(
-        after_d4_b1, __riscv_vmsgeu_vx_u8m8_b1(source_u8m8, 0xB1, vector_length), vector_length);
+        after_d4_b1,
+        __riscv_vmsltu_vx_u8m8_b1(__riscv_vsub_vx_u8m8(source_u8m8, 0xB1, vector_length), 0x0F, vector_length),
+        vector_length);
     vbool1_t d5_plus30_b1 = __riscv_vmand_mm_b1(
         after_d5_b1,
         __riscv_vmsltu_vx_u8m8_b1(__riscv_vsub_vx_u8m8(source_u8m8, 0x80, vector_length), 0x10, vector_length),
@@ -314,8 +318,9 @@ STRINGZILLA_OUTLINED void sz_utf8_uncased_search_armenian_fold_u8m8_rvv_(sz_u8_t
     folded_u8m8 = __riscv_vadd_vx_u8m8_mu(__riscv_vmor_mm_b1(d4_second_b1, d5_minus10_b1, vector_length), folded_u8m8,
                                           folded_u8m8, 0xF0, vector_length); // -0x10
     folded_u8m8 = __riscv_vadd_vx_u8m8_mu(d5_plus30_b1, folded_u8m8, folded_u8m8, 0x30, vector_length);
-    vbool1_t promotes_d4_b1 = __riscv_vmand_mm_b1(is_d4_b1, __riscv_vmsgeu_vx_u8m8_b1(next_u8m8, 0xB1, vector_length),
-                                                  vector_length);
+    vbool1_t promotes_d4_b1 = __riscv_vmand_mm_b1(
+        is_d4_b1, __riscv_vmsltu_vx_u8m8_b1(__riscv_vsub_vx_u8m8(next_u8m8, 0xB1, vector_length), 0x0F, vector_length),
+        vector_length);
     vbool1_t promotes_d5_b1 = __riscv_vmand_mm_b1(
         is_d5_b1, __riscv_vmsltu_vx_u8m8_b1(__riscv_vsub_vx_u8m8(next_u8m8, 0x90, vector_length), 0x07, vector_length),
         vector_length);
@@ -365,32 +370,35 @@ STRINGZILLA_OUTLINED void sz_utf8_uncased_search_vietnamese_fold_u8m8_rvv_(sz_u8
     delta_u8m8 = __riscv_vand_vx_u8m8(delta_u8m8, 0x01, vector_length);
     folded_u8m8 = __riscv_vadd_vv_u8m8(folded_u8m8, delta_u8m8, vector_length);
 
-    // Latin Extended Additional E1 B8-BB: even third byte +1 (excluding the E1 BA 96-9F expanding block,
-    // which is alarm-routed). Third byte sits two lanes after the E1 lead and one after the B8-BB second.
+    // Latin Extended Additional E1 B8-BB: even third byte +1, except the expanding E1 BA 96-9F.
+    // Third byte sits two lanes after the E1 lead and one after the B8-BB second.
     vbool1_t after_e1_pair_b1 = __riscv_vmand_mm_b1(
         __riscv_vmseq_vx_u8m8_b1(previous2_u8m8, 0xE1, vector_length),
         __riscv_vmsltu_vx_u8m8_b1(__riscv_vsub_vx_u8m8(previous_u8m8, 0xB8, vector_length), 0x04, vector_length),
         vector_length);
     vbool1_t third_even_b1 = __riscv_vmseq_vx_u8m8_b1(__riscv_vand_vx_u8m8(source_u8m8, 0x01, vector_length), 0,
                                                       vector_length);
-    vbool1_t fold_e1_b1 = __riscv_vmand_mm_b1(after_e1_pair_b1, third_even_b1, vector_length);
+    vbool1_t excluded_third_b1 = __riscv_vmand_mm_b1(
+        __riscv_vmseq_vx_u8m8_b1(previous_u8m8, 0xBA, vector_length),
+        __riscv_vmsltu_vx_u8m8_b1(__riscv_vsub_vx_u8m8(source_u8m8, 0x96, vector_length), 0x0A, vector_length),
+        vector_length);
+    vbool1_t fold_e1_b1 = __riscv_vmand_mm_b1(
+        after_e1_pair_b1, __riscv_vmand_mm_b1(third_even_b1, is_continuation_b1, vector_length), vector_length);
+    fold_e1_b1 = __riscv_vmandn_mm_b1(fold_e1_b1, excluded_third_b1, vector_length);
     folded_u8m8 = __riscv_vadd_vx_u8m8_mu(fold_e1_b1, folded_u8m8, folded_u8m8, 0x01, vector_length);
     __riscv_vse8_v_u8m8(folded, folded_u8m8, vector_length);
 }
 
 #pragma endregion Script Folds
 
-/*  Each alarm returns the lane offset of the first length-changing fold character in the strip, or
- *  -1 if the strip is clean. Anchored at the second byte of each multi-byte pattern, with the lead
- *  read from the @c previous slide and the third byte from the @c next slide, then @c vslide1up
- *  carries the flag back one lane onto the lead, so the returned offset is the sequence start,
- *  which is where the danger-zone handler expects to begin scanning. The slides zero-fill the strip
+/*  Each alarm returns the lane offset of the first misread character in the strip, or -1 if the
+ *  strip is clean. Anchored at the second byte of each multi-byte pattern, with the lead read from
+ *  the @c previous slide and the third byte from the @c next slide. The slides zero-fill the strip
  *  edges, and padded loads keep range compares on @c next safe-negative past the real data.
  *
  *  Danger lanes accumulate as a 0/1 byte vector, one @c vor per rule, keeping the rule algebra free
  *  of the nested mask-intrinsic arity that the mask-domain form invites. The @c equals helper
- *  builds a 0/1 byte from a byte compare; @c alarm_to_lead shifts the second-byte danger flags back
- *  one lane onto the lead and reports the first set. */
+ *  builds a 0/1 byte from a byte compare. */
 #pragma region Script Alarms
 
 STRINGZILLA_INLINE vuint8m8_t sz_utf8_uncased_equals_u8m8_rvv_(vuint8m8_t bytes_u8m8, sz_u8_t value,
@@ -406,14 +414,20 @@ STRINGZILLA_INLINE vuint8m8_t sz_utf8_uncased_in_range_u8m8_rvv_(vuint8m8_t byte
     return __riscv_vmerge_vxm_u8m8(__riscv_vmv_v_x_u8m8(0, vector_length), 1, in_range_b1, vector_length);
 }
 
-STRINGZILLA_INLINE long sz_utf8_uncased_alarm_to_lead_(vuint8m8_t danger_at_second_u8m8, sz_size_t vector_length) {
-    // Carry the second-byte flags back one lane onto the lead (the lower index), then report the first set
-    // lane. The lead precedes its second byte, so this is a slide-down (`dst[i] = src[i+1]`).
-    vuint8m8_t flag_at_lead_u8m8 = __riscv_vslide1down_vx_u8m8(danger_at_second_u8m8, 0, vector_length);
-    return __riscv_vfirst_m_b1(__riscv_vmsne_vx_u8m8_b1(flag_at_lead_u8m8, 0, vector_length), vector_length);
+/** Offset of the first danger whose lead byte, one lane before, may hide the needle's folded
+ *  window, or -1 without one. */
+STRINGZILLA_INLINE long sz_utf8_uncased_mask_relevant_u8m8_rvv_(vuint8m8_t danger_u8m8, vuint8m8_t previous_u8m8,
+                                                                sz_u8_t const *relevant_leads,
+                                                                sz_size_t vector_length) {
+    vbool1_t danger_b1 = __riscv_vmsne_vx_u8m8_b1(danger_u8m8, 0, vector_length);
+    vuint8m8_t relevant_u8m8 = __riscv_vluxei8_v_u8m8_mu(
+        danger_b1, __riscv_vmv_v_x_u8m8(0, vector_length), relevant_leads,
+        __riscv_vand_vx_u8m8(previous_u8m8, 0x0F, vector_length), vector_length);
+    return __riscv_vfirst_m_b1(__riscv_vmsne_vx_u8m8_b1(relevant_u8m8, 0, vector_length), vector_length);
 }
 
-STRINGZILLA_OUTLINED long sz_utf8_uncased_search_western_europe_alarm_u8m8_rvv_(sz_u8_t const *text, sz_size_t length) {
+STRINGZILLA_OUTLINED long sz_utf8_uncased_search_western_europe_alarm_u8m8_rvv_(sz_u8_t const *text, sz_size_t length,
+                                                                                sz_u8_t const *relevant_leads) {
     sz_size_t const vector_length = __riscv_vsetvl_e8m8(length);
     vuint8m8_t source_u8m8 = __riscv_vle8_v_u8m8(text, vector_length);
     vuint8m8_t previous_u8m8 = __riscv_vslide1up_vx_u8m8(source_u8m8, 0, vector_length);
@@ -459,10 +473,11 @@ STRINGZILLA_OUTLINED long sz_utf8_uncased_search_western_europe_alarm_u8m8_rvv_(
         __riscv_vand_vv_u8m8(after_c3_u8m8, sz_utf8_uncased_equals_u8m8_rvv_(source_u8m8, 0x9F, vector_length),
                              vector_length),
         vector_length);
-    return sz_utf8_uncased_alarm_to_lead_(danger_u8m8, vector_length);
+    return sz_utf8_uncased_mask_relevant_u8m8_rvv_(danger_u8m8, previous_u8m8, relevant_leads, vector_length);
 }
 
-STRINGZILLA_OUTLINED long sz_utf8_uncased_search_central_europe_alarm_u8m8_rvv_(sz_u8_t const *text, sz_size_t length) {
+STRINGZILLA_OUTLINED long sz_utf8_uncased_search_central_europe_alarm_u8m8_rvv_(sz_u8_t const *text, sz_size_t length,
+                                                                                sz_u8_t const *relevant_leads) {
     sz_size_t const vector_length = __riscv_vsetvl_e8m8(length);
     vuint8m8_t source_u8m8 = __riscv_vle8_v_u8m8(text, vector_length);
     vuint8m8_t previous_u8m8 = __riscv_vslide1up_vx_u8m8(source_u8m8, 0, vector_length);
@@ -508,10 +523,11 @@ STRINGZILLA_OUTLINED long sz_utf8_uncased_search_central_europe_alarm_u8m8_rvv_(
         __riscv_vand_vv_u8m8(sz_utf8_uncased_equals_u8m8_rvv_(source_u8m8, 0xAC, vector_length),
                              sz_utf8_uncased_equals_u8m8_rvv_(previous_u8m8, 0xEF, vector_length), vector_length),
         vector_length);
-    return sz_utf8_uncased_alarm_to_lead_(danger_u8m8, vector_length);
+    return sz_utf8_uncased_mask_relevant_u8m8_rvv_(danger_u8m8, previous_u8m8, relevant_leads, vector_length);
 }
 
-STRINGZILLA_OUTLINED long sz_utf8_uncased_search_cyrillic_alarm_u8m8_rvv_(sz_u8_t const *text, sz_size_t length) {
+STRINGZILLA_OUTLINED long sz_utf8_uncased_search_cyrillic_alarm_u8m8_rvv_(sz_u8_t const *text, sz_size_t length,
+                                                                          sz_u8_t const *relevant_leads) {
     sz_size_t const vector_length = __riscv_vsetvl_e8m8(length);
     vuint8m8_t source_u8m8 = __riscv_vle8_v_u8m8(text, vector_length);
     vuint8m8_t previous_u8m8 = __riscv_vslide1up_vx_u8m8(source_u8m8, 0, vector_length);
@@ -522,23 +538,22 @@ STRINGZILLA_OUTLINED long sz_utf8_uncased_search_cyrillic_alarm_u8m8_rvv_(sz_u8_
         __riscv_vand_vv_u8m8(sz_utf8_uncased_equals_u8m8_rvv_(source_u8m8, 0xB2, vector_length),
                              sz_utf8_uncased_equals_u8m8_rvv_(previous_u8m8, 0xE1, vector_length), vector_length),
         sz_utf8_uncased_in_range_u8m8_rvv_(next_u8m8, 0x80, 0x09, vector_length), vector_length);
-    return sz_utf8_uncased_alarm_to_lead_(danger_u8m8, vector_length);
+    return sz_utf8_uncased_mask_relevant_u8m8_rvv_(danger_u8m8, previous_u8m8, relevant_leads, vector_length);
 }
 
-STRINGZILLA_OUTLINED long sz_utf8_uncased_search_greek_alarm_u8m8_rvv_(sz_u8_t const *text, sz_size_t length) {
+STRINGZILLA_OUTLINED long sz_utf8_uncased_search_greek_alarm_u8m8_rvv_(sz_u8_t const *text, sz_size_t length,
+                                                                       sz_u8_t const *relevant_leads) {
     sz_size_t const vector_length = __riscv_vsetvl_e8m8(length);
     vuint8m8_t source_u8m8 = __riscv_vle8_v_u8m8(text, vector_length);
     vuint8m8_t previous_u8m8 = __riscv_vslide1up_vx_u8m8(source_u8m8, 0, vector_length);
 
     vuint8m8_t after_ce_u8m8 = sz_utf8_uncased_equals_u8m8_rvv_(previous_u8m8, 0xCE, vector_length);
     vuint8m8_t after_cf_u8m8 = sz_utf8_uncased_equals_u8m8_rvv_(previous_u8m8, 0xCF, vector_length);
-    // 'ΐ','ΰ' (CE 90 / CE B0), plus the unassigned U+03A2 (CE A2) which folds to itself in serial but the
-    // strip's promoting-range delta would mis-fold to 'ς' (CF 82) — route it to the serial scanner instead.
-    vuint8m8_t second_90_b0_a2_u8m8 = __riscv_vor_vv_u8m8(
-        __riscv_vor_vv_u8m8(sz_utf8_uncased_equals_u8m8_rvv_(source_u8m8, 0x90, vector_length),
-                            sz_utf8_uncased_equals_u8m8_rvv_(source_u8m8, 0xB0, vector_length), vector_length),
-        sz_utf8_uncased_equals_u8m8_rvv_(source_u8m8, 0xA2, vector_length), vector_length);
-    vuint8m8_t danger_u8m8 = __riscv_vand_vv_u8m8(after_ce_u8m8, second_90_b0_a2_u8m8, vector_length);
+    // 'ΐ','ΰ' (CE 90 / CE B0).
+    vuint8m8_t second_90_b0_u8m8 = __riscv_vor_vv_u8m8(
+        sz_utf8_uncased_equals_u8m8_rvv_(source_u8m8, 0x90, vector_length),
+        sz_utf8_uncased_equals_u8m8_rvv_(source_u8m8, 0xB0, vector_length), vector_length);
+    vuint8m8_t danger_u8m8 = __riscv_vand_vv_u8m8(after_ce_u8m8, second_90_b0_u8m8, vector_length);
     // Greek symbols (CF 90/91/95/96, CF B0/B1/B4/B5).
     vuint8m8_t second_9x_u8m8 = __riscv_vor_vv_u8m8(
         __riscv_vor_vv_u8m8(sz_utf8_uncased_equals_u8m8_rvv_(source_u8m8, 0x90, vector_length),
@@ -563,20 +578,17 @@ STRINGZILLA_OUTLINED long sz_utf8_uncased_search_greek_alarm_u8m8_rvv_(sz_u8_t c
         __riscv_vand_vv_u8m8(sz_utf8_uncased_equals_u8m8_rvv_(source_u8m8, 0x84, vector_length),
                              sz_utf8_uncased_equals_u8m8_rvv_(previous_u8m8, 0xE2, vector_length), vector_length),
         vector_length);
-    long lead_danger = sz_utf8_uncased_alarm_to_lead_(danger_u8m8, vector_length);
-
-    // Blanket polytonic & archaic LEADS (E1 / CD): these are flagged at their own lane, not the second byte.
-    vbool1_t lead_blanket_b1 = __riscv_vmor_mm_b1(__riscv_vmseq_vx_u8m8_b1(source_u8m8, 0xE1, vector_length),
-                                                  __riscv_vmseq_vx_u8m8_b1(source_u8m8, 0xCD, vector_length),
-                                                  vector_length);
-    long blanket_danger = __riscv_vfirst_m_b1(lead_blanket_b1, vector_length);
-
-    if (lead_danger < 0) return blanket_danger;
-    if (blanket_danger < 0) return lead_danger;
-    return lead_danger < blanket_danger ? lead_danger : blanket_danger;
+    // Blanket polytonic & archaic leads (E1 / CD).
+    danger_u8m8 = __riscv_vor_vv_u8m8(
+        danger_u8m8,
+        __riscv_vor_vv_u8m8(sz_utf8_uncased_equals_u8m8_rvv_(previous_u8m8, 0xE1, vector_length),
+                            sz_utf8_uncased_equals_u8m8_rvv_(previous_u8m8, 0xCD, vector_length), vector_length),
+        vector_length);
+    return sz_utf8_uncased_mask_relevant_u8m8_rvv_(danger_u8m8, previous_u8m8, relevant_leads, vector_length);
 }
 
-STRINGZILLA_OUTLINED long sz_utf8_uncased_search_armenian_alarm_u8m8_rvv_(sz_u8_t const *text, sz_size_t length) {
+STRINGZILLA_OUTLINED long sz_utf8_uncased_search_armenian_alarm_u8m8_rvv_(sz_u8_t const *text, sz_size_t length,
+                                                                          sz_u8_t const *relevant_leads) {
     sz_size_t const vector_length = __riscv_vsetvl_e8m8(length);
     vuint8m8_t source_u8m8 = __riscv_vle8_v_u8m8(text, vector_length);
     vuint8m8_t previous_u8m8 = __riscv_vslide1up_vx_u8m8(source_u8m8, 0, vector_length);
@@ -591,10 +603,11 @@ STRINGZILLA_OUTLINED long sz_utf8_uncased_search_armenian_alarm_u8m8_rvv_(sz_u8_
         __riscv_vand_vv_u8m8(sz_utf8_uncased_equals_u8m8_rvv_(source_u8m8, 0xAC, vector_length),
                              sz_utf8_uncased_equals_u8m8_rvv_(previous_u8m8, 0xEF, vector_length), vector_length),
         vector_length);
-    return sz_utf8_uncased_alarm_to_lead_(danger_u8m8, vector_length);
+    return sz_utf8_uncased_mask_relevant_u8m8_rvv_(danger_u8m8, previous_u8m8, relevant_leads, vector_length);
 }
 
-STRINGZILLA_OUTLINED long sz_utf8_uncased_search_vietnamese_alarm_u8m8_rvv_(sz_u8_t const *text, sz_size_t length) {
+STRINGZILLA_OUTLINED long sz_utf8_uncased_search_vietnamese_alarm_u8m8_rvv_(sz_u8_t const *text, sz_size_t length,
+                                                                            sz_u8_t const *relevant_leads) {
     sz_size_t const vector_length = __riscv_vsetvl_e8m8(length);
     vuint8m8_t source_u8m8 = __riscv_vle8_v_u8m8(text, vector_length);
     vuint8m8_t previous_u8m8 = __riscv_vslide1up_vx_u8m8(source_u8m8, 0, vector_length);
@@ -648,10 +661,11 @@ STRINGZILLA_OUTLINED long sz_utf8_uncased_search_vietnamese_alarm_u8m8_rvv_(sz_u
     vuint8m8_t irregular_u8m8 = sz_utf8_uncased_equals_u8m8_rvv_(__riscv_vand_vx_u8m8(delta_u8m8, 0x80, vector_length),
                                                                  0x80, vector_length);
     danger_u8m8 = __riscv_vor_vv_u8m8(danger_u8m8, irregular_u8m8, vector_length);
-    return sz_utf8_uncased_alarm_to_lead_(danger_u8m8, vector_length);
+    return sz_utf8_uncased_mask_relevant_u8m8_rvv_(danger_u8m8, previous_u8m8, relevant_leads, vector_length);
 }
 
-STRINGZILLA_OUTLINED long sz_utf8_uncased_search_georgian_alarm_u8m8_rvv_(sz_u8_t const *text, sz_size_t length) {
+STRINGZILLA_OUTLINED long sz_utf8_uncased_search_georgian_alarm_u8m8_rvv_(sz_u8_t const *text, sz_size_t length,
+                                                                          sz_u8_t const *relevant_leads) {
     sz_size_t const vector_length = __riscv_vsetvl_e8m8(length);
     vuint8m8_t source_u8m8 = __riscv_vle8_v_u8m8(text, vector_length);
     vuint8m8_t previous_u8m8 = __riscv_vslide1up_vx_u8m8(source_u8m8, 0, vector_length);
@@ -674,7 +688,7 @@ STRINGZILLA_OUTLINED long sz_utf8_uncased_search_georgian_alarm_u8m8_rvv_(sz_u8_
         __riscv_vand_vv_u8m8(sz_utf8_uncased_equals_u8m8_rvv_(source_u8m8, 0xB4, vector_length),
                              sz_utf8_uncased_equals_u8m8_rvv_(previous_u8m8, 0xE2, vector_length), vector_length),
         vector_length);
-    return sz_utf8_uncased_alarm_to_lead_(danger_u8m8, vector_length);
+    return sz_utf8_uncased_mask_relevant_u8m8_rvv_(danger_u8m8, previous_u8m8, relevant_leads, vector_length);
 }
 
 #pragma endregion Script Alarms
@@ -738,36 +752,31 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_rvv_( //
 
         // A strip covers `chunk_size` bytes, but only the first `valid_starts` of them are
         // candidate start positions.
-        sz_size_t chunk_request = available < strip_capacity_k ? available : strip_capacity_k;
+        sz_size_t chunk_request = available < strip_capacity_k ? available : (sz_size_t)strip_capacity_k;
         sz_size_t chunk_size = __riscv_vsetvl_e8m8(chunk_request);
         sz_size_t const valid_starts = chunk_size - folded_window_length + 1;
-        // With danger characters, retreat the step by `folded_window_length - 1` so a multi-byte pattern
-        // straddling the strip edge stays fully visible in the next strip; otherwise advance by all starts.
-        sz_size_t const step = !alarm                                ? valid_starts
-                               : valid_starts > folded_window_length ? valid_starts - (folded_window_length - 1)
-                                                                     : 1;
+        // With danger characters, retreat by 2 bytes, so a 3-byte one split by the strip's end is
+        // whole in the next strip; otherwise advance by all starts.
+        sz_size_t const step = !alarm ? valid_starts : valid_starts > 2 ? valid_starts - 2 : 1;
 
         // Load the strip into a zero-padded buffer, so folds and alarms can read a byte past it.
         sz_u8_t const *source = sz_utf8_uncased_load_padded_u8m8_rvv_(haystack_ptr, chunk_size, source_buffer,
                                                                       strip_capacity_k + fold_pad_k);
 
-        if (alarm) {
-            long danger_offset = alarm(source, chunk_size);
-            if (danger_offset >= 0) {
-                // Scan the whole strip serially: an expanding fold makes the haystack span shorter
-                // than the folded window, so a real match can begin within the window's length of
-                // the strip's end.
-                sz_cptr_t match = sz_utf8_uncased_search_in_danger_zone_( //
-                    haystack, haystack_length,                            //
-                    needle, needle_length,                                //
-                    haystack_ptr, chunk_size,                             //
-                    needle_first_safe_folded_rune,                        //
-                    needle_metadata->offset_in_unfolded,                  //
-                    match_length);
-                if (match) return match;
-                haystack_ptr += step;
-                continue;
-            }
+        // Scan an alarmed strip serially and whole: an expanding fold makes the haystack span
+        // shorter than the folded window, so a real match can begin within the window's length of
+        // the strip's end.
+        if (alarm && alarm(source, chunk_size, needle_metadata->relevant_leads) >= 0) {
+            sz_cptr_t match = sz_utf8_uncased_search_in_danger_zone_( //
+                haystack, haystack_length,                            //
+                needle, needle_length,                                //
+                haystack_ptr, chunk_size,                             //
+                needle_first_safe_folded_rune,                        //
+                needle_metadata->offset_in_unfolded,                  //
+                match_length);
+            if (match) return match;
+            haystack_ptr += step;
+            continue;
         }
 
         // Fold the clean strip in place (one-to-one), then run the 4-probe filter over candidate starts.

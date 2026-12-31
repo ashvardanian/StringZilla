@@ -45,7 +45,7 @@ struct UTF8UncasedNeedle[origin: ImmOrigin](Movable):
     """
 
     var _needle: StringView[Self.origin]
-    var _metadata: Array[UInt64, 5]
+    var _metadata: Array[UInt64, 10]
 
     def __init__(out self, needle: StringView[Self.origin], stream: Stream[_]) raises Error:
         """Prepares a needle. Calls `sz_utf8_uncased_needle_init_best`.
@@ -55,7 +55,7 @@ struct UTF8UncasedNeedle[origin: ImmOrigin](Movable):
             stream: Where to compute.
         """
         self._needle = needle
-        self._metadata = Array[UInt64, 5](fill=0)
+        self._metadata = Array[UInt64, 10](fill=0)
         _check(
             stream.library()
             .symbols()
