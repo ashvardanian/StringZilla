@@ -140,6 +140,11 @@ def test_strings_sort_order_writes_into_out():
     assert tuple(wide[:2]) == strings.sort_order(top=2)
     assert all(x == 12345 for x in wide[2:]), "sort_order(out=...) clobbered past `top`"
 
+    # A `top` of zero writes nothing.
+    untouched = indices(n, 12345)
+    assert strings.sort_order(top=0, out=untouched) is untouched
+    assert all(x == 12345 for x in untouched)
+
     # Rejections: wrong itemsize (2-byte `'H'` on every platform), undersized, read-only, and
     # `sorted()` has no `out=`.
     with pytest.raises(TypeError):
@@ -301,13 +306,13 @@ def test_sorted_and_sort_order_agree_across_backends(
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize("top", [None, 1, 5, 50, 10_000])
+@pytest.mark.parametrize("top", [None, 0, 1, 5, 50, 10_000])
 @pytest.mark.parametrize("count", BATCH_SIZES)
 def test_partial_and_reverse_sorts_agree_across_backends(
     backend_results, rng: Random, count: int, top: int | None, reverse: bool
 ):
     """`top=K` partial sort and `reverse=True` descending sort agree across every `capability_sweep()`
-    backend and with the first K of CPython's `sorted`, for `top` values from below the batch size up to 10_000,
+    backend and with the first K of CPython's `sorted`, for `top` values from zero up to 10_000,
     far beyond it; a divergence is a kernel bug, not a binding bug."""
     native_list = random_batch(rng, count)
     assert_sort_family_matches_oracles(backend_results, native_list, top=top, reverse=reverse)

@@ -40,7 +40,7 @@ PyObject *Strings_sort_order(Strings *self, PyObject *const *args, Py_ssize_t po
                              PyObject *args_names_tuple) {
 
     sz_bool_t reverse = sz_false_k, uncased = sz_false_k;
-    sz_size_t top = 0;
+    sz_size_t top = self->tape.count;
     PyObject *out_obj = NULL;
     if (positional_args_count != 0) {
         PyErr_SetString(PyExc_TypeError, "sort_order() takes no positional arguments");
@@ -94,7 +94,7 @@ PyObject *Strings_sort_order(Strings *self, PyObject *const *args, Py_ssize_t po
 
     sz_size_t const count = self->tape.count;
     // With `top` set, only the leading `top` indices are ordered, so we expose just those.
-    sz_size_t const result_count = (top != 0 && top < count) ? top : count;
+    sz_size_t const result_count = top < count ? top : count;
 
     // Optionally bind a caller-provided output buffer of `sz_size_t` for a zero-allocation path.
     Py_buffer out_view = {0};
@@ -120,9 +120,10 @@ PyObject *Strings_sort_order(Strings *self, PyObject *const *args, Py_ssize_t po
     // Call our sorting algorithm (`reverse` and `uncased` are handled natively).
     sz_strings_view_t strings;
     sz_strings_from_span(&self->tape, &strings);
-    // Skip an empty collection: the kernels report its zero-byte scratch as a failed allocation.
-    sz_status_t status = count ? Strings_run_sort_order_(uncased, &strings, order, top, reverse, capabilities)
-                               : sz_success_k;
+    // Skip an empty result: the kernels take a zero `top` for a full sort, and report the zero-byte
+    // scratch of an empty collection as a failed allocation.
+    sz_status_t status = result_count ? Strings_run_sort_order_(uncased, &strings, order, top, reverse, capabilities)
+                                      : sz_success_k;
     if (status != sz_success_k) {
         sz_py_raise_status(status, "sort_order()");
         goto cleanup;

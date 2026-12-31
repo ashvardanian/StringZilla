@@ -452,7 +452,7 @@ static PyObject *Strings_sorted(Strings *self, PyObject *const *args, Py_ssize_t
                                 PyObject *args_names_tuple) {
     // Parse the keyword-only options: `reverse` and `uncased` as bools, `top` as a count or None.
     sz_bool_t reverse = sz_false_k, uncased = sz_false_k;
-    sz_size_t top = 0;
+    sz_size_t top = self->tape.count;
     if (positional_args_count != 0) {
         PyErr_SetString(PyExc_TypeError, "sorted() takes no positional arguments");
         return NULL;
@@ -507,17 +507,19 @@ static PyObject *Strings_sorted(Strings *self, PyObject *const *args, Py_ssize_t
     sz_size_t *order = PyMem_New(sz_size_t, strings.count);
     if (!order) return PyErr_NoMemory();
 
-    // Skip an empty collection: the kernels report its zero-byte scratch as a failed allocation.
-    sz_status_t status = strings.count ? Strings_run_sort_order_(uncased, &strings, order, top, reverse, capabilities)
-                                       : sz_success_k;
+    // With `top` set, only the leading `top` elements are ordered, so the result keeps just those.
+    sz_size_t const result_count = top < strings.count ? top : strings.count;
+
+    // Skip an empty result: the kernels take a zero `top` for a full sort, and report the zero-byte
+    // scratch of an empty collection as a failed allocation.
+    sz_status_t status = result_count ? Strings_run_sort_order_(uncased, &strings, order, top, reverse, capabilities)
+                                      : sz_success_k;
     if (status != sz_success_k) {
         PyMem_Free(order);
         sz_py_raise_status(status, "sorted()");
         return NULL;
     }
 
-    // With `top` set, only the leading `top` elements are ordered, so the result keeps just those.
-    sz_size_t const result_count = (top != 0 && top < strings.count) ? top : strings.count;
     PyObject *result = Strings_gather_(&strings, order, result_count, "sorted()");
     PyMem_Free(order);
     return result;
