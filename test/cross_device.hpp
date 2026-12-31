@@ -2751,6 +2751,14 @@ inline void check_regex_device_unit_(auto const &backend) {
     check_regex_against_serial_(backend,
                                 {"", "a", "baaab", "\xD0\xB6" "a\xD0\xB6", "\xFF\x80"}, // "\xB6a" is one escape
                                 {"a*", "b|"});
+    // "\\B" holds inside a letter and before stray continuation bytes too, where no verb reports it.
+    // The last text is wide enough for a group of lanes to walk together.
+    std::string const accented = repeat("a\xC3\xA9", 500) + "z";
+    std::vector<std::string> const letters {"a\xC3\xA9z", "a\xE2\x82\xACz", "\xC3\xA9",  "ab",   "a",      "",
+                                            "\xA9z",      "z\xA9",          "\x80\x80z", "\x80", "a\n\nz", "a\n",
+                                            accented};
+    for (std::string const pattern : {"\\B", "(?:x|\\B)", "^$", "(?m)^$"})
+        check_regex_against_serial_(backend, letters, {pattern});
     check_regex_against_serial_(backend, {"one\ntwo\n", "x", "  word  "}, {"(?m)^\\w+$", "\\b", "\\z"});
 
     // 45 haystacks run past one ballot and end mid-byte, so the bitmap's tail bits count too.

@@ -3859,6 +3859,22 @@ STRINGZILLA_INLINE sz_size_t sz_regex_boundary_(sz_cptr_t haystack, sz_size_t le
 }
 
 /**
+ *  @brief Whether @p engine matches empty in some places but not at the end of every text, like
+ *      <tt>\\B</tt> or <tt>^$</tt>; it needs @c reverse_rows and no lookarounds.
+ *
+ *  A walk that only asks where a match may start counts such a match inside a letter too, where no
+ *  verb reports one. All assertions that hold there hold in the empty text, but for <tt>\\b</tt> after a
+ *  word byte, which also holds where that word starts.
+ */
+STRINGZILLA_INLINE sz_bool_t sz_regex_matches_empty_sometimes_(sz_regex_engine_t const *engine) {
+    sz_u32_t const *const ends = engine->reverse_rows + engine->reverse_starts[0];
+    sz_u32_t column = 0;
+    if (ends[engine->classes_count] < engine->reverse_accepts_begin) return sz_false_k;
+    while (column != engine->classes_count && ends[column] >= engine->reverse_accepts_begin) ++column;
+    return (sz_bool_t)(column != engine->classes_count);
+}
+
+/**
  *  @brief Whether so few bytes of <tt>[begin, end)</tt> leave the start pass's idle states that skipping
  *      between them beats walking in lockstep, judged by 64 evenly spaced samples, as in
  *      @c substrings.

@@ -178,7 +178,7 @@ STRINGZILLA_API sz_status_t sz_regex_workspace(sz_regex_engine_t const *engine, 
  *
  *  Device rounds walk every byte at once, as the counts' do, and keep only which haystacks matched.
  *  On Metal, a byte-exact engine without lookarounds runs no rounds, and each haystack's walk stops
- *  at its first match instead.
+ *  at its first match instead, unless a pattern matches empty in some places only, like <tt>\\B</tt>.
  *
  *  @param[in] engine A compiled vocabulary.
  *  @param[in] haystacks The texts to search, in any layout; their bytes are read in place.

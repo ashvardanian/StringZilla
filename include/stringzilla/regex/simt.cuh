@@ -2317,7 +2317,8 @@ STRINGZILLA_DEVICE void sz_regex_compose_exits_simt_(sz_regex_exits_simt_t *left
  *  @c sz_regex_engine_init_serial compiled into memory the host writes and the device reads, taken
  *  by value with its tables read where they were compiled, or moved onto the device copy that its
  *  @c tables.device names by @c sz_regex_engine_on_device_; the @c first walks take a byte-exact
- *  engine whose @c reverse_rows exist and which holds no lookarounds. */
+ *  engine whose @c reverse_rows exist and which holds no lookarounds, unless
+ *  @ref sz_regex_matches_empty_sometimes_ holds. */
 #pragma region Walks
 
 /**

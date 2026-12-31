@@ -1884,7 +1884,7 @@ inline void sz_regex_compose_exits_metal_(thread sz_regex_exits_metal_t &left,
  *  nothing, so a product calls it from a kernel of its own under any launch, having staged
  *  `reverse_rows` with `sz_regex_stage_table_metal_`, and with the launch record that
  *  `sz_regex_round_init_metal_` fills on the host. The walks take a byte-exact engine with no
- *  lookarounds whose `reverse_rows` exist. */
+ *  lookarounds whose `reverse_rows` exist, unless `sz_regex_matches_empty_sometimes_` holds. */
 
 /**
  *  @brief Walks bytes @p chunk_begin to @p chunk_end of a byte-exact @p text right to left from the

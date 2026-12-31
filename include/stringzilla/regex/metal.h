@@ -40,7 +40,8 @@
  *
  *  A contains call on a byte-exact engine without lookarounds runs no rounds: each haystack's
  *  start-finding walk stops at its first match, a SIMD group's lanes walking the short haystacks
- *  alone and each long one together, and the overflow word is zero, as no workspace bounds it.
+ *  alone and each long one together, and the overflow word is zero, as no workspace bounds it. An
+ *  engine that matches empty in some places only runs the rounds, which pass those inside a letter.
  */
 #ifndef STRINGZILLA_REGEX_METAL_H_
 #define STRINGZILLA_REGEX_METAL_H_
@@ -1432,7 +1433,8 @@ STRINGZILLA_API sz_status_t sz_regex_contains_metal(sz_regex_engine_t const *eng
     arguments.contained_skew = (sz_u64_t)((sz_size_t)contained % 4);
     // A byte-exact engine without lookarounds answers from the start-finding walk alone, each
     // haystack's walk stopping at its first match; any other runs the rounds, as the counts do.
-    if (engine->case_sensitivity == sz_cased_k && !engine->lookarounds_count && engine->reverse_rows)
+    if (engine->case_sensitivity == sz_cased_k && !engine->lookarounds_count && engine->reverse_rows &&
+        !sz_regex_matches_empty_sometimes_(engine))
         status = sz_regex_launch_strided_metal_("sz_regex_contains_metal_kernel_",
                                                 sz_size_divide_round_up(haystacks->count, 32) * 32, &arguments, buffers,
                                                 &call);
