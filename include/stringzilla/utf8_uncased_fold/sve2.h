@@ -127,7 +127,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_uncased_fold_latin_chunk_sve2_(sz_cptr_t so
         sz_size_t const chunk_span = 64 - chunk_base < chunk_bytes ? 64 - chunk_base : chunk_bytes;
         svbool_t const loaded_b8x = svwhilelt_b8_u64(0, (sz_u64_t)chunk_span);
         svuint8_t const source_u8x = svld1_u8(loaded_b8x, (sz_u8_t const *)source + chunk_base);
-        sz_size_t const peek_span = 64 - chunk_base > chunk_bytes ? chunk_bytes : 0;
+        sz_size_t const peek_span = 64 - chunk_base > chunk_bytes ? 64 - chunk_base - chunk_bytes : 0;
         svuint8_t const peek_u8x = svld1_u8(svwhilelt_b8_u64(0, (sz_u64_t)peek_span),
                                             (sz_u8_t const *)source + chunk_base + (peek_span ? chunk_bytes : 0));
         svuint8_t const next_byte_u8x = svext_u8(source_u8x, peek_u8x, 1);
@@ -268,7 +268,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_uncased_fold_cyrillic_chunk_sve2_(sz_cptr_t
         sz_size_t const chunk_span = 64 - chunk_base < chunk_bytes ? 64 - chunk_base : chunk_bytes;
         svbool_t const loaded_b8x = svwhilelt_b8_u64(0, (sz_u64_t)chunk_span);
         svuint8_t const source_u8x = svld1_u8(loaded_b8x, (sz_u8_t const *)source + chunk_base);
-        sz_size_t const peek_span = 64 - chunk_base > chunk_bytes ? chunk_bytes : 0;
+        sz_size_t const peek_span = 64 - chunk_base > chunk_bytes ? 64 - chunk_base - chunk_bytes : 0;
         svuint8_t const peek_u8x = svld1_u8(svwhilelt_b8_u64(0, (sz_u64_t)peek_span),
                                             (sz_u8_t const *)source + chunk_base + (peek_span ? chunk_bytes : 0));
         svuint8_t const next_byte_u8x = svext_u8(source_u8x, peek_u8x, 1);
@@ -329,7 +329,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_uncased_fold_greek_chunk_sve2_(sz_cptr_t so
         sz_size_t const chunk_span = 64 - chunk_base < chunk_bytes ? 64 - chunk_base : chunk_bytes;
         svbool_t const loaded_b8x = svwhilelt_b8_u64(0, (sz_u64_t)chunk_span);
         svuint8_t const source_u8x = svld1_u8(loaded_b8x, (sz_u8_t const *)source + chunk_base);
-        sz_size_t const peek_span = 64 - chunk_base > chunk_bytes ? chunk_bytes : 0;
+        sz_size_t const peek_span = 64 - chunk_base > chunk_bytes ? 64 - chunk_base - chunk_bytes : 0;
         svuint8_t const peek_u8x = svld1_u8(svwhilelt_b8_u64(0, (sz_u64_t)peek_span),
                                             (sz_u8_t const *)source + chunk_base + (peek_span ? chunk_bytes : 0));
         svuint8_t const next_byte_u8x = svext_u8(source_u8x, peek_u8x, 1);
@@ -408,7 +408,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_uncased_fold_armenian_chunk_sve2_(sz_cptr_t
         sz_size_t const chunk_span = 64 - chunk_base < chunk_bytes ? 64 - chunk_base : chunk_bytes;
         svbool_t const loaded_b8x = svwhilelt_b8_u64(0, (sz_u64_t)chunk_span);
         svuint8_t const source_u8x = svld1_u8(loaded_b8x, (sz_u8_t const *)source + chunk_base);
-        sz_size_t const peek_span = 64 - chunk_base > chunk_bytes ? chunk_bytes : 0;
+        sz_size_t const peek_span = 64 - chunk_base > chunk_bytes ? 64 - chunk_base - chunk_bytes : 0;
         svuint8_t const peek_u8x = svld1_u8(svwhilelt_b8_u64(0, (sz_u64_t)peek_span),
                                             (sz_u8_t const *)source + chunk_base + (peek_span ? chunk_bytes : 0));
         svuint8_t const next_byte_u8x = svext_u8(source_u8x, peek_u8x, 1);
@@ -484,7 +484,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_uncased_fold_georgian_chunk_sve2_(sz_cptr_t
         sz_size_t const chunk_span = 64 - chunk_base < chunk_bytes ? 64 - chunk_base : chunk_bytes;
         svbool_t const loaded_b8x = svwhilelt_b8_u64(0, (sz_u64_t)chunk_span);
         svuint8_t const source_u8x = svld1_u8(loaded_b8x, (sz_u8_t const *)source + chunk_base);
-        sz_size_t const peek_span = 64 - chunk_base > chunk_bytes ? chunk_bytes : 0;
+        sz_size_t const peek_span = 64 - chunk_base > chunk_bytes ? 64 - chunk_base - chunk_bytes : 0;
         svuint8_t const peek_u8x = svld1_u8(svwhilelt_b8_u64(0, (sz_u64_t)peek_span),
                                             (sz_u8_t const *)source + chunk_base + (peek_span ? chunk_bytes : 0));
         svuint8_t const next_byte_u8x = svext_u8(source_u8x, peek_u8x, 1);
@@ -564,7 +564,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_uncased_fold_guarded_chunk_sve2_(sz_cptr_t 
         sz_size_t const chunk_span = 64 - chunk_base < chunk_bytes ? 64 - chunk_base : chunk_bytes;
         svbool_t const loaded_b8x = svwhilelt_b8_u64(0, (sz_u64_t)chunk_span);
         svuint8_t const source_u8x = svld1_u8(loaded_b8x, (sz_u8_t const *)source + chunk_base);
-        sz_size_t const peek_span = 64 - chunk_base > chunk_bytes ? chunk_bytes : 0;
+        sz_size_t const peek_span = 64 - chunk_base > chunk_bytes ? 64 - chunk_base - chunk_bytes : 0;
         svuint8_t const peek_u8x = svld1_u8(svwhilelt_b8_u64(0, (sz_u64_t)peek_span),
                                             (sz_u8_t const *)source + chunk_base + (peek_span ? chunk_bytes : 0));
         svuint8_t const next_byte_u8x = svext_u8(source_u8x, peek_u8x, 1);

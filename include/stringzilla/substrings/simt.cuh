@@ -759,7 +759,8 @@ STRINGZILLA_DEVICE sz_size_t sz_substrings_walk_chunk_uncased_simt_(sz_substring
 
     // A fold restarts only on a lead byte, so the walk snaps outward to one - never inward, which
     // would drop a match whose needle began mid-codepoint.
-    while (walk_begin != 0 && sz_utf8_is_continuation_(haystack_bytes[walk_begin])) --walk_begin;
+    for (int back = 0; back != 3 && walk_begin != 0 && sz_utf8_is_continuation_(haystack_bytes[walk_begin]); ++back)
+        --walk_begin;
 
     // Each codepoint folds into an image held in registers, which the automaton steps through a
     // byte at a time; only a byte ending a folded rune can end a match.
