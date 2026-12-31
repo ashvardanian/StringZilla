@@ -288,11 +288,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_sve2_( //
             // planes with scalar algebra.
             sz_utf8_graphemes_bit_route_t const route = sz_utf8_graphemes_bit_route_build_(start_lanes);
             sz_u64_t const dense_ones = sz_utf8_graphemes_bit_gather_(start_lanes, &route);
-            if (!dense_ones) {
-                base = length;
-                break;
-            } // defensive: cannot happen for valid input
-            int const count = (int)(64 - __clzll(dense_ones));
+            int const count = dense_ones ? (int)(64 - __clzll(dense_ones)) : 0;
             sz_u64_t const valid = dense_ones;
             sz_u64_t dense_planes[7];
             for (int bit = 0; bit < 7; ++bit)

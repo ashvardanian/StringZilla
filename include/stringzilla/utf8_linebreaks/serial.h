@@ -653,6 +653,31 @@ enum {
     sz_utf8_linebreaks_side_dotted_k = 0x100
 };
 
+/** What a break left open by one window still waits for, named after the cluster it precedes. */
+enum {
+
+    /** nothing is left open */
+    sz_utf8_linebreaks_deferred_none_k = 0,
+
+    /** "SP x [QU&Pf]" before a class LB15b lists */
+    sz_utf8_linebreaks_deferred_final_quote_k,
+
+    /** "[EAW] x QU" unless the next cluster is East-Asian too (LB19a) */
+    sz_utf8_linebreaks_deferred_wide_quote_k,
+
+    /** "SP / IS" before NU (LB15c) */
+    sz_utf8_linebreaks_deferred_infix_k,
+
+    /** "(PR|PO) x OP" before NU or IS NU (LB25) */
+    sz_utf8_linebreaks_deferred_opener_k,
+
+    /** the same, with the IS already seen */
+    sz_utf8_linebreaks_deferred_opener_infix_k,
+
+    /** "(AK|AS) x (AK|AS)" before VF (LB28a) */
+    sz_utf8_linebreaks_deferred_aksara_k
+};
+
 /** Window state carried across the 64-lane block edge: the left context and the open runs
  *  straddling into lane 0, so the next window decides its first cluster's break-before with no byte
  *  re-read and no overlap. */
@@ -705,6 +730,9 @@ typedef struct sz_utf8_linebreaks_carry_t {
 
     /** lane 0 continues an open "[QU&Pi] SP*" governed run (LB15a) */
     sz_u8_t qupi_sp_open;
+
+    /** what the break before the last cluster still waits for */
+    sz_u8_t deferred;
 } sz_utf8_linebreaks_carry_t;
 
 /** Is the carried one-hot class word @p class_bits set for class @p cls? @p class_bits is hoisted
@@ -725,9 +753,14 @@ typedef struct sz_utf8_linebreaks_window_t {
     /** Break-before bits at cluster-base lanes. */
     sz_u64_t breaks;
 
-    /** Lowest lane whose verdict needs context past the window edge; lanes below it
-     *  can be committed. */
+    /** Bytes to commit and advance by, never 0: the lanes below need no context past the edge. */
     sz_size_t resolved;
+
+    /** Lane 0's own break is left to a later window. */
+    sz_bool_t defers;
+
+    /** The break an earlier window deferred turns out to be one. */
+    sz_bool_t deferred_break;
 } sz_utf8_linebreaks_window_t;
 
 /** Start-of-text carry: no previous cluster, all runs closed. */
@@ -738,8 +771,43 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_carry_t sz_utf8_linebreaks_carry_sot_(void
     carry.left_eaw = 0, carry.left2_eaw = 0, carry.left_pf = 0, carry.left_aksara = 0, carry.left2_aksara = 0,
     carry.left_extpict_cn = 0;
     carry.prev_is_zwj = 0, carry.open_sp_opener = 0xFF, carry.in_nu_run = 0, carry.in_nu_close = 0, carry.ri_open = 0,
-    carry.ri_parity_odd = 0, carry.qupi_sp_open = 0;
+    carry.ri_parity_odd = 0, carry.qupi_sp_open = 0, carry.deferred = sz_utf8_linebreaks_deferred_none_k;
     return carry;
+}
+
+/** Lane 0 if a mark there attaches to the carried cluster (LB9), else no lane (LB10). */
+STRINGZILLA_INLINE sz_u64_t sz_utf8_linebreaks_carried_base_(sz_utf8_linebreaks_carry_t carry) {
+    sz_u64_t const unattachable = (1ull << sz_utf8_linebreaks_bk_k) | (1ull << sz_utf8_linebreaks_cr_k) |
+                                  (1ull << sz_utf8_linebreaks_lf_k) | (1ull << sz_utf8_linebreaks_nl_k) |
+                                  (1ull << sz_utf8_linebreaks_sp_k) | (1ull << sz_utf8_linebreaks_zw_k);
+    return carry.have_prev && !(carry.previous_class_bit & unattachable);
+}
+
+/** Classes that keep a final quote attached to what precedes it (LB15b). */
+STRINGZILLA_CONSTEXPR sz_u64_t sz_utf8_linebreaks_after_final_quote_(void) {
+    return (1ull << sz_utf8_linebreaks_sp_k) | (1ull << sz_utf8_linebreaks_gl_k) | (1ull << sz_utf8_linebreaks_wj_k) |
+           (1ull << sz_utf8_linebreaks_cl_k) | (1ull << sz_utf8_linebreaks_qu_k) | (1ull << sz_utf8_linebreaks_cp_k) |
+           (1ull << sz_utf8_linebreaks_ex_k) | (1ull << sz_utf8_linebreaks_is_k) | (1ull << sz_utf8_linebreaks_sy_k) |
+           (1ull << sz_utf8_linebreaks_bk_k) | (1ull << sz_utf8_linebreaks_cr_k) | (1ull << sz_utf8_linebreaks_lf_k) |
+           (1ull << sz_utf8_linebreaks_nl_k) | (1ull << sz_utf8_linebreaks_zw_k);
+}
+
+/** Settles a @p deferred break by the one-hot classes of the two clusters after it, each 0 where
+ *  the text ends before the cluster. */
+STRINGZILLA_INLINE sz_bool_t sz_utf8_linebreaks_settle_(sz_u8_t deferred, sz_u64_t next_bit, sz_bool_t next_is_wide,
+                                                        sz_u64_t next2_bit) {
+    sz_u64_t const numeric = 1ull << sz_utf8_linebreaks_nu_k, infix = 1ull << sz_utf8_linebreaks_is_k;
+    switch (deferred) {
+    case sz_utf8_linebreaks_deferred_final_quote_k:
+        return (sz_bool_t)(next_bit && !(next_bit & sz_utf8_linebreaks_after_final_quote_()));
+    case sz_utf8_linebreaks_deferred_wide_quote_k: return next_is_wide;
+    case sz_utf8_linebreaks_deferred_infix_k: return (sz_bool_t)(next_bit == numeric);
+    case sz_utf8_linebreaks_deferred_opener_k:
+        return (sz_bool_t)(next_bit != numeric && !(next_bit == infix && next2_bit == numeric));
+    case sz_utf8_linebreaks_deferred_opener_infix_k: return (sz_bool_t)(next_bit != numeric);
+    case sz_utf8_linebreaks_deferred_aksara_k: return (sz_bool_t)(next_bit != 1ull << sz_utf8_linebreaks_vf_k);
+    default: return sz_false_k;
+    }
 }
 
 /** Largest byte prefix of a decode window whose codepoints are all fully loaded, from the plain u64
@@ -790,6 +858,13 @@ STRINGZILLA_CONSTEXPR sz_u64_t sz_utf8_linebreaks_effective_range_(sz_utf8_lineb
     return accumulated;
 }
 
+/** Whether the last codepoint below @p edge is a ZWJ, which LB8a joins to what follows, whichever
+ *  base LB9 attached it to. Of two masks without a common lane, the greater has the higher one. */
+STRINGZILLA_INLINE sz_u8_t sz_utf8_linebreaks_ends_in_zwj_(sz_utf8_linebreaks_frame_t const *frame, sz_size_t edge) {
+    sz_u64_t const starts = frame->starts & sz_u64_mask_until_serial_(edge);
+    return (sz_u8_t)((starts & frame->raw_zwj) > (starts & ~frame->raw_zwj));
+}
+
 /** Previous-cluster mask: bit k set means the cluster ending just before lane k has a base
  *  in @p class_base. */
 STRINGZILLA_INLINE sz_u64_t sz_utf8_linebreaks_prev_(sz_u64_t class_base, sz_u64_t gate) {
@@ -833,16 +908,16 @@ STRINGZILLA_INLINE sz_u64_t sz_utf8_linebreaks_run_byte_(sz_u64_t opener, sz_u64
  *  @brief Inclusive segmented prefix-XOR of @p members over each contiguous @p run_gate run, for
  *      LB30a RI parity.
  *
- *  When @p inbound_parity is set, an odd virtual member below lane 0 toggles the whole leading run.
+ *  A run that starts at the @p inbound lane follows an odd carried one, which toggles it whole.
  *  The prefix-XOR scan is the shared substrate primitive; this wrapper adds the RI-pairing
  *  inbound-run seed, mirroring the word kernel's @c ri_join_.
  *
  *  @return The per-lane inclusive parity.
  */
 STRINGZILLA_INLINE sz_u64_t sz_utf8_linebreaks_segmented_parity_(sz_u64_t members, sz_u64_t run_gate,
-                                                                 sz_bool_t inbound_parity) {
+                                                                 sz_u64_t inbound) {
     sz_u64_t bits = sz_u64_segmented_parity_(members, run_gate);
-    if (inbound_parity) bits ^= sz_u64_fill_right_(run_gate & 1ull, run_gate);
+    if (inbound) bits ^= sz_u64_fill_right_(run_gate & inbound, run_gate);
     return bits;
 }
 
@@ -860,13 +935,17 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_window_t sz_utf8_linebreaks_decide_window_
     sz_utf8_linebreaks_frame_t const *frame, sz_u8_t const *effective_class_byte, sz_u8_t const *side_byte,
     sz_utf8_linebreaks_carry_t carry, sz_utf8_linebreaks_carry_t *carry_out, sz_size_t complete_limit,
     sz_bool_t more_text) {
-    sz_u64_t const base = frame->base, gate = frame->gate, non_start = frame->non_start;
-    sz_utf8_linebreaks_window_t empty;
-    empty.breaks = 0, empty.resolved = complete_limit;
+    sz_u64_t const base = frame->base & sz_u64_mask_until_serial_(complete_limit);
+    sz_u64_t const gate = frame->gate, non_start = frame->non_start;
+    sz_utf8_linebreaks_window_t result;
+    result.breaks = 0, result.resolved = complete_limit, result.defers = sz_false_k;
+    result.deferred_break = sz_false_k;
     if (!base) {
-        //  All-ignorable window: nothing to decide, thread the inbound carry forward unchanged.
+        //  Marks alone: whatever they attach to stays the left context.
+        carry.prev_is_zwj = sz_utf8_linebreaks_ends_in_zwj_(frame, complete_limit);
         if (carry_out) *carry_out = carry;
-        return empty;
+        if (!more_text) result.deferred_break = sz_utf8_linebreaks_settle_(carry.deferred, 0, sz_false_k, 0);
+        return result;
     }
     sz_bool_t const is_sot = (sz_bool_t)(!carry.have_prev);
     sz_bool_t const is_eot = (sz_bool_t)(!more_text);
@@ -1040,7 +1119,7 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_window_t sz_utf8_linebreaks_decide_window_
     // LB8a: ZWJ x (codepoint-level: previous codepoint is the original ZWJ class). A carried bare ZWJ joins lane 0.
     {
         sz_u64_t zwj_join_targets = (sz_u64_fill_right_(zwj_starts, non_start) << 1) & base;
-        if (carry.prev_is_zwj) zwj_join_targets |= edge;
+        if (carry.prev_is_zwj) zwj_join_targets |= edge & 1ull;
         sz_utf8_linebreaks_force_join_(zwj_join_targets & interior_lanes, base, &settled);
     }
     // LB9: x (attached CM|ZWJ) -- attached marks are never base lanes, so no break-before exists there (implicit).
@@ -1078,8 +1157,9 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_window_t sz_utf8_linebreaks_decide_window_
         sz_utf8_linebreaks_prevc_(quote_initial_governance, gate, (sz_bool_t)carry.qupi_sp_open, edge) & interior_lanes,
         base, &settled);
     // LB15b: x [QU&Pf] (followed by allowed | eot)
+    sz_u64_t const quote_final = class_quotation & side_quote_final;
+    sz_u64_t const hinging_final_quotes = quote_final & ~settled;
     {
-        sz_u64_t const quote_final = class_quotation & side_quote_final;
         sz_u64_t const right_context_set = class_space | class_glue | class_word_joiner | class_close_punctuation |
                                            class_quotation | class_close_parenthesis | class_exclamation |
                                            class_infix_separator | class_symbol | class_break_mandatory |
@@ -1091,6 +1171,7 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_window_t sz_utf8_linebreaks_decide_window_
     // LB15.3: SP / IS NU
     sz_u64_t const space_prev = sz_utf8_linebreaks_prevc_(
         class_space, gate, sz_utf8_linebreaks_class_is_(left_bit, sz_utf8_linebreaks_sp_k), edge);
+    sz_u64_t const hinging_infixes = space_prev & class_infix_separator & ~settled;
     sz_utf8_linebreaks_force_break_(
         (space_prev & class_infix_separator & sz_utf8_linebreaks_next_(class_numeric, gate)) & interior_lanes, base,
         &settled, &breaks);
@@ -1109,6 +1190,7 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_window_t sz_utf8_linebreaks_decide_window_
     // LB19 group (East-Asian-aware quotation); every term reads a QU cluster, so skip when none is
     // present in the window and the carried left is neither a QU nor an East-Asian cluster that
     // LB19 reads across the edge.
+    sz_u64_t hinging_wide_quotes = 0;
     if (class_quotation || sz_utf8_linebreaks_class_is_(left_bit, sz_utf8_linebreaks_qu_k) ||
         left_is_east_asian_width || left2_is_east_asian_width) {
         sz_u64_t const previous_east_asian_width = sz_utf8_linebreaks_prevc_(side_east_asian_width, gate,
@@ -1128,6 +1210,7 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_window_t sz_utf8_linebreaks_decide_window_
                 interior_lanes,
             base, &settled);
         sz_utf8_linebreaks_force_join_((class_quotation & ~previous_east_asian_width) & interior_lanes, base, &settled);
+        hinging_wide_quotes = class_quotation & interior_lanes & ~settled;
         sz_utf8_linebreaks_force_join_((class_quotation & (~next_east_asian_width | end_of_text)) & interior_lanes,
                                        base, &settled);
         sz_utf8_linebreaks_force_join_((quotation_prev & ~side_east_asian_width) & interior_lanes, base, &settled);
@@ -1436,7 +1519,7 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_window_t sz_utf8_linebreaks_decide_window_
     // straddling in from the previous window toggles the leading run via the inbound-parity seed.
     if (class_regional_indicator) {
         sz_u64_t const ri_run_gate = sz_u64_fill_right_(class_regional_indicator, gate) | class_regional_indicator;
-        sz_bool_t const inbound = (sz_bool_t)(carry.ri_open && carry.ri_parity_odd);
+        sz_u64_t const inbound = carry.ri_open && carry.ri_parity_odd ? first_base : 0;
         sz_u64_t const inclusive = sz_utf8_linebreaks_segmented_parity_(class_regional_indicator, ri_run_gate, inbound);
         sz_utf8_linebreaks_force_join_((class_regional_indicator & ~inclusive) & interior_lanes, base, &settled);
     }
@@ -1460,65 +1543,62 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_window_t sz_utf8_linebreaks_decide_window_
     // LB31: break everywhere else.
     breaks |= interior_lanes & ~settled;
 
-    //  Trust horizon: the lowest lane whose break-before verdict needs context past the window edge. Open unbounded
-    //  lookahead runs (NU runs, "X SP*" opener runs, "[QU&Pi] SP*" runs) that flood to the top valid lane are
-    //  undecided, and the bounded +2-codepoint lookahead (LB19 East-Asian, LB25 PO/PR OP IS? NU) leaves the top two
-    //  codepoints of the complete region undecided. At the buffer tail there is no next window, so nothing clamps.
-    sz_u64_t const symbol_or_infix_all = class_symbol | class_infix_separator;
-    sz_u64_t const nu_seed_all =
-        class_numeric | (carry.in_nu_run && ((class_numeric | symbol_or_infix_all) & first_base) ? first_base : 0);
-    sz_u64_t const numeric_run_all = sz_u64_fill_right_(nu_seed_all, gate | symbol_or_infix_all) &
-                                     (nu_seed_all | symbol_or_infix_all);
-    sz_size_t resolved = complete_limit;
-    if (more_text) {
-        sz_u64_t const complete_mask = sz_u64_mask_until_serial_(complete_limit);
-        sz_u64_t const complete_base = base & complete_mask;
-        sz_size_t const top_base = complete_base ? (sz_size_t)(63 - sz_u64_clz(complete_base)) : 0;
-        sz_u64_t const top_bit = complete_base ? (1ull << top_base) : 0ull;
-        //  (a) NU run open at the top of the complete region: its closer / PO|PR suffix may lie past the edge.
-        sz_u64_t undecided = (numeric_run_all & top_bit) ? top_bit : 0ull;
-        //  (b) "X SP*" opener runs open at the top: the governed `x` lies past the edge.
-        undecided |= ((opener_governance | close_governance | break_both_governance | zero_width_governance |
-                       quote_initial_governance) &
-                      top_bit);
-        if (undecided) {
-            //  Flood the open construct back left across its gate to the run's lowest lane: the next window re-derives
-            //  the verdict there with the carried run-state, so trust ends at that base.
-            sz_u64_t const run_gate = gate | symbol_or_infix_all | class_space;
-            sz_u64_t const reaching = base & sz_u64_fill_left_(undecided, run_gate);
-            sz_size_t const low_lane = reaching ? (sz_size_t)sz_u64_ctz(reaching) : top_base;
-            if (low_lane < resolved) resolved = low_lane;
-        }
-        //  (d) Bounded +2-codepoint lookahead: hold back the top two complete codepoints (their right context may be
-        //  out of window) unless they were already settled by an unconditional rule (which never reads past the edge).
-        sz_size_t const lookahead = 2;
-        sz_size_t count = 0, lane = top_base;
-        for (;;) {
-            sz_u64_t const lane_mask = sz_u64_mask_until_serial_(lane);
-            sz_u64_t const lower = complete_base & lane_mask;
-            if (!lower || count + 1 >= lookahead) {
-                if (lane < resolved) resolved = lane;
-                break;
-            }
-            lane = (sz_size_t)(63 - sz_u64_clz(lower));
-            ++count;
-        }
-        if (resolved > complete_limit) resolved = complete_limit;
+    //  A break deferred by an earlier window hinges on the first cluster here, or on the second
+    //  cluster if the first is an IS.
+    sz_u64_t const after_first = base & ~first_base;
+    sz_u64_t const second_base = after_first & (0ull - after_first);
+    sz_u8_t deferred = sz_utf8_linebreaks_deferred_none_k;
+    if (carry.deferred) {
+        sz_size_t const first_lane = (sz_size_t)sz_u64_ctz(first_base);
+        if (carry.deferred == sz_utf8_linebreaks_deferred_opener_k && (class_infix_separator & first_base) &&
+            !second_base && more_text)
+            deferred = first_lane ? carry.deferred : (sz_u8_t)sz_utf8_linebreaks_deferred_opener_infix_k;
+        else
+            result.deferred_break = sz_utf8_linebreaks_settle_(
+                carry.deferred, 1ull << effective_class_byte[first_lane],
+                (sz_bool_t)((side_east_asian_width & first_base) != 0),
+                second_base ? 1ull << effective_class_byte[sz_u64_ctz(second_base)] : 0ull);
     }
-    breaks &= sz_u64_mask_until_serial_(resolved);
 
-    //  The driver advances by `advance` bytes after this call: the clamp horizon `resolved` when it
-    //  bit before the complete edge, else the whole complete span. The carry anchors at that byte
-    //  so a single decision rebuilds the next window's exact left context -- no second pass.
-    //  (`resolved == 0` is an unbounded run longer than one window; the driver steps the full
-    //  complete span for progress, so the carry anchors at the complete edge too.)
-    sz_size_t const advance = resolved ? resolved : complete_limit;
+    //  Trust horizon: no rule looks further ahead than two clusters, and the carry holds every open
+    //  run, so the top two clusters wait for the next window. If the lower of them is at lane 0,
+    //  waiting would not move the window: step to the cluster after it, and defer its break if that
+    //  hinges on what is still unseen.
+    sz_u64_t const numeric_or_infix = class_numeric | class_symbol | class_infix_separator;
+    sz_u64_t const nu_seed_all = class_numeric | (carry.in_nu_run && (numeric_or_infix & first_base) ? first_base : 0);
+    sz_u64_t const numeric_run_all = sz_u64_fill_right_(nu_seed_all, gate | class_symbol | class_infix_separator) &
+                                     (nu_seed_all | class_symbol | class_infix_separator);
+    if (more_text) {
+        sz_u64_t const below_last = base & ~last_base;
+        sz_u64_t const horizon = below_last ? 1ull << (63 - sz_u64_clz(below_last)) : last_base;
+        result.resolved = (sz_size_t)sz_u64_ctz(horizon);
+        if (horizon & 1ull) {
+            sz_bool_t const after_affix = (sz_bool_t)(sz_utf8_linebreaks_class_is_(left_bit, sz_utf8_linebreaks_pr_k) ||
+                                                      sz_utf8_linebreaks_class_is_(left_bit, sz_utf8_linebreaks_po_k));
+            sz_u64_t const aksara = class_aksara | class_aksara_start | dotted_circle;
+            sz_u64_t const unfollowed = second_base ? 0ull : 1ull;
+            sz_u8_t hinges = sz_utf8_linebreaks_deferred_none_k;
+            if ((class_open_punctuation & breaks & 1ull) && after_affix &&
+                (!second_base || (class_infix_separator & second_base)))
+                hinges = sz_utf8_linebreaks_deferred_opener_k;
+            if (hinging_final_quotes & space_prev & unfollowed) hinges = sz_utf8_linebreaks_deferred_final_quote_k;
+            if (hinging_wide_quotes & unfollowed) hinges = sz_utf8_linebreaks_deferred_wide_quote_k;
+            if (hinging_infixes & unfollowed) hinges = sz_utf8_linebreaks_deferred_infix_k;
+            if ((aksara & breaks & unfollowed) && carry.have_prev && carry.left_aksara)
+                hinges = sz_utf8_linebreaks_deferred_aksara_k;
+            if (hinges) deferred = hinges, result.defers = sz_true_k, breaks &= ~1ull;
+            result.resolved = second_base ? (sz_size_t)sz_u64_ctz(second_base) : complete_limit;
+        }
+    }
+    sz_size_t const advance = result.resolved;
+    result.breaks = breaks & sz_u64_mask_until_serial_(advance);
 
     //  Cross-window carry: run state of the cluster ending at the highest base lane below `advance` (the next window's
     //  left context). An all-ignorable region below `advance` threads the inbound carry unchanged.
     if (carry_out) {
         sz_utf8_linebreaks_carry_t out = carry;
         sz_u64_t const below = base & sz_u64_mask_until_serial_(advance);
+        out.prev_is_zwj = sz_utf8_linebreaks_ends_in_zwj_(frame, advance);
         if (below) {
             //  At least one cluster resolved: rebuild the full left context + run-state at the complete edge.
             out.open_sp_opener = 0xFF, out.in_nu_run = 0, out.in_nu_close = 0, out.ri_open = 0, out.ri_parity_odd = 0,
@@ -1538,13 +1618,6 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_window_t sz_utf8_linebreaks_decide_window_
                                             ((side_pbit & sz_utf8_linebreaks_side_cn_k) != 0));
             out.left_aksara = (sz_u8_t)(((class_aksara | class_aksara_start) & previous_cluster_bit) != 0 ||
                                         (dotted_circle & previous_cluster_bit) != 0);
-            //  LB8a is codepoint-level: the previous cluster joins lane 0 when its last codepoint
-            //  is a bare ZWJ -- that ZWJ is an attached mark (LB9), so it sits above the base
-            //  `pbit`, not on it. Test the highest codepoint start below the edge, rather than the
-            //  highest base start.
-            sz_u64_t const starts_below = frame->starts & sz_u64_mask_until_serial_(advance);
-            sz_u64_t const last_start = starts_below ? (1ull << (63 - sz_u64_clz(starts_below))) : 0ull;
-            out.prev_is_zwj = (sz_u8_t)((zwj_starts & last_start) != 0);
             //  The two-left context is the prior resolved base, or -- when only one cluster resolved here -- the inbound
             //  carry's left cluster (which lay just before that single resolved base).
             if (below2) {
@@ -1584,17 +1657,15 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_window_t sz_utf8_linebreaks_decide_window_
                                               (class_close_punctuation | class_close_parenthesis);
             out.in_nu_close = (sz_u8_t)((nu_run_close_all & previous_cluster_bit) != 0);
             sz_u64_t const ri_run_gate = sz_u64_fill_right_(class_regional_indicator, gate) | class_regional_indicator;
-            sz_bool_t const inbound = (sz_bool_t)(carry.ri_open && carry.ri_parity_odd);
+            sz_u64_t const inbound = carry.ri_open && carry.ri_parity_odd ? first_base : 0;
             sz_u64_t const inclusive = sz_utf8_linebreaks_segmented_parity_(class_regional_indicator, ri_run_gate,
                                                                             inbound);
             out.ri_open = (sz_u8_t)((class_regional_indicator & previous_cluster_bit) != 0);
             out.ri_parity_odd = (sz_u8_t)((inclusive & previous_cluster_bit) != 0);
         }
+        out.deferred = deferred;
         *carry_out = out;
     }
-    sz_utf8_linebreaks_window_t result;
-    result.breaks = breaks;
-    result.resolved = resolved;
     return result;
 }
 

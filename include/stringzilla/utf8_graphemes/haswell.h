@@ -476,8 +476,6 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_haswell_( //
     while (base < length) {
         sz_utf8_graphemes_classified_haswell_t const window = sz_utf8_graphemes_classify_window_haswell_(text_u8,
                                                                                                          length, base);
-        if (window.codepoint_count == 0) break; // defensive: cannot happen for valid input
-
         int const codepoint_count = (int)window.codepoint_count;
         sz_u64_t const valid = (codepoint_count >= 64) ? ~0ull : ((1ull << codepoint_count) - 1);
         sz_utf8_graphemes_window_masks_t const masks = sz_utf8_graphemes_build_masks_haswell_(window, valid);

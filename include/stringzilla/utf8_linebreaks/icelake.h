@@ -514,7 +514,7 @@ typedef struct sz_utf8_linebreaks_byte_frame_t {
 } sz_utf8_linebreaks_byte_frame_t;
 
 STRINGZILLA_INLINE sz_utf8_linebreaks_byte_frame_t sz_utf8_linebreaks_byte_frame_icelake_(
-    sz_utf8_linebreaks_classified_t classified) {
+    sz_utf8_linebreaks_classified_t classified, sz_u64_t carried_base) {
     sz_u64_t const starts = classified.starts, non_start = classified.non_start;
     sz_u64_t const mark_start =
         (sz_utf8_linebreaks_class_mask_icelake_(classified.classes_u8x64, sz_utf8_linebreaks_cm_k) |
@@ -532,7 +532,7 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_byte_frame_t sz_utf8_linebreaks_byte_frame
     //  A mark attaches (LB9) when reachable from a good base across only continuations and other marks. Flood each
     //  good base rightward over (continuations | mark starts); the mark starts it reaches are the attached marks.
     sz_u64_t const mark_bytes = sz_u64_fill_right_(mark_start, non_start) | mark_start;
-    sz_u64_t const flood = sz_u64_fill_right_(good_base, non_start | mark_bytes);
+    sz_u64_t const flood = sz_u64_fill_right_(good_base | (mark_start & carried_base), non_start | mark_bytes);
     sz_u64_t const attached = flood & mark_start;
     sz_u64_t const lone_mark = mark_start & ~attached; // LB10: a mark with no attachable base acts as AL
 
@@ -555,8 +555,9 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_byte_frame_t sz_utf8_linebreaks_byte_frame
  *  @c sz_u64_t work lives here, so the rule engine that consumes the frame stays fully portable.
  */
 STRINGZILLA_INLINE sz_utf8_linebreaks_frame_t sz_utf8_linebreaks_build_frame_icelake_(
-    sz_utf8_linebreaks_classified_t classified, sz_u8_t *effective_class_byte_out, sz_u8_t *side_byte_out) {
-    sz_utf8_linebreaks_byte_frame_t const byte_frame = sz_utf8_linebreaks_byte_frame_icelake_(classified);
+    sz_utf8_linebreaks_classified_t classified, sz_u64_t carried_base, sz_u8_t *effective_class_byte_out,
+    sz_u8_t *side_byte_out) {
+    sz_utf8_linebreaks_byte_frame_t const byte_frame = sz_utf8_linebreaks_byte_frame_icelake_(classified, carried_base);
     __m512i const classes_u8x64 = byte_frame.classes_u8x64;
     //  LB10 reclassifies a lone CM/ZWJ to AL; its descriptor side bits (EAW/Pi/Pf/...) must go with it, else LB19/LB15
     //  see a phantom East-Asian / quote cluster. Mirrors the serial path zeroing `codepoint_descriptors` on LB10.
@@ -595,8 +596,8 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_window_t sz_utf8_linebreaks_decide_window_
     sz_utf8_linebreaks_classified_t classified, sz_utf8_linebreaks_carry_t carry, sz_utf8_linebreaks_carry_t *carry_out,
     sz_size_t complete_limit, sz_bool_t more_text) {
     sz_u8_t effective_class_byte[64], side_byte[64];
-    sz_utf8_linebreaks_frame_t const frame = sz_utf8_linebreaks_build_frame_icelake_(classified, effective_class_byte,
-                                                                                     side_byte);
+    sz_utf8_linebreaks_frame_t const frame = sz_utf8_linebreaks_build_frame_icelake_(
+        classified, sz_utf8_linebreaks_carried_base_(carry), effective_class_byte, side_byte);
     return sz_utf8_linebreaks_decide_window_(&frame, effective_class_byte, side_byte, carry, carry_out, complete_limit,
                                              more_text);
 }
@@ -651,8 +652,9 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_icelake_( //
     sz_u8_t const *bytes = (sz_u8_t const *)text;
     __m512i const lane_identity_u8x64 = sz_utf8_lane_identity_icelake_();
     sz_size_t produced = 0;
-    sz_size_t line_start = 0;                                 // open line's first byte: a confirmed break (or 0)
-    sz_size_t position = 0;                                   // codepoint-aligned anchor of the next window
+    sz_size_t line_start = 0; // open line's first byte: a confirmed break (or 0)
+    sz_size_t deferred_position = 0;
+    sz_size_t position = 0;                                             // codepoint-aligned anchor of the next window
     sz_utf8_linebreaks_carry_t carry = sz_utf8_linebreaks_carry_sot_(); // LB2: start-of-text has no left context
 
     while (position < length) {
@@ -666,18 +668,19 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_icelake_( //
         sz_utf8_linebreaks_carry_t carry_next = carry;
         sz_utf8_linebreaks_window_t const win = sz_utf8_linebreaks_decide_window_icelake_(
             classified, carry, &carry_next, complete_limit, more_text);
-        sz_u64_t const commit = win.breaks & sz_u64_mask_until_(win.resolved);
-
-        produced = sz_utf8_rune_drain_forward_(commit, position, lane_identity_u8x64, lengths, produced, capacity,
+        if (win.deferred_break) {
+            lengths[produced] = deferred_position - line_start;
+            ++produced;
+            line_start = deferred_position;
+            if (produced == capacity) return produced;
+        }
+        if (win.defers) deferred_position = position;
+        produced = sz_utf8_rune_drain_forward_(win.breaks, position, lane_identity_u8x64, lengths, produced, capacity,
                                                &line_start);
         if (produced >= capacity) return produced;
 
-        //  Advance by the trust horizon when it bit before the complete edge, else the whole complete span (guaranteed
-        //  progress). `carry_next` is already anchored at exactly this byte by `decide_window_` -- one decision per
-        //  window, no second pass.
-        sz_size_t const advance = win.resolved ? win.resolved : complete_limit;
         carry = carry_next;
-        position += advance ? advance : window.loaded;
+        position += win.resolved;
     }
 
     //  The trailing (still-open) line `[line_start, length)` finalizes the output (end of text is a break).

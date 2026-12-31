@@ -485,7 +485,6 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_icelake_( //
     while (base < length) {
         sz_utf8_graphemes_window_t const window = sz_utf8_graphemes_classify_window_full_icelake_(
             text_u8, length, base, lane_identity_u8x64, &carry);
-        if (window.codepoint_count == 0) break; // defensive: no resolvable start (cannot happen for valid input)
 
         // The GB1 anchor at byte 0 of the first window is the open cluster's own start, not a new break: clear it so
         // the substrate drain (which has no zero-length-cluster guard) never emits an empty leading cluster.

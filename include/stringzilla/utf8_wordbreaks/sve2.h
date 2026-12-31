@@ -675,7 +675,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_decide_window_sve2_(            
     }
 
     // Outbound bridge shadow: an unresolved Mid* at lane 0 (`resolved == 0`) is about to be consumed by the
-    // driver's forced advance; carry its kind, class, and WB7a protection until a significant lead resolves it.
+    // driver's forced advance; carry its kind, class, and WB7a protection until a significant lead
+    // resolves it, and whether the window it takes along ends in a ZWJ (WB3c).
     if (sz_utf8_wordbreaks_lane0_sve2_(undecided_u8x)) {
         carry->bridge_open = 1;
         carry->bridge_kind = sz_utf8_wordbreaks_lane0_sve2_(mid_open_hebrew_u8x)
@@ -687,6 +688,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_decide_window_sve2_(            
         carry->bridge_unprotected =
             (sz_u8_t)(1u ^
                       (sz_utf8_wordbreaks_lane0_sve2_(svand_u8_x(pg_b8x, single_quote_u8x, previous_hebrew_u8x)) & 1u));
+        carry->prev_ends_in_zwj = sz_utf8_wordbreaks_at_last_sve2_(start_bytes_u8x, class_zwj_u8x);
     }
 
     *deferred_break_out = deferred_break;

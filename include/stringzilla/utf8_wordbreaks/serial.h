@@ -1106,8 +1106,10 @@ STRINGZILLA_INLINE sz_utf8_wordbreaks_window_t sz_utf8_wordbreaks_decide_window_
         carry->prev_ends_in_zwj = 0;
     }
 
-    // Outbound bridge shadow: an unresolved Mid* at lane 0 (`resolved == 0`) is about to be consumed by the
-    // driver's forced advance; carry its kind, class, and WB7a protection until a significant lead resolves it.
+    // Outbound bridge shadow: an unresolved Mid* at lane 0 (`resolved == 0`) is about to be
+    // consumed by the driver's forced advance; carry its kind, class, and WB7a protection until a
+    // significant lead resolves it, and whether the window it takes along ends in a ZWJ (WB3c): of
+    // two masks without a common lane, the greater has the higher one.
     if (undecided & 1ull) {
         carry->bridge_open = 1;
         carry->bridge_kind = (sz_u8_t)((mid_open_hebrew & 1ull)    ? sz_utf8_wordbreaks_bridge_hebrew_k
@@ -1115,6 +1117,7 @@ STRINGZILLA_INLINE sz_utf8_wordbreaks_window_t sz_utf8_wordbreaks_decide_window_
                                                                    : sz_utf8_wordbreaks_bridge_aletter_k);
         carry->bridge_mid_class = frame->classes_byte[0];
         carry->bridge_unprotected = (sz_u8_t)(~(single_quote & previous_hebrew) & 1ull);
+        carry->prev_ends_in_zwj = (sz_u8_t)(class_zwj > (start_bytes & ~class_zwj));
     }
 
     sz_utf8_wordbreaks_window_t result;

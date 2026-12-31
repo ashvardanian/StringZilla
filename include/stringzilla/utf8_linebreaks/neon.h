@@ -478,7 +478,7 @@ typedef struct sz_utf8_linebreaks_byte_frame_neon_t {
 } sz_utf8_linebreaks_byte_frame_neon_t;
 
 STRINGZILLA_INLINE sz_utf8_linebreaks_byte_frame_neon_t sz_utf8_linebreaks_byte_frame_neon_(
-    sz_utf8_linebreaks_classified_neon_t classified) {
+    sz_utf8_linebreaks_classified_neon_t classified, sz_u64_t carried_base) {
     sz_u64_t const starts = classified.starts, non_start = classified.non_start;
     uint8x16_t const *classes_u8x16 = classified.classes_u8x16s;
     sz_u64_t const mark_start = (sz_utf8_linebreaks_class_mask_neon_(classes_u8x16, sz_utf8_linebreaks_cm_k) |
@@ -493,7 +493,7 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_byte_frame_neon_t sz_utf8_linebreaks_byte_
                               starts;
     sz_u64_t const good_base = starts & ~excluded & ~mark_start;
     sz_u64_t const mark_bytes = sz_u64_fill_right_(mark_start, non_start) | mark_start;
-    sz_u64_t const flood = sz_u64_fill_right_(good_base, non_start | mark_bytes);
+    sz_u64_t const flood = sz_u64_fill_right_(good_base | (mark_start & carried_base), non_start | mark_bytes);
     sz_u64_t const attached = flood & mark_start;
     sz_u64_t const lone_mark = mark_start & ~attached;
 
@@ -520,8 +520,10 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_byte_frame_neon_t sz_utf8_linebreaks_byte_
  *  @c vst1q_u8 quarters each.
  */
 STRINGZILLA_INLINE sz_utf8_linebreaks_frame_t sz_utf8_linebreaks_build_frame_neon_(
-    sz_utf8_linebreaks_classified_neon_t classified, sz_u8_t *effective_class_byte_out, sz_u8_t *side_byte_out) {
-    sz_utf8_linebreaks_byte_frame_neon_t const byte_frame = sz_utf8_linebreaks_byte_frame_neon_(classified);
+    sz_utf8_linebreaks_classified_neon_t classified, sz_u64_t carried_base, sz_u8_t *effective_class_byte_out,
+    sz_u8_t *side_byte_out) {
+    sz_utf8_linebreaks_byte_frame_neon_t const byte_frame = sz_utf8_linebreaks_byte_frame_neon_(classified,
+                                                                                                carried_base);
     uint8x16_t const *classes_u8x16 = byte_frame.classes_u8x16s;
     //  LB10 reclassify carries the side bits with it: zero the side byte on lone-mark lanes (serial zeros the
     //  descriptor). `vbicq_u8(side, lone_select)` clears those lanes.
@@ -565,8 +567,8 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_window_t sz_utf8_linebreaks_decide_window_
     sz_utf8_linebreaks_classified_neon_t classified, sz_utf8_linebreaks_carry_t carry,
     sz_utf8_linebreaks_carry_t *carry_out, sz_size_t complete_limit, sz_bool_t more_text) {
     sz_u8_t effective_class_byte[64], side_byte[64];
-    sz_utf8_linebreaks_frame_t const frame = sz_utf8_linebreaks_build_frame_neon_(classified, effective_class_byte,
-                                                                                  side_byte);
+    sz_utf8_linebreaks_frame_t const frame = sz_utf8_linebreaks_build_frame_neon_(
+        classified, sz_utf8_linebreaks_carried_base_(carry), effective_class_byte, side_byte);
     return sz_utf8_linebreaks_decide_window_(&frame, effective_class_byte, side_byte, carry, carry_out, complete_limit,
                                              more_text);
 }
@@ -605,6 +607,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_neon_( //
     sz_u8_t const *bytes = (sz_u8_t const *)text;
     sz_size_t produced = 0;
     sz_size_t line_start = 0;
+    sz_size_t deferred_position = 0;
     sz_size_t position = 0;
     sz_utf8_linebreaks_carry_t carry = sz_utf8_linebreaks_carry_sot_();
 
@@ -617,14 +620,18 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_neon_( //
         sz_utf8_linebreaks_carry_t carry_next = carry;
         sz_utf8_linebreaks_window_t const win = sz_utf8_linebreaks_decide_window_neon_(classified, carry, &carry_next,
                                                                                        complete_limit, more_text);
-        sz_u64_t const commit = win.breaks & sz_u64_mask_until_serial_(win.resolved);
-
-        produced = sz_utf8_rune_drain_forward_neon_(commit, position, lengths, produced, capacity, &line_start);
+        if (win.deferred_break) {
+            lengths[produced] = deferred_position - line_start;
+            ++produced;
+            line_start = deferred_position;
+            if (produced == capacity) return produced;
+        }
+        if (win.defers) deferred_position = position;
+        produced = sz_utf8_rune_drain_forward_neon_(win.breaks, position, lengths, produced, capacity, &line_start);
         if (produced >= capacity) return produced;
 
-        sz_size_t const advance = win.resolved ? win.resolved : complete_limit;
         carry = carry_next;
-        position += advance ? advance : window.loaded;
+        position += win.resolved;
     }
 
     if (produced < capacity) lengths[produced] = length - line_start, ++produced;

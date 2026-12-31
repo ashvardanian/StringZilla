@@ -433,7 +433,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_haswell_( //
         else {
             if (!sb8_pending_active) {
                 sb8_pending_active = 1;
-                sb8_pending_position = position;
+                sb8_pending_position = position + (sz_size_t)_tzcnt_u64(dense_start_lanes);
             }
             carry = carry_full;
             carry.sb8_pending = 1;

@@ -7626,20 +7626,22 @@ inline utf8_unit_case_t const utf8_wordbreaks_unit_cases[] = {
     {"Hello, world!"sv, {"Hello"sv, ","sv, " "sv, "world"sv, "!"sv}},     // letter/punct/space boundaries
 };
 
-/** Segment @p text with @p forward at @p capacity and assert the segments have exactly
- *  @p expected_lengths. */
-inline void check_utf8_wordbreaks_lengths_(char const *label, sz_kernel_utf8_segmenter_t forward,
-                                           std::string const &text, std::vector<sz_size_t> const &expected_lengths,
-                                           sz_size_t capacity) {
-    utf8_segment_cursor_t cursor = utf8_segment_cursor_make_(forward, text.data(), text.size(), capacity);
-    sz_size_t start = 0, length = 0;
-    for (sz_size_t const expected : expected_lengths) {
-        sz_bool_t const more = utf8_segment_cursor_next_(cursor, start, length);
-        expect_true(more && label, "deferred-mid golden emitted fewer segments than expected");
-        expect_true(length == expected && label, "deferred-mid golden segment mismatch");
+/** Segment @p text with @p forward, whole and resumed after every segment, and assert the segments
+ *  have exactly @p expected_lengths. */
+inline void check_utf8_segment_lengths_(char const *label, sz_kernel_utf8_segmenter_t forward, std::string const &text,
+                                        std::vector<sz_size_t> const &expected_lengths) {
+    static sz_size_t const capacities[] = {utf8_segment_batch_k, 1};
+    for (sz_size_t const capacity : capacities) {
+        utf8_segment_cursor_t cursor = utf8_segment_cursor_make_(forward, text.data(), text.size(), capacity);
+        sz_size_t start = 0, length = 0;
+        for (sz_size_t const expected : expected_lengths) {
+            sz_bool_t const more = utf8_segment_cursor_next_(cursor, start, length);
+            expect_true(more && label, "segment golden emitted fewer segments than expected");
+            expect_true(length == expected && label, "segment golden length mismatch");
+        }
+        expect_true(!utf8_segment_cursor_next_(cursor, start, length) && label,
+                    "segment golden emitted extra segments");
     }
-    expect_true(!utf8_segment_cursor_next_(cursor, start, length) && label,
-                "deferred-mid golden emitted extra segments");
 }
 
 /** WB6/WB7/WB11/WB12 deferred-mid goldens: a Mid* (`,` `:` `'` `"`) whose WB4-ignorable lookahead
@@ -7648,7 +7650,7 @@ inline void check_utf8_wordbreaks_lengths_(char const *label, sz_kernel_utf8_seg
  *  emit the break at the mid, keep WB7a's Hebrew x Single_Quote join, and leave the mid as the
  *  effective left context. */
 inline void check_utf8_wordbreaks_deferred_mid_(utf8_segment_backend_t const &backend) {
-    static sz_size_t const run_lengths[] = {3, 8, 15, 31, 32, 33, 100};
+    static sz_size_t const run_lengths[] = {3, 8, 15, 30, 31, 32, 33, 100};
     static char const combining_grave[] = "\xCC\x80";   // U+0300, Word_Break=Extend
     static char const hebrew_he[] = "\xD7\x94";         // U+05D4, Hebrew_Letter
     static char const emoji[] = "\xF0\x9F\x98\x80";     // U+1F600, Extended_Pictographic
@@ -7679,10 +7681,8 @@ inline void check_utf8_wordbreaks_deferred_mid_(utf8_segment_backend_t const &ba
     }
     goldens.push_back({std::string("5,") + emoji, {1, 1, 4}}); // astral lookahead right after the mid
 
-    static sz_size_t const capacities[] = {utf8_segment_batch_k, 1};
     for (word_lengths_case_t const &golden : goldens)
-        for (sz_size_t const capacity : capacities)
-            check_utf8_wordbreaks_lengths_(backend.name, backend.finder, golden.text, golden.lengths, capacity);
+        check_utf8_segment_lengths_(backend.name, backend.finder, golden.text, golden.lengths);
 }
 
 /** UAX-29 word-break corner motifs for the random corpus: Mid-bridges, MidNum, RI parity, etc. */
@@ -8086,6 +8086,11 @@ inline char const *const utf8_graphemes_required_rules[] = {
 /** Known-answer grapheme-cluster vectors for one segmenter. */
 inline void check_utf8_graphemes_unit_(utf8_segment_backend_t const &backend) {
     check_utf8_segment_unit_("grapheme", backend.finder, span_over(utf8_graphemes_unit_cases));
+
+    // A whole window of continuation bytes opens no cluster and leaves the one before it as it was.
+    std::string const flag = "\xF0\x9F\x87\xBA"; // U+1F1FA, Regional_Indicator
+    check_utf8_segment_lengths_(backend.name, backend.finder, std::string(64, '\x80') + "\xCC\x81", {64, 2});
+    check_utf8_segment_lengths_(backend.name, backend.finder, flag + std::string(124, '\x80') + flag, {132});
 }
 
 /** Rule-coverage gate: every GB motif runs, and @p backend agrees with serial at window phases. */
@@ -8267,6 +8272,18 @@ inline char const *const utf8_sentences_required_rules[] = {
 /** Known-answer sentence-break vectors for one segmenter. */
 inline void check_utf8_sentences_unit_(utf8_segment_backend_t const &backend) {
     check_utf8_segment_unit_("sentence", backend.finder, span_over(utf8_sentences_unit_cases));
+
+    std::string const strays(70, '\x80'), letters(60, 'a');
+    std::string marks;
+    for (int mark = 0; mark != 20; ++mark) marks += "\xE0\xB8\xB1";             // U+0E31, Sentence_Break=Extend
+    std::string const music = "\xF0\x9F\x8E\xB5", deseret = "\xF0\x90\x90\x80"; // Other and Upper
+
+    // SB7 looks two characters back, past a window that holds the full stop alone.
+    check_utf8_segment_lengths_(backend.name, backend.finder, letters + music + "." + marks + deseret, {125, 4});
+    // A window of continuation bytes keeps the full stop's context open.
+    check_utf8_segment_lengths_(backend.name, backend.finder, "." + strays + strays + "A", {141, 1});
+    // A break deferred past the window sits at its first character, not at its first byte.
+    check_utf8_segment_lengths_(backend.name, backend.finder, "." + strays + std::string(60, '%') + "A", {71, 61});
 }
 
 /** Rule-coverage gate: every SB motif runs, and @p backend agrees with serial at window phases. */
@@ -8462,6 +8479,35 @@ inline char const *const utf8_linebreaks_required_rules[] = {
 /** Known-answer line-break vectors for one segmenter. */
 inline void check_utf8_linebreaks_unit_(utf8_segment_backend_t const &backend) {
     check_utf8_segment_unit_("linewrap", backend.finder, span_over(utf8_linebreaks_unit_cases));
+
+    std::string marks; // 80 bytes of U+0301, Line_Break=CM, so what follows them is a window away
+    for (int mark = 0; mark != 40; ++mark) marks += "\xCC\x81";
+    std::string const ideograph = "\xE4\xB8\xAD", opening = "\xE2\x80\x9C", closing = "\xC2\xBB";
+    std::string const aksara = "\xE1\xAC\x85", virama = "\xE1\xAF\xB2"; // U+1B05 and U+1BF2, AK and VF
+
+    struct {
+        std::string text;
+        std::vector<sz_size_t> lengths;
+    } const goldens[] = {
+        // LB9
+        {ideograph + marks, {83}},
+        // LB18
+        {std::string(63, ' ') + "(\xCC\x81", {63, 3}},
+        // LB15b, and from here on both verdicts of a rule that looks past the marks
+        {"a " + closing + marks + ") " + closing + marks + "a", {86, 83}},
+        // LB15c
+        {"a ." + marks + "a ." + marks + "1", {85, 82}},
+        // LB19a
+        {ideograph + opening + marks + "a" + ideograph + opening + marks + ideograph, {87, 3, 86}},
+        // LB25
+        {"$(" + marks + "1$(" + marks + "a", {84, 82}},
+        // LB25 past an IS
+        {"$(" + marks + "." + marks + "1$(" + marks + "." + marks + "a", {165, 163}},
+        // LB28a
+        {aksara + aksara + marks + virama + aksara + aksara + marks + "a", {89, 3, 83, 1}},
+    };
+    for (auto const &golden : goldens)
+        check_utf8_segment_lengths_(backend.name, backend.finder, golden.text, golden.lengths);
 }
 
 /** Rule-coverage gate: every LB motif runs, and @p backend agrees with serial at window phases. */

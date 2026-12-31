@@ -487,7 +487,7 @@ STRINGZILLA_CONSTEXPR sz_utf8_sentences_window_t sz_utf8_sentences_decide_block_
     sz_u64_t const sb8_stop = m_lower | m_upper | m_oletter | m_parasep | m_saterm;
     sz_u64_t const neutral = valid & ~sb8_stop;
     sz_u64_t const lower_ahead = sz_u64_fill_left_(m_lower, neutral);
-    sz_u64_t const top_bit = (count >= 64) ? (1ull << 63) : (1ull << (count - 1));
+    sz_u64_t const top_bit = valid & ~(valid >> 1);
     sz_u64_t const neutral_to_edge = sz_u64_fill_left_(top_bit & neutral, neutral) & ~lower_ahead;
 
     // Raw immediately-preceding codepoint for SB3/SB4: dense `<<1` reads the previous codepoint regardless of
@@ -546,14 +546,15 @@ STRINGZILLA_CONSTEXPR sz_utf8_sentences_window_t sz_utf8_sentences_decide_block_
     }
 
     // Update the carry from this window's high edge: trailing shadow run-state and the trailing class context.
-    {
+    // Continuation bytes alone extend the open sentence and change neither.
+    if (valid) {
         int const edge = (int)count - 1;
-        if (valid) carry->prev_raw = dense_classes[edge];
+        carry->prev_raw = dense_classes[edge];
         if (significant) {
             int const last = 63 - sz_u64_clz(significant);
             carry->prev_eff = dense_classes[last];
             sz_u64_t const sig2 = significant & ~(1ull << last);
-            if (sig2) carry->prev_prev_eff = dense_classes[63 - sz_u64_clz(sig2)];
+            carry->prev_prev_eff = sig2 ? dense_classes[63 - sz_u64_clz(sig2)] : prev_eff;
         }
         carry->have_prev = 1;
         carry->in_shadow = (sz_u8_t)((shadow >> edge) & 1ull);
@@ -562,7 +563,7 @@ STRINGZILLA_CONSTEXPR sz_utf8_sentences_window_t sz_utf8_sentences_decide_block_
     }
 
     sz_u8_t sb8_resolution = 0;
-    if (was_sb8_pending) {
+    if (was_sb8_pending && valid) {
         if (((lower_ahead | m_lower) & 1ull) != 0) sb8_resolution = 2;
         else if (more_text && (neutral_to_edge & 1ull) != 0) sb8_resolution = 0;
         else sb8_resolution = 1;

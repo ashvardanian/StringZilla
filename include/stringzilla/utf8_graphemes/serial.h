@@ -643,6 +643,7 @@ STRINGZILLA_INLINE sz_u64_t sz_utf8_graphemes_window_boundaries_(sz_utf8_graphem
             carry->previous_class_bit[class_index] = (window->class_bit[class_index] & last_bit) ? 1ull : 0ull;
         carry->has_previous = 1;
     }
+    else *carry = previous; // continuation bytes alone extend the open cluster
     return boundary;
 }
 
