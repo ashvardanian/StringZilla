@@ -1513,13 +1513,21 @@ public final class Sz {
         }
     }
 
-    private static int utf8LeadWidth(byte lead) {
-        int b = lead & 0xFF;
-        if ((b & 0x80) == 0) return 1;
-        if ((b & 0xE0) == 0xC0) return 2;
-        if ((b & 0xF0) == 0xE0) return 3;
-        if ((b & 0xF8) == 0xF0) return 4;
-        return 1;
+    /** Bytes in the codepoint at {@code offset}, or one for a malformed byte or at the end. */
+    private static int utf8DecodedLength(MemorySegment text, long offset) {
+        int lead = offset < text.byteSize() ? text.get(JAVA_BYTE, offset) & 0xFF : 0;
+        int width = lead < 0xC2 || lead > 0xF4 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+        if (width > text.byteSize() - offset) return 1;
+        // Second bytes past these bounds spell overlong forms, surrogates, or runes past U+10FFFF.
+        int lowest = lead == 0xE0 ? 0xA0 : lead == 0xF0 ? 0x90 : 0x80;
+        int highest = lead == 0xED ? 0x9F : lead == 0xF4 ? 0x8F : 0xBF;
+        for (int index = 1; index < width; ++index) {
+            int next = text.get(JAVA_BYTE, offset + index) & 0xFF;
+            if (next < lowest || next > highest) return 1;
+            lowest = 0x80;
+            highest = 0xBF;
+        }
+        return width;
     }
 
     /** Returns a native-addressable view of {@code segment}: the segment itself when it is already native
@@ -2022,12 +2030,7 @@ public final class Sz {
             }
             offset = cursor + at;
             // Overlapping and empty matches step a codepoint, keeping to rune boundaries.
-            cursor = offset
-                    + (found[1] != 0 && !overlapping
-                            ? found[1]
-                            : offset < textLength
-                                    ? Math.min(utf8LeadWidth(data.get(JAVA_BYTE, offset)), textLength - offset)
-                                    : 1);
+            cursor = offset + (found[1] != 0 && !overlapping ? found[1] : utf8DecodedLength(data, offset));
             return true;
         }
 

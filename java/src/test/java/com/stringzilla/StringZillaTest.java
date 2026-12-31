@@ -562,9 +562,9 @@ class StringZillaTest {
                     matches.stream().mapToLong(Sz.UTF8UncasedMatch::offset).toArray());
             assertTrue(matches.stream().allMatch(match -> match.length() == 0));
         }
-        byte[] truncated = {'a', (byte) 0xE4, (byte) 0xB8}; // a truncated three-byte rune is one step
+        byte[] truncated = {(byte) 0xE1, (byte) 0x80, 'a'}; // each malformed byte is a step
         assertArrayEquals(
-                new long[] {0, 1, 3},
+                new long[] {0, 1, 2, 3},
                 Sz.utf8UncasedMatches(truncated, new byte[0]).stream()
                         .mapToLong(Sz.UTF8UncasedMatch::offset)
                         .toArray());

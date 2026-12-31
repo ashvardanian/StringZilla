@@ -36,8 +36,8 @@
 
 #include "stringzilla/types.cuh" // `sz_simt_group_t`
 
-#include "stringzilla/substrings/serial.h"        // `sz_substrings_gpu_tallying_k`, `sz_substrings_resolved_match_t`
-#include "stringzilla/utf8_uncased_fold/simt.cuh" // `sz_unicode_fold_image_simt_`
+#include "stringzilla/substrings/serial.h"        // `sz_substrings_gpu_tallying_k`, `sz_substrings_span_t`
+#include "stringzilla/utf8_uncased_fold/simt.cuh" // `sz_utf8_fold_next_simt_`, `sz_utf8_fold_prev_simt_`
 
 #ifdef __cplusplus
 extern "C" {
@@ -189,7 +189,8 @@ enum { sz_substrings_chunks_per_thread_simt_k = 8 };
 /** Slots a block's tally takes: one per needle when the vocabulary fits, a
  *  hashed table otherwise. */
 STRINGZILLA_CONSTEXPR sz_size_t sz_substrings_tally_slots_for_simt_(sz_size_t needles_count) {
-    return needles_count <= sz_substrings_tally_slots_simt_k ? needles_count : sz_substrings_tally_slots_simt_k;
+    return needles_count <= sz_substrings_tally_slots_simt_k ? needles_count
+                                                             : (sz_size_t)sz_substrings_tally_slots_simt_k;
 }
 
 /** Words of the acceptance bitmap, one bit per double-array slot. */
@@ -215,10 +216,22 @@ STRINGZILLA_INLINE sz_size_t sz_substrings_staged_bytes_simt_(sz_substrings_engi
     return (STRINGZILLA_U8_MAX + 1) + (sz_size_t)staged_count * engine->classes_count * sizeof(sz_u32_t);
 }
 
-/** The narrowest chunk a walk cuts a value into: four times the longest match, so the warm-up
- *  before a chunk never outgrows a quarter of it, and at least one byte. */
-STRINGZILLA_CONSTEXPR sz_size_t sz_substrings_chunk_bytes_simt_(sz_substrings_engine_t const *engine) {
-    return sz_max_of_two(4 * (sz_size_t)engine->max_source_match_bytes, (sz_size_t)1);
+/**
+ *  @brief The width of the chunks a round cuts @p haystacks_bytes of text into: their share of the
+ *      engine's chunk budget, and at least four times the longest match, so a warm-up never
+ *      outgrows a quarter of a chunk.
+ *
+ *  There is no ceiling on the width, and that is what makes the budget a bound rather than a hope:
+ *  a chunk holds at least @c total/budget bytes, so the corpus contributes at most @c budget
+ *  chunks, and each haystack's own remainder contributes at most one more. A ceiling would let a
+ *  large corpus outrun any fixed budget, which is the readback this inversion exists to remove.
+ *  The host refuses what would pass @c sz_substrings_gpu_chunk_bytes_max_k before any round.
+ */
+STRINGZILLA_CONSTEXPR sz_size_t sz_substrings_chunk_bytes_simt_(sz_substrings_engine_t const *engine,
+                                                                sz_size_t haystacks_bytes) {
+    sz_size_t const budget = sz_max_of_two(engine->chunk_budget, (sz_size_t)1);
+    sz_size_t const share = sz_size_divide_round_up(haystacks_bytes, budget);
+    return sz_max_of_two(share, sz_max_of_two(4 * (sz_size_t)engine->max_source_match_bytes, (sz_size_t)1));
 }
 
 #pragma endregion Plans
@@ -373,22 +386,12 @@ STRINGZILLA_DEVICE void sz_substrings_pair_simt_(sz_substrings_sink_simt_t const
     pairs->overflowed[sink->haystack_index] = 1;
 }
 
-/**
- *  @brief This round's chunk width: the tape's bytes over the engine's chunk budget, and at least
- *      four times the longest match, so a warm-up never outgrows a quarter of a chunk.
- *
- *  There is no ceiling on the width, and that is what makes the budget a bound rather than a hope:
- *  a chunk holds at least @c total/budget bytes, so the corpus contributes at most @c budget
- *  chunks, and each haystack's own remainder contributes at most one more. A ceiling would let a
- *  large corpus outrun any fixed budget, which is the readback this inversion exists to remove.
- */
+/** This round's chunk width, @ref sz_substrings_chunk_bytes_simt_ over the bytes of the tape. */
 STRINGZILLA_DEVICE sz_size_t sz_substrings_round_chunk_bytes_simt_(sz_substrings_engine_t const *engine,
                                                                    sz_strings_view_t haystacks) {
     sz_size_t const bytes = (sz_size_t)(sz_strings_start_simt_(haystacks, haystacks.count) -
                                         sz_strings_start_simt_(haystacks, 0));
-    sz_size_t const budget = engine->chunk_budget ? engine->chunk_budget : 1;
-    sz_size_t const share = sz_size_divide_round_up(bytes, budget);
-    return sz_max_of_two(share, sz_substrings_chunk_bytes_simt_(engine));
+    return sz_substrings_chunk_bytes_simt_(engine, bytes);
 }
 
 /** Keeps the chunk's match @p slot in its own slots, its offset cut to 32 bits, which the chunk's
@@ -486,62 +489,71 @@ STRINGZILLA_DEVICE void sz_substrings_emit_simt_(sz_substrings_engine_t const *e
     }
 }
 
-/**
- *  @brief The device twin of @c sz_substrings_folded_span, stepping back one folded codepoint at a
- *      time through the fold tables, as @c sz_substrings_resolve_match_metal_ does.
- *
- *  A byte that ends no well-formed codepoint passes through as itself and steps back by one, which
- *  keeps the backward byte stream the exact reverse of the forward walk's.
- */
-STRINGZILLA_DEVICE sz_substrings_resolved_match_t
-sz_substrings_folded_span_simt_(sz_cptr_t haystack, sz_substrings_folded_byte_t const *step, sz_size_t folded,
-                                sz_size_t last_break_folded_end, sz_size_t folded_match_bytes) {
-    sz_u8_t const *const haystack_bytes = (sz_u8_t const *)haystack;
-    sz_size_t const trailing = step->trailing, shift = step->shift;
-    sz_size_t const wanted = folded_match_bytes + shift;
-    sz_size_t position = step->codepoint_end, stepped;
-    sz_size_t start_here = STRINGZILLA_SIZE_MAX, start_earlier = STRINGZILLA_SIZE_MAX;
-    sz_utf8_folded_image_t image;
-    sz_u64_t ring = 0;
-    sz_u8_t pending = 0;
-    sz_bool_t periodic = (sz_bool_t)(shift != 0);
-    sz_substrings_resolved_match_t resolved;
-    resolved.source_offset = step->codepoint_end - folded_match_bytes;
-    resolved.repeats = sz_false_k;
-    if (folded - folded_match_bytes >= last_break_folded_end) return resolved;
+/** As @c sz_substrings_image_opaque_serial_ . */
+STRINGZILLA_DEVICE void sz_substrings_image_opaque_simt_(sz_utf8_folded_image_t *image) {
+    if (image->rune_ends) return;
+    image->bytes = 0xFEu | (image->bytes >> 6 & 1u) | (image->bytes & 0xBFu) << 8;
+    image->length = 2, image->rune_ends = 2;
+}
 
-    for (stepped = 0; stepped < trailing + wanted; ++stepped) {
-        sz_u8_t byte;
-        sz_size_t taken;
-        if (!pending) {
-            sz_size_t candidate, source_bytes;
-            if (!position) break;
-            candidate = position - 1;
-            for (int back = 0; back != 3 && candidate && sz_utf8_is_continuation_(haystack_bytes[candidate]); ++back)
-                --candidate;
-            source_bytes = sz_utf8_fold_next_simt_(haystack_bytes + candidate, haystack_bytes + position, &image);
-            if (!image.rune_ends || candidate + source_bytes != position)
-                image.bytes = haystack_bytes[--position], image.length = 1;
-            else position = candidate;
-            pending = image.length;
-        }
-        byte = (sz_u8_t)(image.bytes >> (8 * --pending));
-        if (stepped < trailing) continue; // ? Folded bytes of the ending codepoint past the match's own end
-
-        taken = stepped - trailing + 1;
-        // A shift stays within one codepoint's image of at most six bytes, so eight ring bytes do.
-        if (shift) {
-            if (taken > shift && (sz_u8_t)(ring >> (8 * ((taken - shift) & 7))) != byte) periodic = sz_false_k;
-            ring = (ring & ~(0xFFull << (8 * (taken & 7)))) | ((sz_u64_t)byte << (8 * (taken & 7)));
-        }
-        if (taken == folded_match_bytes) start_here = position;
-        if (taken == wanted) start_earlier = position;
-        if (!periodic && taken >= folded_match_bytes) break;
+/** As @c sz_substrings_span_serial_ , stepping back through the fold tables, with @p letter in 32
+ *  bits from where the walk began. */
+STRINGZILLA_DEVICE sz_substrings_span_t sz_substrings_span_simt_(sz_u8_t const *text, sz_u32_t letter,
+                                                                 sz_utf8_folded_image_t image, sz_u32_t matched,
+                                                                 sz_u32_t folded_match_bytes) {
+    sz_u64_t const last = image.bytes >> (8 * (matched - 1)) & 0xFF;
+    sz_bool_t const ends_whole = (sz_bool_t)(matched == image.length), ends_first = (sz_bool_t)(matched == 1);
+    sz_bool_t const continues = (sz_bool_t)(!ends_whole && (image.bytes >> (8 * matched) & 0xFF) == last);
+    sz_u32_t left = folded_match_bytes;
+    sz_u64_t differs = 0;
+    sz_bool_t follows;
+    sz_substrings_span_t span;
+    for (;;) {
+        sz_u32_t const taken = sz_min_of_two(left, matched);
+        matched -= taken, left -= taken;
+        differs |= (image.bytes >> (8 * matched) ^ last * 0x0101010101010101ull) << (64 - 8 * taken);
+        if (!left) break;
+        letter -= (sz_u32_t)sz_utf8_fold_prev_simt_(text, text + letter, &image);
+        sz_substrings_image_opaque_simt_(&image);
+        matched = image.length;
     }
+    follows = (sz_bool_t)(matched && (image.bytes >> (8 * (matched - 1)) & 0xFF) == last);
+    span.source_offset = letter;
+    span.tightest = (sz_bool_t)(differs || !(continues || (follows && ends_first)));
+    span.exact = (sz_bool_t)(ends_whole && (!matched || (follows && folded_match_bytes == 1)));
+    return span;
+}
 
-    resolved.source_offset = start_here != STRINGZILLA_SIZE_MAX ? start_here : step->codepoint_end;
-    resolved.repeats = (sz_bool_t)(periodic && start_here != STRINGZILLA_SIZE_MAX && start_here == start_earlier);
-    return resolved;
+/**
+ *  @brief Reports every match ending @p matched folded bytes into the letter from @p letter to
+ *      @p position of @p text , which folds to @p image , keeping or tallying them as @p pass asks,
+ *      the uncased twin of @ref sz_substrings_emit_simt_ .
+ *  @param[in] walk_begin Where in the haystack @p text begins.
+ *  @param[in] unbroken Bytes before @p position over which folded and source offsets agree, so a
+ *      match within them needs no resolver.
+ */
+STRINGZILLA_DEVICE void sz_substrings_emit_uncased_simt_(
+    sz_substrings_engine_t const *engine, sz_u32_t state, sz_u8_t const *text, sz_size_t walk_begin, sz_u32_t letter,
+    sz_u32_t position, sz_utf8_folded_image_t image, sz_u32_t matched, sz_u32_t unbroken, sz_substrings_gpu_pass_t pass,
+    sz_substrings_sink_simt_t const *sink, sz_size_t *found, sz_substrings_last_simt_t *last) {
+    sz_u32_t const output_count = engine->outputs_counts[state];
+    sz_substrings_output_t const *const outputs = engine->outputs + engine->outputs_offsets[state];
+    sz_u32_t index;
+    for (index = 0; index != output_count; ++index) {
+        sz_substrings_output_t const output = outputs[index];
+        sz_substrings_span_t span = {position - output.folded_match_bytes, sz_true_k, sz_true_k};
+        if (output.folded_match_bytes > unbroken)
+            span = sz_substrings_span_simt_(text, letter, image, matched, output.folded_match_bytes);
+        if (!(pass == sz_substrings_gpu_rewriting_k ? span.exact : span.tightest)) continue;
+        if (pass != sz_substrings_gpu_tallying_k) {
+            sz_substrings_record_simt_(engine, sink, found, last, output.needle_index, walk_begin + span.source_offset,
+                                       position - span.source_offset);
+            continue;
+        }
+        if (sink->tally) sz_substrings_tally_simt_(sink->tally, sink->shards, output.needle_index);
+        else sz_substrings_pair_simt_(sink, output.needle_index);
+        ++*found;
+    }
 }
 
 /** One needle's term, in the fixed point every device sum accumulates in. */
@@ -730,7 +742,8 @@ STRINGZILLA_DEVICE sz_size_t sz_substrings_walk_chunk_cased_simt_(sz_substrings_
 }
 
 /**
- *  @brief Walks one chunk as folded bytes, the case-insensitive twin of the walk above.
+ *  @brief Walks one chunk as folded bytes, the case-insensitive twin of the walk above, reporting
+ *      the tightest spans, or under @c sz_substrings_gpu_rewriting_k those a rewrite may replace.
  *
  *  Folding makes a walk restart-safe only at a codepoint start, so the warm-up snaps back to one
  *  before it begins - three bytes at most, and always earlier, so the extra transitions only prime
@@ -746,108 +759,76 @@ STRINGZILLA_DEVICE sz_size_t sz_substrings_walk_chunk_uncased_simt_(sz_substring
     sz_size_t const warm_up = engine->max_source_match_bytes > 0 ? (sz_size_t)engine->max_source_match_bytes - 1 : 0;
     sz_size_t walk_begin = chunk_begin >= warm_up ? chunk_begin - warm_up : 0;
     sz_u8_t const *const haystack_bytes = (sz_u8_t const *)haystack;
-    sz_substrings_folded_byte_t step;
-    sz_utf8_folded_image_t image;
-    sz_u32_t state = sz_substrings_root_k;
-    sz_size_t folded = 0, last_break_folded_end = 0, found = 0, position;
-    sz_substrings_last_simt_t last = {STRINGZILLA_SIZE_MAX, 0, 0, STRINGZILLA_SIZE_MAX};
-    sz_u8_t image_index = 0, previous_rune_end = 0;
-    sz_bool_t breaks_boundary = sz_false_k;
-    // The aligned word under the cursor, so an ASCII run costs one load per four bytes.
-    sz_u8_t const *loaded_word = STRINGZILLA_NULL;
-    sz_u32_t loaded_quad = 0;
-
     // A fold restarts only on a lead byte, so the walk snaps outward to one - never inward, which
     // would drop a match whose needle began mid-codepoint.
     for (int back = 0; back != 3 && walk_begin != 0 && sz_utf8_is_continuation_(haystack_bytes[walk_begin]); ++back)
         --walk_begin;
 
+    // Every 64-bit quantity is resolved here, once; the loops ride 32-bit deltas from it.
+    sz_u8_t const *const text = haystack_bytes + walk_begin, *const text_end = haystack_bytes + length;
+    sz_u32_t const walk_span = (sz_u32_t)(chunk_end - walk_begin), emit_from = (sz_u32_t)(chunk_begin - walk_begin);
+    sz_substrings_last_simt_t last = {STRINGZILLA_SIZE_MAX, 0, 0, STRINGZILLA_SIZE_MAX};
+    sz_u32_t state = sz_substrings_root_k, position = 0, unbroken = 0, source_bytes, image_index;
+    sz_utf8_folded_image_t image;
+    sz_size_t found = 0;
+    // The aligned word under the cursor, so an ASCII run costs one load per four bytes.
+    sz_u32_t const misaligned = (sz_u32_t)((sz_size_t)text & 3u);
+    sz_u32_t const *const words = (sz_u32_t const *)(text - misaligned);
+    sz_u32_t loaded_index = ~(sz_u32_t)0, loaded_word = 0;
+
     // Each codepoint folds into an image held in registers, which the automaton steps through a
     // byte at a time; only a byte ending a folded rune can end a match.
-    image.length = 0;
-    for (position = walk_begin;;) {
-        sz_size_t output_offset, output_count, index;
-        if (image_index == image.length) {
-            sz_size_t source_bytes;
-            if (position >= length) break;
-            sz_u8_t const *const word = (sz_u8_t const *)((sz_size_t)(haystack_bytes + position) & ~(sz_size_t)3);
-            if (word != loaded_word)
-                loaded_word = word,
-                loaded_quad = sz_u32_load_bounded_simt_((sz_u32_t const *)word, haystack_bytes + length);
-            sz_u8_t const lead = (sz_u8_t)(loaded_quad >> (((sz_size_t)(haystack_bytes + position) & 3u) * 8));
-            if (lead < 0x80)
-                image.bytes = sz_ascii_fold_(lead), image.length = 1, image.rune_ends = 1, source_bytes = 1;
-            else source_bytes = sz_utf8_fold_next_simt_(haystack_bytes + position, haystack_bytes + length, &image);
-            breaks_boundary = (sz_bool_t)(sz_u32_popcount_simt_(image.rune_ends) != 1 || image.length != source_bytes);
-            position += source_bytes;
-            step.codepoint_end = position - walk_begin;
-            image_index = 0, previous_rune_end = 0;
+    while (position < walk_span) {
+        sz_u32_t const cursor = position + misaligned;
+        if (cursor / 4 != loaded_index)
+            loaded_index = cursor / 4, loaded_word = sz_u32_load_bounded_simt_(words + loaded_index, text_end);
+        sz_u8_t const lead = (sz_u8_t)(loaded_word >> (cursor % 4 * 8));
+        if (sz_utf8_is_ascii_(lead))
+            image.bytes = sz_ascii_fold_(lead), image.length = 1, image.rune_ends = 1, source_bytes = 1;
+        else {
+            source_bytes = (sz_u32_t)sz_utf8_fold_next_simt_(text + position, text_end, &image);
+            sz_substrings_image_opaque_simt_(&image);
         }
-        ++folded;
-        // A byte beginning no codepoint is its own folded byte, and no match runs through it.
-        if (!image.rune_ends) {
-            ++image_index, state = sz_substrings_root_k;
-            continue;
-        }
-        state = sz_substrings_step_simt_(engine, staged, state, (sz_u8_t)(image.bytes >> (8 * image_index)));
-        if (!((image.rune_ends >> image_index++) & 1u)) continue;
-        // A codepoint's first rune end has nothing before it to repeat, which a zero shift names.
-        step.trailing = (sz_u8_t)(image.length - image_index);
-        step.shift = previous_rune_end ? (sz_u8_t)(image_index - previous_rune_end) : 0;
-        previous_rune_end = image_index;
-        if (breaks_boundary) last_break_folded_end = folded + step.trailing;
-
-        if (position > chunk_end) return found; // ? Past this chunk's share; the next chunk owns these ends.
-        if (!sz_substrings_accepts_simt_(staged, state)) continue;
-        if (position <= chunk_begin) continue; // ? Still warming up, where this chunk reports nothing.
-
-        output_count = engine->outputs_counts[state];
-        output_offset = engine->outputs_offsets[state];
-        for (index = 0; index != output_count; ++index) {
-            sz_substrings_output_t const output = engine->outputs[output_offset + index];
-            sz_size_t const folded_length = output.folded_match_bytes;
-            sz_substrings_resolved_match_t resolved;
-            if (folded < folded_length) continue;
-            resolved = sz_substrings_folded_span_simt_(haystack + walk_begin, &step, folded, last_break_folded_end,
-                                                       folded_length);
-            if (resolved.repeats) continue;
-            if (pass == sz_substrings_gpu_tallying_k) {
-                if (sink->tally) sz_substrings_tally_simt_(sink->tally, sink->shards, output.needle_index);
-                else sz_substrings_pair_simt_(sink, output.needle_index);
-                ++found;
-            }
-            else
-                sz_substrings_record_simt_(engine, sink, &found, &last, output.needle_index,
-                                           walk_begin + resolved.source_offset,
-                                           step.codepoint_end - resolved.source_offset);
-            if (pass == sz_substrings_gpu_marking_k) return found;
+        position += source_bytes;
+        if (position > walk_span) break; // ? Past this chunk's share; the next chunk owns these ends.
+        unbroken = image.rune_ends == 1u << (source_bytes - 1) ? unbroken + source_bytes : 0;
+        for (image_index = 0; image_index != image.length;) {
+            state = sz_substrings_step_simt_(engine, staged, state, (sz_u8_t)(image.bytes >> (8 * image_index)));
+            if (!(image.rune_ends >> image_index++ & 1u) || position <= emit_from) continue;
+            if (!sz_substrings_accepts_simt_(staged, state)) continue;
+            if (pass == sz_substrings_gpu_marking_k) return 1; // ? Any match implies a tightest one
+            sz_substrings_emit_uncased_simt_(engine, state, text, walk_begin, position - source_bytes, position, image,
+                                             image_index, unbroken, pass, sink, &found, &last);
         }
     }
     return found;
 }
 
-/** Walks one haystack's share of chunks, the @p thread th of @p threads, into the @p shards of
- *  @p tally . */
+/** Walks one haystack's share of chunks, the @p thread th of @p threads and every @p threads th
+ *  after it, into the @p shards of @p tally . */
 STRINGZILLA_DEVICE void sz_substrings_bm25_walk_simt_(sz_substrings_engine_t const *engine,
                                                       sz_substrings_staged_simt_t const *staged, sz_cptr_t haystack,
                                                       sz_size_t length, sz_size_t thread, sz_size_t threads,
                                                       sz_substrings_tally_simt_t const *tally, sz_size_t shards) {
     // Never narrower than the longest match, past which a chunk re-walks more warm-up than it owns.
     sz_size_t const warm_up = sz_max_of_two((sz_size_t)engine->max_source_match_bytes, (sz_size_t)1);
-    sz_size_t const chunk_bytes = sz_max_of_two(sz_size_divide_round_up(length, threads), warm_up);
-    sz_size_t const chunk_begin = thread * chunk_bytes;
-    if (chunk_begin >= length) return;
-    sz_size_t const chunk_end = sz_min_of_two(chunk_begin + chunk_bytes, length);
+    sz_size_t const chunk_bytes = sz_min_of_two(sz_max_of_two(sz_size_divide_round_up(length, threads), warm_up),
+                                                (sz_size_t)sz_substrings_gpu_chunk_bytes_max_k);
+    sz_size_t chunk_begin;
     sz_substrings_sink_simt_t sink;
     sink.kept = STRINGZILLA_NULL, sink.stride = 0, sink.spills = STRINGZILLA_NULL, sink.spilled = STRINGZILLA_NULL;
     sink.spills_capacity = 0, sink.chunk_index = 0, sink.tally = tally, sink.shards = shards;
     sink.pairs = STRINGZILLA_NULL, sink.haystack_index = 0, sink.increment = STRINGZILLA_NULL;
-    if (engine->case_sensitivity == sz_uncased_k)
-        sz_substrings_walk_chunk_uncased_simt_(engine, staged, haystack, length, chunk_begin, chunk_end,
-                                               sz_substrings_gpu_tallying_k, &sink);
-    else
-        sz_substrings_walk_chunk_cased_simt_(engine, staged, haystack, length, chunk_begin, chunk_end,
-                                             sz_substrings_gpu_tallying_k, &sink);
+    // One chunk each, but for a haystack past what the threads' widest chunks hold.
+    for (chunk_begin = thread * chunk_bytes; chunk_begin < length; chunk_begin += threads * chunk_bytes) {
+        sz_size_t const chunk_end = sz_min_of_two(chunk_begin + chunk_bytes, length);
+        if (engine->case_sensitivity == sz_uncased_k)
+            sz_substrings_walk_chunk_uncased_simt_(engine, staged, haystack, length, chunk_begin, chunk_end,
+                                                   sz_substrings_gpu_tallying_k, &sink);
+        else
+            sz_substrings_walk_chunk_cased_simt_(engine, staged, haystack, length, chunk_begin, chunk_end,
+                                                 sz_substrings_gpu_tallying_k, &sink);
+    }
 }
 
 /**

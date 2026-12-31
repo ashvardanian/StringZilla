@@ -410,6 +410,59 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_uncased_verify_tail_(sz_cptr_t needle_st
     }
 }
 
+/** Whether @p needle matches from the rune @p skipped_runes of the folded letter at
+ *  @p haystack_start on, like "ʾ" from the second rune of 'ẚ', in @p match_length bytes. */
+STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_uncased_verify_from_rune_serial_( //
+    sz_cptr_t needle, sz_size_t needle_length,                            //
+    sz_cptr_t haystack_start, sz_cptr_t haystack_end,                     //
+    sz_size_t skipped_runes, sz_size_t *match_length) {
+    sz_rune_t needle_rune = 0, haystack_rune = 0;
+    sz_utf8_folded_iter_t needle_iter, haystack_iter;
+    sz_utf8_folded_iter_init_(&needle_iter, needle, needle_length);
+    sz_utf8_folded_iter_init_(&haystack_iter, haystack_start, (sz_size_t)(haystack_end - haystack_start));
+    for (; skipped_runes; --skipped_runes) sz_utf8_folded_iter_next_(&haystack_iter, &haystack_rune);
+    while (sz_utf8_folded_iter_next_(&needle_iter, &needle_rune))
+        if (!sz_utf8_folded_iter_next_(&haystack_iter, &haystack_rune) || needle_rune != haystack_rune)
+            return sz_false_k;
+    *match_length = (sz_size_t)(haystack_iter.ptr - haystack_start);
+    return sz_true_k;
+}
+
+/**
+ *  @brief Drops the first letter of a match if its last letter folds on to complete one more.
+ *
+ *  In "sß" the needle "ss" occurs from the 's' and inside the 'ß', and only the latter span holds
+ *  no smaller match. The last letter must repeat a rune in its fold, as only 'ß', 'ẞ', 'ﬀ', 'ﬃ' and
+ *  'ﬄ' do, so its last two bytes rule out nearly every match. No fold in Unicode lets a match
+ *  shrink by more than one letter.
+ *
+ *  @param[in] match Start of a match.
+ *  @param[in,out] match_length Length of the match in bytes.
+ *  @return Start of the tightest match within the given one.
+ */
+STRINGZILLA_CONSTEXPR sz_cptr_t sz_utf8_uncased_tighten_match_serial_(sz_cptr_t needle, sz_size_t needle_length,
+                                                                      sz_cptr_t match, sz_size_t *match_length) {
+    if (*match_length < 3 || sz_utf8_is_ascii_((sz_u8_t)match[*match_length - 1])) return match;
+    switch ((sz_u8_t)match[*match_length - 2] << 8 | (sz_u8_t)match[*match_length - 1]) {
+    case 0xC39F: // 'ß' (C3 9F)
+    case 0xBA9E: // 'ẞ' (E1 BA 9E)
+    case 0xAC80: // 'ﬀ' (EF AC 80)
+    case 0xAC83: // 'ﬃ' (EF AC 83)
+    case 0xAC84: // 'ﬄ' (EF AC 84)
+        break;
+    default: return match;
+    }
+
+    sz_rune_t rune = 0;
+    sz_size_t shorter = 0;
+    sz_rune_length_t first = sz_rune_decode(match, match + *match_length, &rune);
+    if (first == sz_rune_invalid_k) first = sz_rune_1byte_k;
+    if (!sz_utf8_uncased_verify_tail_(needle, needle + needle_length, match + first, match + *match_length, &shorter))
+        return match;
+    *match_length = shorter;
+    return match + first;
+}
+
 /**
  *  @brief Verify a complete match around a SIMD-detected window.
  *
@@ -458,7 +511,8 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_uncased_verify_match_(             //
             return STRINGZILLA_NULL_CHAR;
 
     *match_length = head_match_length + haystack_matched_length + tail_match_length;
-    return haystack + haystack_matched_offset - head_match_length;
+    return sz_utf8_uncased_tighten_match_serial_(needle, needle_length,
+                                                 haystack + haystack_matched_offset - head_match_length, match_length);
 }
 
 /**
@@ -608,7 +662,7 @@ STRINGZILLA_CONSTEXPR sz_cptr_t sz_utf8_uncased_verify_at_folded_rune_(         
 
     if (haystack_match_start == 0 || haystack_match_end == 0) return STRINGZILLA_NULL_CHAR;
     *match_length = (sz_size_t)(haystack_match_end - haystack_match_start);
-    return haystack_match_start;
+    return sz_utf8_uncased_tighten_match_serial_(needle, needle_length, haystack_match_start, match_length);
 }
 
 /**
@@ -760,9 +814,10 @@ STRINGZILLA_CONSTEXPR sz_cptr_t sz_utf8_uncased_search_2folded_serial_( //
 
         if (has_match) {
             // The first matched rune is in history slot [0] only for `match_at_01`; for `match_at_12`
-            // and `match_at_23` it is in the current codepoint. The last matched rune is always within
-            // the current codepoint, so the match always ends at the current codepoint's end.
-            sz_cptr_t match_begin = match_at_01 ? first_history_source_begin : haystack;
+            // and `match_at_23` it is in the current codepoint, so those are tighter. The last
+            // matched rune is always within the current codepoint, so the match always ends at the
+            // current codepoint's end.
+            sz_cptr_t match_begin = match_at_12 + match_at_23 ? haystack : first_history_source_begin;
             sz_cptr_t match_end = haystack + haystack_rune_length;
             *match_length = (sz_size_t)(match_end - match_begin);
             return match_begin;
@@ -851,12 +906,13 @@ STRINGZILLA_CONSTEXPR sz_cptr_t sz_utf8_uncased_search_3folded_serial_( //
 
         if (has_match) {
             // First matched rune slot: [0] for `match_at_012`, [1] for `match_at_123` (both history),
-            // [2] for `match_at_234` (the current codepoint). The last matched rune is always within
-            // the current codepoint, so the match always ends at the current codepoint's end.
+            // [2] for `match_at_234` (the current codepoint), and the latest is the tightest. The
+            // last matched rune is always within the current codepoint, so the match always ends at
+            // the current codepoint's end.
             sz_cptr_t match_begin;
-            if (match_at_012) match_begin = history_source_begin[0];
+            if (match_at_234) match_begin = haystack;
             else if (match_at_123) match_begin = history_source_begin[1];
-            else match_begin = haystack;
+            else match_begin = history_source_begin[0];
             sz_cptr_t match_end = haystack + haystack_rune_length;
             *match_length = (sz_size_t)(match_end - match_begin);
             return match_begin;
@@ -937,7 +993,7 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_uncased_search_serial_( //
 
     sz_size_t const ring_capacity = 32;
     sz_rune_t needle_runes[32];
-    sz_size_t needle_prefix_count = 0, needle_total_count = 0;
+    sz_size_t needle_prefix_count = 0;
     sz_u64_t needle_hash = 0;
     {
         sz_utf8_folded_iter_t needle_iter;
@@ -947,9 +1003,6 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_uncased_search_serial_( //
             needle_runes[needle_prefix_count++] = rune;
             needle_hash = needle_hash * 257 + rune;
         }
-        needle_total_count = needle_prefix_count;
-        // For long needles, count remaining runes beyond ring buffer
-        while (sz_utf8_folded_iter_next_(&needle_iter, &rune)) needle_total_count++;
     }
     if (!needle_prefix_count) {
         *match_length = 0;
@@ -994,7 +1047,6 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_uncased_search_serial_( //
         *match_length = 0;
         return STRINGZILLA_NULL_CHAR;
     }
-    sz_cptr_t window_end = haystack_iter.ptr;
 
     for (;;) {
         if (window_hash == needle_hash) {
@@ -1010,39 +1062,10 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_uncased_search_serial_( //
             for (sz_size_t lane_index = 0; lane_index < ring_head; ++lane_index)
                 mismatches += window_runes[lane_index] != needle_runes[first_segment + lane_index];
 
-            if (!mismatches) {
-                sz_size_t skip_runes = window_skip_counts[ring_head];
-                // Short needle: rune comparison above is sufficient verification
-                if (needle_total_count <= ring_capacity) {
-                    *match_length = (sz_size_t)(window_end - window_start);
-                    return window_start;
-                }
-                // Long needle: verify full needle from window_start, skipping runes if match
-                // starts mid-expansion. Example: ẚ→"aʾ", needle starting with "ʾ" must skip "a".
-                sz_utf8_folded_iter_t verify_haystack_iter;
-                sz_utf8_folded_iter_init_(&verify_haystack_iter, window_start,
-                                          (sz_size_t)(haystack + haystack_length - window_start));
-                // Skip runes within first character's expansion
-                sz_rune_t skip_rune;
-                for (sz_size_t skip_index = 0; skip_index < skip_runes; ++skip_index)
-                    sz_utf8_folded_iter_next_(&verify_haystack_iter, &skip_rune);
-                // Now verify full needle against remaining haystack
-                sz_utf8_folded_iter_t verify_needle_iter;
-                sz_utf8_folded_iter_init_(&verify_needle_iter, needle, needle_length);
-                sz_rune_t needle_rune_v, haystack_rune_v;
-                sz_bool_t match_ok = sz_true_k;
-                while (sz_utf8_folded_iter_next_(&verify_needle_iter, &needle_rune_v)) {
-                    if (!sz_utf8_folded_iter_next_(&verify_haystack_iter, &haystack_rune_v) ||
-                        needle_rune_v != haystack_rune_v) {
-                        match_ok = sz_false_k;
-                        break;
-                    }
-                }
-                if (match_ok) {
-                    *match_length = (sz_size_t)(verify_haystack_iter.ptr - window_start);
-                    return window_start;
-                }
-            }
+            if (!mismatches && sz_utf8_uncased_verify_from_rune_serial_( //
+                                   needle, needle_length, window_start, haystack + haystack_length,
+                                   window_skip_counts[ring_head], match_length))
+                return sz_utf8_uncased_tighten_match_serial_(needle, needle_length, window_start, match_length);
         }
 
         sz_cptr_t pre_advance_cursor = haystack_iter.ptr;
@@ -1070,7 +1093,6 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_uncased_search_serial_( //
 
         ring_head = next_head;
         window_start = window_sources[ring_head];
-        window_end = haystack_iter.ptr;
     }
 
     *match_length = 0;

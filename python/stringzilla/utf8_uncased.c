@@ -467,11 +467,12 @@ static PyObject *UTF8UncasedMatchesType_next(UTF8UncasedMatches *self) {
     result_obj->parent = self->haystack_obj;
     Py_INCREF(self->haystack_obj);
 
-    // A zero-width match steps one codepoint too, so an empty needle stops after matching the end.
+    // A zero-width match steps one codepoint too, or one malformed byte, so an empty needle stops
+    // after matching the end.
     if (self->include_overlapping || match_length == 0) {
-        sz_size_t const remaining = (sz_size_t)(self->haystack_end - match);
-        sz_size_t const step = sz_utf8_lead_length(*(sz_u8_t const *)match);
-        self->current = remaining ? match + (step < remaining ? step : remaining) : NULL;
+        sz_rune_t rune;
+        sz_rune_length_t const decoded = sz_rune_decode(match, self->haystack_end, &rune);
+        self->current = match != self->haystack_end ? match + (decoded == sz_rune_invalid_k ? 1 : decoded) : NULL;
     }
     else { self->current = match + match_length; }
 

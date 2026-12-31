@@ -17,7 +17,8 @@
 #endif
 #define STRINGZILLA_DEBUG 1 // ! Enforce aggressive logging in this translation unit
 
-#include "stringzilla/stringzilla.h" // `sz_substrings_engine_init`, `sz_substrings_bm25_scores`
+#include "stringzilla/stringzilla.h"       // `sz_substrings_engine_init`, `sz_substrings_bm25_scores`
+#include "stringzilla/substrings/simt.cuh" // `sz_substrings_chunk_bytes_simt_`
 
 #include <cstdlib> // `std::malloc`, `std::free`
 
@@ -108,6 +109,65 @@ static void check_build_refusals_(std::vector<std::string> const &needles, sz_ca
     }
 }
 
+/** An uncased match spans the fewest whole letters, a rewrite takes only the letters matched whole,
+ *  and a malformed byte equals only itself. */
+static void check_uncased_spans_() {
+    struct {
+        std::string haystack, needle;
+        expected_matches_t matches;
+        std::string rewritten;
+    } const rows[] {
+        {"sßx", "ss", {{0, 0, 1, 2}}, "s*x"},
+        {"ßs", "ss", {{0, 0, 0, 2}}, "*s"},
+        {"ß", "s", {{0, 0, 0, 2}}, "*"},
+        {"ßß", "sss", {{0, 0, 0, 4}}, "ßß"},
+        {"ﬆ", "t", {{0, 0, 0, 3}}, "ﬆ"},
+        {"ﬃ", "f", {{0, 0, 0, 3}}, "ﬃ"},
+        {"CAF\xE9", "caf\xE9", {{0, 0, 0, 4}}, "*"},
+        {"é", "\xC3", {}, "é"},
+    };
+    for (auto const &row : rows) {
+        std::vector<std::string> const haystacks {row.haystack}, needles {row.needle}, replacements {"*"};
+        std::vector<sz_string_view_t> haystack_views, needle_views, replacement_views;
+        sz_strings_view_t const haystack_strings = strings_over_(haystacks, haystack_views);
+        sz_strings_view_t const needle_strings = strings_over_(needles, needle_views);
+        sz_strings_view_t const replacement_strings = strings_over_(replacements, replacement_views);
+        sz_substrings_engine_t engine;
+        expect_equal(
+            substrings_dispatched.init(&engine, &needle_strings, sz_uncased_k, sz_substrings_leftmost_longest_k,
+                                       STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, nullptr, nullptr),
+            sz_success_k);
+        substrings_workspace_t workspace(substrings_dispatched.workspace, engine, haystacks.size());
+        expect_true(backend_find_(substrings_dispatched, &engine, &haystack_strings, workspace) == row.matches);
+        std::string rewritten(row.haystack.size() + 1, '\0');
+        sz_size_t offsets[2] {};
+        expect_equal(
+            sz_substrings_replace(&engine, &haystack_strings, &replacement_strings, rewritten.data(), rewritten.size(),
+                                  offsets, &workspace.overflow, workspace.data(), workspace.bytes(), nullptr),
+            sz_success_k);
+        expect_equal(rewritten.substr(0, offsets[1]), row.rewritten);
+        sz_substrings_engine_free(&engine, nullptr);
+    }
+}
+
+/** The widest chunk a device walks holds the longest match four times over and its share of the
+ *  text, and one byte more of either passes the limit its host refuses at. */
+static void check_chunk_limit_() {
+    sz_size_t const limit = sz_substrings_gpu_chunk_bytes_max_k;
+    sz_substrings_engine_t engine {};
+    expect_equal(sz_substrings_chunk_bytes_simt_(&engine, 0), 1);
+    engine.max_source_match_bytes = static_cast<sz_u32_t>(limit / 4);
+    expect_true(sz_substrings_chunk_bytes_simt_(&engine, 0) <= limit);
+    ++engine.max_source_match_bytes;
+    expect_true(sz_substrings_chunk_bytes_simt_(&engine, 0) > limit);
+    engine.max_source_match_bytes = 5, engine.chunk_budget = 3;
+    expect_equal(sz_substrings_chunk_bytes_simt_(&engine, 60), 20);
+    expect_equal(sz_substrings_chunk_bytes_simt_(&engine, 61), 21);
+    engine.chunk_budget = 1;
+    expect_equal(sz_substrings_chunk_bytes_simt_(&engine, limit), limit);
+    expect_true(sz_substrings_chunk_bytes_simt_(&engine, limit + 1) > limit);
+}
+
 #pragma endregion Helpers
 
 #pragma region Unit Cases
@@ -145,6 +205,9 @@ void test_substrings_unit() {
         expect_equal(contained.back() >> (haystacks.size() & 7), 0);
         sz_substrings_engine_free(&engine, nullptr);
     }
+
+    check_uncased_spans_();
+    check_chunk_limit_();
 }
 
 /** What the verbs refuse, which is as much of the contract as what they accept. */
@@ -165,13 +228,6 @@ void test_substrings_safety() {
     {
         std::vector<std::string> const no_needles;
         expect_equal(build_over_(no_needles, sz_cased_k, &heap.allocator, &engine), sz_unexpected_dimensions_k);
-    }
-
-    // A folded vocabulary needs well-formed UTF-8, since the walk resets on a malformed haystack byte and a
-    // needle carrying one could never match.
-    {
-        std::vector<std::string> const malformed {std::string("ab\xFF", 3)};
-        expect_equal(build_over_(malformed, sz_uncased_k, &heap.allocator, &engine), sz_invalid_utf8_k);
     }
 
     std::vector<std::string> const needles {"ab", "cd"};

@@ -57,10 +57,11 @@ class utf8_uncased_needle_t {
     sz_utf8_uncased_needle_t const &raw() const noexcept sz_lifetime_bound_ { return prepared_; }
 };
 
-/** The bytes of the UTF-8 sequence @p lead_byte opens, a stray continuation byte counting as one,
- *  as the decoders step. */
-constexpr std::size_t utf8_lead_length_(sz_u8_t lead_byte) noexcept {
-    return 1u + (lead_byte >= 0xC0u) + (lead_byte >= 0xE0u) + (lead_byte >= 0xF0u);
+/** The bytes of the codepoint @p text starts with, or one for a malformed byte. */
+constexpr std::size_t utf8_decoded_length_(string_view_t text) noexcept {
+    sz_rune_t rune = 0;
+    sz_rune_length_t const length = sz_rune_decode(text.data(), text.data() + text.size(), &rune);
+    return length == sz_rune_invalid_k ? 1 : static_cast<std::size_t>(length);
 }
 
 /**
@@ -96,10 +97,8 @@ struct matcher_utf8_uncased_search {
         if (status != sz_success_k) std::terminate();
         if (!match) return string_type_::npos;
         size_type const offset = static_cast<size_type>(match - haystack.data());
-        size_type const rest = haystack.size() - offset;
         match_length_ = static_cast<size_type>(match_length);
-        skipped_length_ = match_length || !rest ? match_length_
-                                                : sz_min_of_two(utf8_lead_length_(sz_bitcast_(sz_u8_t, *match)), rest);
+        skipped_length_ = match_length ? match_length_ : utf8_decoded_length_({match, haystack.size() - offset});
         return offset;
     }
 };

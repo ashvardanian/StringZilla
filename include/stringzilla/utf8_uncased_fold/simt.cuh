@@ -28,7 +28,7 @@
 
 #include "stringzilla/types.cuh" // `sz_chain_utf8_cut_simt_`
 
-#include "stringzilla/utf8_uncased_fold/serial.h" // `sz_utf8_lead_may_fold_`
+#include "stringzilla/utf8_uncased_fold/serial.h" // `sz_utf8_lead_may_fold_`, `sz_utf8_folded_image_t`
 
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
 
@@ -37,19 +37,6 @@ extern "C" {
 #endif
 
 #pragma region Fold Tables
-
-/** One codepoint's folded UTF-8, carried in registers rather than in a buffer. */
-typedef struct sz_utf8_folded_image_t {
-
-    /** The folded bytes, the first in the lowest byte. */
-    sz_u64_t bytes;
-
-    /** How many folded bytes there are, from one to six. */
-    sz_u8_t length;
-
-    /** Bit @c index marks the byte at @c index as the last of a folded rune. */
-    sz_u8_t rune_ends;
-} sz_utf8_folded_image_t;
 
 /** The @p length UTF-8 bytes of a well-formed @p rune, the first in the lowest byte. */
 STRINGZILLA_DEVICE sz_u32_t sz_rune_image_simt_(sz_rune_t rune, sz_rune_length_t length) {
@@ -123,10 +110,8 @@ STRINGZILLA_DEVICE sz_size_t sz_utf8_fold_next_simt_(sz_u8_t const *text, sz_u8_
 STRINGZILLA_DEVICE sz_size_t sz_utf8_fold_prev_simt_(sz_u8_t const *start, sz_u8_t const *end,
                                                      sz_utf8_folded_image_t *image) {
     sz_u8_t const *lead = end - 1;
-    sz_size_t back;
-    if (*lead < 0x80) return sz_utf8_fold_next_simt_(lead, end, image);
-    for (back = 0; back < 3 && lead > start && sz_utf8_is_continuation_(*lead); ++back) --lead;
-    if (lead + sz_utf8_fold_next_simt_(lead, end, image) == end && image->rune_ends) return (sz_size_t)(end - lead);
+    for (int back = 0; back != 3 && lead > start && sz_utf8_is_continuation_(*lead); ++back) --lead;
+    if (sz_utf8_fold_next_simt_(lead, end, image) == (sz_size_t)(end - lead)) return (sz_size_t)(end - lead);
     image->bytes = end[-1], image->length = 1, image->rune_ends = 0;
     return 1;
 }

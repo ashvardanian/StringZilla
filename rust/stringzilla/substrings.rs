@@ -25,7 +25,8 @@ pub const SUBSTRINGS_MATCHES_BUDGET_AUTO: usize = 0;
 pub enum CaseSensitivity {
     /// Byte-exact matching; needles may be arbitrary bytes, including malformed UTF-8.
     Cased = 0,
-    /// Full Unicode case folding as `CaseFolding.txt` defines it; needles must be valid UTF-8.
+    /// Full Unicode case folding as `CaseFolding.txt` defines it; a malformed byte of a needle or a
+    /// haystack equals only the same malformed byte.
     Uncased = 1,
 }
 

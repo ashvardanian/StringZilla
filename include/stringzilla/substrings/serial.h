@@ -25,8 +25,7 @@
 #include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_cap_cpus_k`
 
-#include "stringzilla/utf8_runes/serial.h"        // `sz_rune_decode`, `sz_rune_encode`
-#include "stringzilla/utf8_uncased_fold/serial.h" // `sz_unicode_fold_codepoint_`, the folded iterators
+#include "stringzilla/utf8_uncased_fold/serial.h" // `sz_utf8_fold_next_serial_`, `sz_utf8_fold_prev_serial_`
 
 #ifdef __cplusplus
 extern "C" {
@@ -64,6 +63,10 @@ typedef enum sz_substrings_gpu_pass_t {
 
     /** Stop each chunk at its first match, so its slot says only whether it holds one. */
     sz_substrings_gpu_marking_k = 3,
+
+    /** Size as @c sz_substrings_gpu_sizing_k does, but only for the matches a rewrite may replace,
+     *  which cover every letter they span. */
+    sz_substrings_gpu_rewriting_k = 4,
 } sz_substrings_gpu_pass_t;
 
 /** Fraction bits of the fixed-point sums a GPU BM25 block accumulates, so every order of adding
@@ -73,6 +76,10 @@ enum { sz_substrings_gpu_bm25_fraction_bits_k = 32 };
 /** Tiles a GPU scan cuts its input into. The carry across tiles is serial by construction, so past
  *  this a wider grid only lengthens the one block that walks it. */
 enum { sz_substrings_gpu_scan_tiles_max_k = 1024 };
+
+/** Bytes of the widest chunk a GPU walk takes: 2 GiB less one, as offsets inside a chunk are 32-bit
+ *  and a kept match restores its own from a signed distance to the chunk's start. */
+enum { sz_substrings_gpu_chunk_bytes_max_k = 0x7FFFFFFF };
 
 /** Output bytes one block of a GPU rewrite's copy owns, so no block's work scales with
  *  one run's width. */
@@ -235,280 +242,60 @@ STRINGZILLA_CONSTEXPR sz_u32_t sz_substrings_step_counting(sz_substrings_engine_
 
 #pragma region Folding Filter
 
-/** Most folded bytes one source codepoint can produce: three runes of three bytes each. */
-enum { sz_substrings_folded_image_max_k = 9 };
+/** The source span of one uncased match, and which verbs take it. */
+typedef struct sz_substrings_span_t {
 
-/** One folded byte, and everything a walk needs about the codepoint it came from. */
-typedef struct sz_substrings_folded_byte_t {
-
-    /** The folded byte itself, which is what the automaton steps on. */
-    sz_u8_t byte;
-
-    /** Whether this byte ends a folded rune; a needle is valid UTF-8, so only there can
-     *  a match end. */
-    sz_bool_t rune_end;
-
-    /** Whether this codepoint's fold leaves a folded byte at an offset no source byte owns. */
-    sz_bool_t breaks_boundary;
-
-    /** Whether the source byte began no well-formed codepoint, so the walk must resynchronize. */
-    sz_bool_t malformed;
-
-    /** Offset just past the source codepoint; every folded byte of it reports the same end. */
-    sz_size_t codepoint_end;
-
-    /** Folded bytes of this codepoint still to come, which a backward walk has to
-     *  step over first. */
-    sz_u8_t trailing;
-
-    /** Folded bytes back to this codepoint's previous rune end, zero at its first. */
-    sz_u8_t shift;
-} sz_substrings_folded_byte_t;
-
-/**
- *  @brief Streams a haystack as folded bytes, one source codepoint at a time and never
- *      into a buffer.
- *
- *  The automaton's alphabet is bytes while @c sz_utf8_folded_iter_t yields runes, so one
- *  codepoint's runes are drained and re-encoded into a nine-byte image, then handed out a byte at a
- *  time. The ASCII fast path, the expansion buffering and the one-byte malformed resynchronization
- *  all remain the iterator's.
- */
-typedef struct sz_substrings_folded_cursor_t {
-
-    /** The rune-level iterator this cursor re-encodes the output of. */
-    sz_utf8_folded_iter_t runes;
-
-    /** Where the haystack begins, so a codepoint's end can be reported as an offset. */
-    sz_cptr_t origin;
-
-    /** One codepoint's folded bytes, which is the widest image a fold can produce. */
-    sz_u8_t image[sz_substrings_folded_image_max_k];
-
-    /** Bit @c index marks the byte at @c index as ending a folded rune. */
-    sz_u16_t rune_end_mask;
-
-    /** Bytes the current image holds. */
-    sz_u8_t image_length;
-
-    /** Bytes of it already handed out. */
-    sz_u8_t image_index;
-
-    /** Where this codepoint's previous rune ended inside the image, zero before the first. */
-    sz_u8_t previous_rune_end;
-
-    /** Offset just past the source codepoint the image came from. */
-    sz_size_t codepoint_end;
-
-    /** Whether this codepoint's fold leaves a byte at an offset no source byte owns. */
-    sz_bool_t breaks_boundary;
-
-    /** Whether the source byte began no well-formed codepoint. */
-    sz_bool_t malformed;
-} sz_substrings_folded_cursor_t;
-
-/** Binds a folding cursor over @p haystack, which it reads in place. */
-STRINGZILLA_CONSTEXPR void sz_substrings_folded_cursor_init(sz_substrings_folded_cursor_t *cursor, sz_cptr_t haystack,
-                                                            sz_size_t length) {
-    sz_utf8_folded_iter_init_(&cursor->runes, haystack, length);
-    cursor->origin = haystack;
-    cursor->image_length = 0;
-    cursor->image_index = 0;
-    cursor->rune_end_mask = 0;
-    cursor->previous_rune_end = 0;
-    cursor->codepoint_end = 0;
-    cursor->breaks_boundary = sz_false_k;
-    cursor->malformed = sz_false_k;
-}
-
-/** Next folded byte, or @c sz_false_k once the haystack is spent. */
-STRINGZILLA_CONSTEXPR sz_bool_t sz_substrings_folded_cursor_next(sz_substrings_folded_cursor_t *cursor,
-                                                                 sz_substrings_folded_byte_t *folded) {
-    if (cursor->image_index == cursor->image_length) {
-        // ASCII is its own codepoint and folds with one add, so it never decodes and never consults a table.
-        if (cursor->runes.ptr < cursor->runes.end && sz_utf8_is_ascii_(sz_utf8_byte_at_(cursor->runes.ptr, 0))) {
-            cursor->image[0] = (sz_u8_t)sz_ascii_fold_((sz_u8_t)*cursor->runes.ptr);
-            cursor->image_length = 1;
-            cursor->rune_end_mask = 1;
-            cursor->runes.codepoint_begin = cursor->runes.ptr;
-            cursor->runes.codepoint_length = 1;
-            ++cursor->runes.ptr;
-            cursor->breaks_boundary = sz_false_k;
-            cursor->malformed = sz_false_k;
-        }
-        else {
-            // Nothing under this lead byte folds, so the codepoint's own bytes already are its folded image:
-            // no rune is assembled, no fold ladder walked, no re-encode. This is every CJK, Arabic, Hebrew,
-            // Devanagari and emoji sequence, and it is what holds them at byte-exact speed.
-            sz_rune_t rune;
-            sz_rune_length_t verbatim = sz_rune_invalid_k;
-            if (cursor->runes.ptr < cursor->runes.end && !sz_utf8_lead_may_fold_((sz_u8_t)*cursor->runes.ptr))
-                verbatim = sz_rune_decode(cursor->runes.ptr, cursor->runes.end, &rune);
-
-            if (verbatim != sz_rune_invalid_k) {
-                sz_size_t index;
-                for (index = 0; index < (sz_size_t)verbatim; ++index)
-                    cursor->image[index] = (sz_u8_t)cursor->runes.ptr[index];
-                cursor->image_length = (sz_u8_t)verbatim;
-                cursor->rune_end_mask = (sz_u16_t)(1u << (verbatim - 1));
-                cursor->runes.codepoint_begin = cursor->runes.ptr;
-                cursor->runes.codepoint_length = (sz_size_t)verbatim;
-                cursor->runes.ptr += verbatim;
-                cursor->malformed = sz_false_k;
-                cursor->breaks_boundary = sz_false_k;
-            }
-            else {
-                sz_size_t rune_count = 0;
-                if (!sz_utf8_folded_iter_next_(&cursor->runes, &rune)) return sz_false_k;
-
-                // A malformed byte arrives tagged, outside the scalar range `sz_rune_encode` accepts, so it
-                // passes through as the literal byte it was.
-                cursor->malformed = (sz_bool_t)((rune & 0x80000000u) != 0);
-                cursor->image_length = 0;
-                cursor->rune_end_mask = 0;
-                for (;;) {
-                    if (cursor->malformed) cursor->image[cursor->image_length++] = (sz_u8_t)(rune & 0xFF);
-                    else cursor->image_length += (sz_u8_t)sz_rune_encode(rune, cursor->image + cursor->image_length);
-                    cursor->rune_end_mask |= (sz_u16_t)(1u << (cursor->image_length - 1));
-                    ++rune_count;
-                    // More pending runes belong to this codepoint; the iterator refills only once spent.
-                    if (cursor->runes.pending_index >= cursor->runes.pending_count) break;
-                    sz_utf8_folded_iter_next_(&cursor->runes, &rune);
-                }
-                cursor->breaks_boundary = (sz_bool_t)(rune_count != 1 || (sz_size_t)cursor->image_length !=
-                                                                             cursor->runes.codepoint_length);
-            }
-        }
-
-        cursor->codepoint_end = (sz_size_t)(cursor->runes.codepoint_begin - cursor->origin) +
-                                cursor->runes.codepoint_length;
-        cursor->image_index = 0;
-        cursor->previous_rune_end = 0;
-    }
-
-    {
-        sz_u8_t const index = cursor->image_index++;
-        folded->byte = cursor->image[index];
-        folded->rune_end = (sz_bool_t)((cursor->rune_end_mask >> index) & 1u);
-        folded->breaks_boundary = cursor->breaks_boundary;
-        folded->malformed = cursor->malformed;
-        folded->codepoint_end = cursor->codepoint_end;
-        folded->trailing = (sz_u8_t)(cursor->image_length - cursor->image_index);
-        folded->shift = (sz_u8_t)(cursor->image_index - cursor->previous_rune_end);
-        if (folded->rune_end) {
-            // A codepoint's first rune end has nothing before it to repeat, which a zero shift names.
-            if (cursor->previous_rune_end == 0) folded->shift = 0;
-            cursor->previous_rune_end = cursor->image_index;
-        }
-    }
-    return sz_true_k;
-}
-
-/**
- *  @brief Where a match resolved by walking backwards from the codepoint it ends in landed.
- *
- *  @c repeats marks a span an earlier rune end of that same codepoint already reported: needle "s"
- *  ends at both runes the sharp S folds to, and both spans are the whole codepoint. Equal spans are
- *  what makes a repeat, not equal content.
- */
-typedef struct sz_substrings_resolved_match_t {
-
-    /** Where the match starts in the haystack's own bytes. */
+    /** Where the match starts in the source text; it ends with the letter it was found in. */
     sz_size_t source_offset;
 
-    /** Whether an earlier rune end of the same codepoint already reported this very span. */
-    sz_bool_t repeats;
-} sz_substrings_resolved_match_t;
+    /** Whether no other match of the same needle spans less of these letters, or as much later. */
+    sz_bool_t tightest;
 
-/**
- *  @brief Resolves a match's source start, and whether it repeats an earlier rune end's span,
- *      in one pass.
- *  @param[in] haystack The source text the walk started on.
- *  @param[in] source_end End of the codepoint the match ends in; every rune end of it shares this.
- *  @param[in] trailing Folded bytes of that codepoint sitting past the match's end.
- *  @param[in] folded_match_bytes Folded bytes the match spans.
- *  @param[in] shift Folded bytes back to the previous rune end of the same codepoint, zero
- *      at the first.
- *
- *  Reached only when the match starts at or before the last boundary-breaking codepoint, which is
- *  the only place either question is open. Two windows one length apart hold the same bytes
- *  exactly when the folded stream is periodic with that period, so the repeat test rides a
- *  @p shift -sized ring that one codepoint's image bounds, and shares the single backward walk
- *  with the start it recovers.
- */
-STRINGZILLA_CONSTEXPR sz_substrings_resolved_match_t sz_substrings_resolve_match(
-    sz_cptr_t haystack, sz_size_t source_end, sz_size_t trailing, sz_size_t folded_match_bytes, sz_size_t shift) {
-    sz_utf8_folded_reverse_iter_t iterator;
-    sz_substrings_resolved_match_t resolved;
-    sz_u8_t pending[4];
-    sz_u8_t ring[sz_substrings_folded_image_max_k];
-    sz_size_t pending_count = 0, stepped, index;
-    sz_cptr_t codepoint_begin = haystack + source_end;
-    sz_cptr_t start_here = STRINGZILLA_NULL, start_earlier = STRINGZILLA_NULL;
-    sz_size_t const wanted = shift != 0 ? folded_match_bytes + shift : folded_match_bytes;
-    sz_bool_t periodic = (sz_bool_t)(shift != 0);
+    /** Whether the needle matched every letter of the span whole, alone or by repeating over its
+     *  only letter, so a rewrite loses nothing. */
+    sz_bool_t exact;
+} sz_substrings_span_t;
 
-    sz_utf8_folded_reverse_iter_init_(&iterator, haystack, haystack + source_end);
-    resolved.source_offset = source_end;
-    resolved.repeats = sz_false_k;
-    for (index = 0; index != sz_substrings_folded_image_max_k; ++index) ring[index] = 0;
-
-    for (stepped = 0; stepped < trailing + wanted; ++stepped) {
-        sz_u8_t byte;
-        sz_size_t taken;
-        if (pending_count == 0) {
-            sz_rune_t image;
-            if (!sz_utf8_folded_reverse_iter_prev_(&iterator, &image)) break;
-            // A malformed byte arrives tagged above the encodable range, so it passes through as itself.
-            if (image & 0x80000000u) pending[0] = (sz_u8_t)(image & 0xFF), pending_count = 1;
-            else pending_count = (sz_size_t)sz_rune_encode(image, pending);
-            // The cursor sits on the codepoint's own start as soon as any of its runes is yielded, which is
-            // the outward snap a match beginning mid-expansion needs.
-            codepoint_begin = iterator.ptr;
-        }
-        byte = pending[--pending_count];
-        if (stepped < trailing) continue; // ? Folded bytes of the ending codepoint past the match's own end
-
-        taken = stepped - trailing + 1;
-        if (shift != 0) {
-            if (taken > shift && ring[(taken - shift) % sz_substrings_folded_image_max_k] != byte)
-                periodic = sz_false_k;
-            ring[taken % sz_substrings_folded_image_max_k] = byte;
-        }
-        if (taken == folded_match_bytes) start_here = codepoint_begin;
-        if (taken == wanted) start_earlier = codepoint_begin;
-        if (!periodic && taken >= folded_match_bytes) break;
-    }
-
-    if (start_here != STRINGZILLA_NULL) resolved.source_offset = (sz_size_t)(start_here - haystack);
-    resolved.repeats = (sz_bool_t)(periodic && start_here != STRINGZILLA_NULL && start_here == start_earlier);
-    return resolved;
+/** Gives a malformed byte the folded token @c FE or @c FF and one continuation byte, which UTF-8
+ *  never holds, so it matches only itself. */
+STRINGZILLA_CONSTEXPR void sz_substrings_image_opaque_serial_(sz_utf8_folded_image_t *image) {
+    if (image->rune_ends) return;
+    image->bytes = 0xFEu | (image->bytes >> 6 & 1u) | (image->bytes & 0xBFu) << 8;
+    image->length = 2, image->rune_ends = 2;
 }
 
 /**
- *  @brief Resolves the source span of one output at the rune end @p step stands on.
- *  @param[in] haystack The source text the walk started on.
- *  @param[in] step The walk's step, standing on the rune the output ends at.
- *  @param[in] folded Folded bytes consumed so far, the ending offset the output's length is
- *      taken back from.
- *  @param[in] last_break_folded_end Folded end of the last codepoint whose fold broke a boundary.
- *  @param[in] folded_match_bytes Folded bytes the output spans.
+ *  @brief Resolves the span of a match ending @p matched folded bytes into the letter at @p letter
+ *      of @p text, which folds to @p image, by stepping back over its @p folded_match_bytes.
  *
- *  A match starting at or after the last break lies where folded and source offsets still agree, so
- *  its start is one subtraction; anything earlier pays the backward walk.
+ *  Only a letter opening with the same folded byte twice, as the sharp S and the ligatures of F do,
+ *  lets a needle match again without leaving a letter, and only by one byte, so a match that is not
+ *  the tightest has every folded byte alike.
  */
-STRINGZILLA_CONSTEXPR sz_substrings_resolved_match_t sz_substrings_folded_span(sz_cptr_t haystack,
-                                                                               sz_substrings_folded_byte_t const *step,
-                                                                               sz_size_t folded,
-                                                                               sz_size_t last_break_folded_end,
-                                                                               sz_size_t folded_match_bytes) {
-    if (folded - folded_match_bytes >= last_break_folded_end) {
-        sz_substrings_resolved_match_t resolved;
-        resolved.source_offset = step->codepoint_end - folded_match_bytes;
-        resolved.repeats = sz_false_k;
-        return resolved;
+STRINGZILLA_CONSTEXPR sz_substrings_span_t sz_substrings_span_serial_(sz_u8_t const *text, sz_size_t letter,
+                                                                      sz_utf8_folded_image_t image, sz_u32_t matched,
+                                                                      sz_u32_t folded_match_bytes) {
+    sz_u64_t const last = image.bytes >> (8 * (matched - 1)) & 0xFF;
+    sz_bool_t const ends_whole = (sz_bool_t)(matched == image.length), ends_first = (sz_bool_t)(matched == 1);
+    sz_bool_t const continues = (sz_bool_t)(!ends_whole && (image.bytes >> (8 * matched) & 0xFF) == last);
+    sz_u32_t left = folded_match_bytes;
+    sz_u64_t differs = 0;
+    sz_bool_t follows;
+    sz_substrings_span_t span;
+    for (;;) {
+        sz_u32_t const taken = sz_min_of_two(left, matched);
+        matched -= taken, left -= taken;
+        differs |= (image.bytes >> (8 * matched) ^ last * 0x0101010101010101ull) << (64 - 8 * taken);
+        if (!left) break;
+        letter -= sz_utf8_fold_prev_serial_(text, text + letter, &image);
+        sz_substrings_image_opaque_serial_(&image);
+        matched = image.length;
     }
-    return sz_substrings_resolve_match(haystack, step->codepoint_end, step->trailing, folded_match_bytes, step->shift);
+    follows = (sz_bool_t)(matched && (image.bytes >> (8 * (matched - 1)) & 0xFF) == last);
+    span.source_offset = letter;
+    span.tightest = (sz_bool_t)(differs || !(continues || (follows && ends_first)));
+    span.exact = (sz_bool_t)(ends_whole && (!matched || (follows && folded_match_bytes == 1)));
+    return span;
 }
 
 #pragma endregion Folding Filter
@@ -796,20 +583,14 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_builder_insert_cased_(sz_substrings
  */
 STRINGZILLA_INLINE sz_status_t sz_substrings_builder_insert_uncased_(sz_substrings_builder_t *builder, sz_cptr_t needle,
                                                                      sz_size_t length, sz_u32_t needle_index) {
-    sz_cptr_t const needle_end = needle + length;
-    sz_cptr_t cursor = needle;
-    sz_size_t written = 0;
+    sz_u8_t const *cursor = (sz_u8_t const *)needle, *const needle_end = cursor + length;
+    sz_utf8_folded_image_t image;
+    sz_size_t written = 0, index;
     while (cursor != needle_end) {
-        sz_rune_t rune, images[3];
-        sz_size_t runes, index;
-        sz_rune_length_t const consumed = sz_rune_decode(cursor, needle_end, &rune);
-        // Malformed UTF-8 is refused outright: the walk resets to the root on a malformed haystack byte, so
-        // a needle carrying one could never match, and accepting it would only hide the caller's mistake.
-        if (consumed == sz_rune_invalid_k) return sz_invalid_utf8_k;
-        runes = sz_unicode_fold_codepoint_(rune, images);
-        for (index = 0; index < runes; ++index)
-            written += (sz_size_t)sz_rune_encode(images[index], builder->fold_scratch + written);
-        cursor += consumed;
+        cursor += sz_utf8_fold_next_serial_(cursor, needle_end, &image);
+        sz_substrings_image_opaque_serial_(&image);
+        for (index = 0; index != image.length; ++index)
+            builder->fold_scratch[written++] = (sz_u8_t)(image.bytes >> (8 * index));
     }
     if (written == 0) return sz_success_k;
     return sz_substrings_builder_insert_cased_(builder, builder->fold_scratch, written, needle_index);
@@ -1888,48 +1669,58 @@ STRINGZILLA_INLINE sz_bool_t sz_substrings_walks_bytes_(sz_substrings_engine_t c
 }
 
 /**
+ *  @brief Reports every needle ending on @p state , @p matched folded bytes into the letter from
+ *      @p letter to @p position of @p text , which folds to @p image , or stops the walk.
+ *  @param[in] unbroken Bytes before @p position over which folded and source offsets agree, so a
+ *      match within them needs no resolver.
+ *  @param[in] exact As @ref sz_substrings_search_uncased_ takes it.
+ */
+STRINGZILLA_CONSTEXPR sz_substrings_walk_t sz_substrings_emit_uncased_serial_(
+    sz_substrings_engine_t const *engine, sz_u32_t state, sz_u32_t output_count, sz_u8_t const *text, sz_size_t letter,
+    sz_size_t position, sz_utf8_folded_image_t image, sz_u32_t matched, sz_size_t unbroken, sz_bool_t exact,
+    sz_substrings_reporter_t reporter, void *context) {
+    sz_size_t const output_offset = engine->outputs_offsets[state];
+    sz_size_t index;
+    for (index = 0; index != output_count; ++index) {
+        sz_substrings_output_t const output = engine->outputs[output_offset + index];
+        sz_substrings_span_t span = {position - output.folded_match_bytes, sz_true_k, sz_true_k};
+        if (output.folded_match_bytes > unbroken)
+            span = sz_substrings_span_serial_(text, letter, image, matched, output.folded_match_bytes);
+        if (!(exact ? span.exact : span.tightest)) continue;
+        if (reporter(context, output.needle_index, span.source_offset, position - span.source_offset) ==
+            sz_substrings_stop_k)
+            return sz_substrings_stop_k;
+    }
+    return sz_substrings_continue_k;
+}
+
+/**
  *  @brief Reports every match in @p haystack, folding it one codepoint at a time.
+ *  @param[in] exact Whether to report only the matches a rewrite may replace, rather than the
+ *      tightest span of every match.
  *
  *  Only a byte ending a folded rune can end a match, so a reported end is always
  *  a whole codepoint's.
  */
 STRINGZILLA_INLINE void sz_substrings_search_uncased_(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
-                                                      sz_size_t length, sz_substrings_reporter_t reporter,
-                                                      void *context) {
-    sz_substrings_folded_cursor_t cursor;
-    sz_substrings_folded_byte_t step;
-    sz_u32_t state = sz_substrings_root_k;
-    sz_size_t folded = 0, last_break_folded_end = 0;
-
-    sz_substrings_folded_cursor_init(&cursor, haystack, length);
-    while (sz_substrings_folded_cursor_next(&cursor, &step)) {
-        sz_size_t output_offset, output_count, index;
-        ++folded;
-        if (step.malformed) {
-            // A malformed byte can never sit inside a match, so the walk drops back to the root and
-            // resynchronizes one byte at a time, exactly as the folded iterators do.
-            state = sz_substrings_root_k;
-            continue;
-        }
-
-        state = sz_substrings_step(engine, state, step.byte);
-        if (!step.rune_end) continue;
-        // Claimed before this rune end reports: a match ending inside a boundary-breaking codepoint starts
-        // inside it too, and subtracting its folded length would land mid-codepoint.
-        if (step.breaks_boundary) last_break_folded_end = folded + step.trailing;
-
-        output_count = engine->outputs_counts[state];
-        if (output_count == 0) continue;
-        output_offset = engine->outputs_offsets[state];
-        for (index = 0; index != output_count; ++index) {
-            sz_substrings_output_t const output = engine->outputs[output_offset + index];
-            sz_size_t const folded_length = output.folded_match_bytes;
-            sz_substrings_resolved_match_t resolved;
-            if (folded < folded_length) continue;
-            resolved = sz_substrings_folded_span(haystack, &step, folded, last_break_folded_end, folded_length);
-            if (resolved.repeats) continue;
-            if (reporter(context, output.needle_index, resolved.source_offset,
-                         step.codepoint_end - resolved.source_offset) == sz_substrings_stop_k)
+                                                      sz_size_t length, sz_bool_t exact,
+                                                      sz_substrings_reporter_t reporter, void *context) {
+    sz_u8_t const *const text = (sz_u8_t const *)haystack, *const text_end = text + length;
+    sz_u32_t state = sz_substrings_root_k, image_index;
+    sz_size_t position = 0, unbroken = 0;
+    sz_utf8_folded_image_t image;
+    while (position != length) {
+        sz_size_t const letter = position;
+        position += sz_utf8_fold_next_serial_(text + letter, text_end, &image);
+        sz_substrings_image_opaque_serial_(&image);
+        unbroken = image.rune_ends == 1u << (position - letter - 1) ? unbroken + position - letter : 0;
+        for (image_index = 0; image_index != image.length;) {
+            sz_u32_t const output_count = sz_substrings_step_counting(engine, &state,
+                                                                      (sz_u8_t)(image.bytes >> (8 * image_index)));
+            if (!(image.rune_ends >> image_index++ & 1u) || !output_count) continue;
+            if (sz_substrings_emit_uncased_serial_(engine, state, output_count, text, letter, position, image,
+                                                   image_index, unbroken, exact, reporter,
+                                                   context) == sz_substrings_stop_k)
                 return;
         }
     }
@@ -1937,15 +1728,16 @@ STRINGZILLA_INLINE void sz_substrings_search_uncased_(sz_substrings_engine_t con
 
 /**
  *  @brief Reports every match of @p haystack, folding it when the vocabulary and the haystack ask.
+ *  @param[in] exact As @ref sz_substrings_search_uncased_ takes it; a byte-exact match always is.
  *  @note A folded walk keeps one chain whatever @p order names, since a fold consumes a variable
  *      number of source bytes per step and so cannot be indexed in lockstep.
  */
 STRINGZILLA_INLINE void sz_substrings_search_all_(sz_substrings_engine_t const *engine,
                                                   sz_substrings_walks_t const *walks, sz_cptr_t haystack,
-                                                  sz_size_t length, sz_substrings_report_order_t order,
+                                                  sz_size_t length, sz_bool_t exact, sz_substrings_report_order_t order,
                                                   sz_substrings_reporter_t reporter, void *context) {
     if (sz_substrings_walks_bytes_(engine)) walks->search_bytes(engine, haystack, length, order, reporter, context);
-    else sz_substrings_search_uncased_(engine, haystack, length, reporter, context);
+    else sz_substrings_search_uncased_(engine, haystack, length, exact, reporter, context);
 }
 
 /**
@@ -2070,6 +1862,8 @@ STRINGZILLA_OUTLINED sz_substrings_walk_t sz_substrings_leftmost_report_(void *c
 
 /**
  *  @brief Reports the matches of @p haystack that share no bytes, one per accepted start position.
+ *  @param[in] exact As @ref sz_substrings_search_uncased_ takes it, so a cover for rewriting is
+ *      decided between the matches it may replace.
  *  @param[in] ring Empty on entry, and empty again on return.
  *
  *  Matches surface at their end, so the earliest start is not the first seen: over "abcd" against
@@ -2078,7 +1872,7 @@ STRINGZILLA_OUTLINED sz_substrings_walk_t sz_substrings_leftmost_report_(void *c
  */
 STRINGZILLA_INLINE void sz_substrings_search_leftmost_(sz_substrings_engine_t const *engine,
                                                        sz_substrings_walks_t const *walks, sz_cptr_t haystack,
-                                                       sz_size_t length, sz_substrings_ring_t *ring,
+                                                       sz_size_t length, sz_bool_t exact, sz_substrings_ring_t *ring,
                                                        sz_substrings_overlap_policy_t policy,
                                                        sz_substrings_reporter_t reporter, void *context) {
     sz_substrings_leftmost_context_t leftmost;
@@ -2089,7 +1883,7 @@ STRINGZILLA_INLINE void sz_substrings_search_leftmost_(sz_substrings_engine_t co
     sz_assert_(policy != sz_substrings_overlapping_k && "Overlapping matches are reported through `search_all`");
     sz_assert_((ring->width & (ring->width - 1)) == 0 && "A power-of-two width turns the lookup into a mask");
 
-    sz_substrings_search_all_(engine, walks, haystack, length, sz_substrings_ascending_ends_k,
+    sz_substrings_search_all_(engine, walks, haystack, length, exact, sz_substrings_ascending_ends_k,
                               &sz_substrings_leftmost_report_, &leftmost);
     // Draining stops at the last start any match claimed rather than at the haystack's end.
     sz_substrings_leftmost_drain_(&leftmost, leftmost.undrained_end);
@@ -2110,8 +1904,8 @@ STRINGZILLA_INLINE void sz_substrings_visit_(sz_substrings_engine_t const *engin
                                              sz_substrings_overlap_policy_t policy, sz_substrings_report_order_t order,
                                              sz_substrings_reporter_t reporter, void *context) {
     if (policy == sz_substrings_overlapping_k)
-        sz_substrings_search_all_(engine, walks, haystack, length, order, reporter, context);
-    else sz_substrings_search_leftmost_(engine, walks, haystack, length, ring, policy, reporter, context);
+        sz_substrings_search_all_(engine, walks, haystack, length, sz_false_k, order, reporter, context);
+    else sz_substrings_search_leftmost_(engine, walks, haystack, length, sz_false_k, ring, policy, reporter, context);
 }
 
 #pragma endregion Matching
@@ -2242,8 +2036,8 @@ STRINGZILLA_INLINE sz_size_t sz_substrings_rewrite_(sz_substrings_engine_t const
     rewriter.haystack = haystack, rewriter.haystack_length = length, rewriter.replacements = replacements;
     rewriter.output = output, rewriter.output_capacity = output_capacity;
     rewriter.cursor = 0, rewriter.written = 0, rewriter.removed = 0, rewriter.added = 0;
-    sz_substrings_search_leftmost_(engine, walks, haystack, length, ring, policy, &sz_substrings_rewrite_report_,
-                                   &rewriter);
+    sz_substrings_search_leftmost_(engine, walks, haystack, length, sz_true_k, ring, policy,
+                                   &sz_substrings_rewrite_report_, &rewriter);
     sz_substrings_rewriter_emit_(&rewriter, haystack + rewriter.cursor, length - rewriter.cursor);
     // Accumulated apart rather than netted per match, so a shrinking rewrite never wraps the unsigned sum.
     return length - rewriter.removed + rewriter.added;
@@ -2360,8 +2154,8 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_contains_with_(sz_substrings_engine
         sz_bool_t found = sz_false_k;
         // Any match implies a leftmost one, so the overlapping walk answers every policy, first.
         sz_substrings_search_all_(engine, walks, views[haystack_index % sz_strings_block_views_k].start,
-                                  views[haystack_index % sz_strings_block_views_k].length, sz_substrings_unordered_k,
-                                  &sz_substrings_first_report_, &found);
+                                  views[haystack_index % sz_strings_block_views_k].length, sz_false_k,
+                                  sz_substrings_unordered_k, &sz_substrings_first_report_, &found);
         if ((haystack_index & 7) == 0) contained[haystack_index >> 3] = 0;
         if (found == sz_true_k) contained[haystack_index >> 3] |= (sz_u1x8_t)(1u << (haystack_index & 7));
     }
@@ -2541,7 +2335,7 @@ STRINGZILLA_INLINE void sz_substrings_bm25_count_(sz_substrings_engine_t const *
                                                   sz_substrings_walks_t const *walks, sz_cptr_t haystack,
                                                   sz_size_t length, sz_substrings_frequencies_t *frequencies) {
     // Raw overlapping frequencies: a leftmost cover would hide a needle nested inside another.
-    sz_substrings_search_all_(engine, walks, haystack, length, sz_substrings_unordered_k,
+    sz_substrings_search_all_(engine, walks, haystack, length, sz_false_k, sz_substrings_unordered_k,
                               &sz_substrings_frequencies_report_, frequencies);
 }
 

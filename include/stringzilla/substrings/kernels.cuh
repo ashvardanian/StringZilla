@@ -111,8 +111,8 @@ STRINGZILLA_DEVICE void sz_substrings_scan_sized_simt_(
 /**
  *  @brief Counts every chunk's matches into its slot, one thread per chunk, keeping them for
  *      @ref sz_substrings_gather_simt_ when @p kept is given, or tallies them into @p pairs.
- *  @param[in] pass Sizing, tallying with @p pairs, or marking, where each chunk stops at its first
- *      match and sets the bit of its haystack.
+ *  @param[in] pass Sizing, rewriting, tallying with @p pairs, or marking, where each chunk stops at
+ *      its first match and sets the bit of its haystack.
  *  @param[out] kept Three words per kept match, a slot's count apart, the first
  *      @c sz_substrings_kept_matches_simt_k of each chunk, or @c STRINGZILLA_NULL for a round that
  *      reads no matches.
@@ -630,13 +630,16 @@ typedef enum sz_substrings_matches_simt_t {
     /** Counting under an overlapping policy: the scanned chunk slots are the whole answer. */
     sz_substrings_matches_unneeded_simt_k = 0,
 
-    /** Searching, rewriting, or any cover: the list has to exist before anything can read
-     *  or thin it. */
+    /** Searching, or any cover: the list has to exist before anything can read or thin it. */
     sz_substrings_matches_needed_simt_k = 1,
 
     /** Marking under any policy: each chunk stops at its first match, and its slot says whether a
      *  match exists, which a cover never changes. */
     sz_substrings_matches_first_simt_k = 2,
+
+    /** Rewriting: as @c sz_substrings_matches_needed_simt_k , but only the matches covering every
+     *  letter they span, between which alone the cover is then decided. */
+    sz_substrings_matches_whole_simt_k = 3,
 } sz_substrings_matches_simt_t;
 
 /** The kernels a tier's rounds launch, the blocks each cluster of its tile scans spans, and the
@@ -675,7 +678,7 @@ typedef struct sz_substrings_entry_points_simt_t {
     /** Sizes the cased walk's matches per chunk, keeping them. */
     void const *keep_cased;
 
-    /** Sizes the uncased walk's matches per chunk, keeping them. */
+    /** Sizes the uncased walk's matches per chunk, keeping them, or only those a rewrite takes. */
     void const *keep_uncased;
 
     /** Writes every kept or spilled match at its chunk's scanned offset, as
@@ -1132,11 +1135,14 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_launch_scan_sized_simt_(
 }
 
 /** Bytes of the workspace a round over @p haystacks_count texts takes, with @p overflow_count tally
- *  rows, refusing more haystacks than the engine's budget. */
+ *  rows, refusing more haystacks than the engine's budget, and more than its chunks hold of the
+ *  @p haystacks_bytes they span. */
 STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_simt_(sz_substrings_engine_t const *engine,
-                                                             sz_size_t haystacks_count, sz_size_t overflow_count,
-                                                             sz_size_t *workspace_bytes) {
+                                                             sz_size_t haystacks_count, sz_size_t haystacks_bytes,
+                                                             sz_size_t overflow_count, sz_size_t *workspace_bytes) {
     if (haystacks_count > engine->haystacks_budget) return sz_unexpected_dimensions_k;
+    if (sz_substrings_chunk_bytes_simt_(engine, haystacks_bytes) > sz_substrings_gpu_chunk_bytes_max_k)
+        return sz_overflow_risk_k;
     *workspace_bytes = sz_substrings_arena_simt_(engine, haystacks_count, overflow_count).total;
     return sz_success_k;
 }
@@ -1148,7 +1154,9 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_check_simt_(sz_substrings
                                                                    sz_size_t workspace_bytes, sz_size_t overflow_count,
                                                                    sz_memory_accessible_simt_t memory_accessible) {
     sz_size_t required_bytes;
-    sz_status_t const status = sz_substrings_workspace_simt_(engine, haystacks_count, overflow_count, &required_bytes);
+    // The host must not read the tape's bytes, which it checked when it sized the workspace.
+    sz_status_t const status = sz_substrings_workspace_simt_(engine, haystacks_count, 0, overflow_count,
+                                                             &required_bytes);
     if (status != sz_success_k) return status;
     if (!workspace || workspace_bytes < required_bytes) return sz_unexpected_dimensions_k;
     if (!memory_accessible(workspace, workspace_bytes)) return sz_device_memory_mismatch_k;
@@ -1195,7 +1203,8 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_walk_simt_(
     sz_bool_t const covering = (sz_bool_t)(engine->overlap_policy != sz_substrings_overlapping_k && !marking);
     // A cover is decided between matches, so counting one costs what finding one costs; only an
     // overlapping count can answer from the boundaries its sizing walk already scanned.
-    sz_bool_t emitting = (sz_bool_t)(covering || wanted == sz_substrings_matches_needed_simt_k);
+    sz_bool_t rewriting = (sz_bool_t)(wanted == sz_substrings_matches_whole_simt_k);
+    sz_bool_t emitting = (sz_bool_t)(covering || rewriting || wanted == sz_substrings_matches_needed_simt_k);
     void const *const walk = marking ? sz_substrings_mark_kernel_simt_(engine, entry_points)
                                      : sz_substrings_walk_kernel_simt_(engine, emitting, entry_points);
     sz_size_t matches_budget = engine->matches_budget;
@@ -1203,7 +1212,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_walk_simt_(
     sz_substrings_overlap_policy_t overlap_policy = engine->overlap_policy;
     sz_strings_view_t launched_haystacks = *haystacks;
     sz_substrings_engine_t launched_engine = sz_substrings_engine_on_device_(engine);
-    void *arguments[10];
+    void *arguments[11];
     sz_status_t status;
     sz_substrings_round_bind_simt_(engine, workspace, haystacks->count, round);
     if (haystack_offsets) round->haystack_offsets = haystack_offsets;
@@ -1226,7 +1235,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_walk_simt_(
         arguments[0] = &launched_engine, arguments[1] = &staged_rows, arguments[2] = &launched_haystacks;
         arguments[3] = &round->chunk_offsets, arguments[4] = &round->chunk_slots, arguments[5] = &round->slots_count;
         arguments[6] = &round->kept, arguments[7] = &round->spills, arguments[8] = &round->spilled;
-        arguments[9] = &matches_budget;
+        arguments[9] = &matches_budget, arguments[10] = &rewriting; // ? Only the uncased keeping walk reads it
         status = sz_substrings_launch_simt_(
             walk,
             sz_substrings_grid_for_simt_(walk, staged_bytes, round->slots_count, multiprocessors, resident_blocks),
@@ -1303,7 +1312,8 @@ STRINGZILLA_INLINE sz_bool_t sz_substrings_resident_simt_(sz_substrings_engine_t
 }
 
 /** Compiles @p needles into the host block of @p engine for the tier whose @p entry_points its
- *  rounds launch, sizing the chunks for the current device. */
+ *  rounds launch, sizing the chunks for the current device, and refusing a longest match no chunk
+ *  holds four times over. */
 STRINGZILLA_INLINE sz_status_t sz_substrings_engine_prepare_simt_(
     sz_substrings_engine_t *engine, sz_strings_view_t const *needles, sz_case_sensitivity_t case_sensitivity,
     sz_substrings_overlap_policy_t overlap_policy, sz_size_t hot_states, sz_size_t matches_budget,
@@ -1322,6 +1332,10 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_engine_prepare_simt_(
     status = sz_substrings_engine_compile_(needles, case_sensitivity, overlap_policy, hot_states, matches_budget,
                                            entry_points->capability, allocator, stream, engine);
     if (status != sz_success_k) return status;
+    if (sz_substrings_chunk_bytes_simt_(engine, 0) > sz_substrings_gpu_chunk_bytes_max_k) {
+        sz_substrings_engine_free_(engine, stream);
+        return sz_overflow_risk_k;
+    }
     staged_bytes = (sz_size_t)sz_substrings_walk_rows_simt_(engine, entry_points, shared_ceiling, resident_blocks) *
                    engine->classes_count * sizeof(sz_u32_t);
     // A chunk's width derives from the threads the walk keeps resident across the whole device.

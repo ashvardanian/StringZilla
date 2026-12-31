@@ -1388,7 +1388,8 @@ typedef enum sz_case_sensitivity_t {
     /** Byte-exact matching; needles may be arbitrary bytes, including malformed UTF-8. */
     sz_cased_k = 0,
 
-    /** Full Unicode case folding as <tt>CaseFolding.txt</tt> defines it; needles must be valid UTF-8. */
+    /** Full Unicode case folding as <tt>CaseFolding.txt</tt> defines it; only @c regex refuses
+     *  malformed needles. */
     sz_uncased_k = 1,
 } sz_case_sensitivity_t;
 

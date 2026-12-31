@@ -647,7 +647,7 @@ assert first == second
 
 | Argument           | Default         | Meaning                                                                               |
 | :----------------- | :-------------- | :------------------------------------------------------------------------------------ |
-| `needles`          | required        | `sz.Strings` vocabulary; an empty needle is refused, valid UTF-8 needed when folding. |
+| `needles`          | required        | `sz.Strings` vocabulary, none empty; uncased, a malformed byte equals only itself.    |
 | `case_sensitivity` | `'cased'`       | `'cased'` matches bytes, `'uncased'` folds both sides under full Unicode folding.     |
 | `overlap_policy`   | `'overlapping'` | `'overlapping'`, `'leftmost-longest'`, or `'leftmost-first'`.                         |
 | `hot_states`       | `None`          | States kept in the dense hot rows; `None` sizes them to a fixed byte budget.          |

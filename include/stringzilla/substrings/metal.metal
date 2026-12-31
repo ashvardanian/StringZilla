@@ -31,6 +31,9 @@ constant uint sz_substrings_root_metal_k = 0;
  *  @c sz_substrings_gpu_rewrite_tile_bytes_k. */
 constant ulong sz_substrings_gpu_rewrite_tile_bytes_metal_k = 4096;
 
+/** Bytes of the widest chunk a walk takes, as @c sz_substrings_gpu_chunk_bytes_max_k. */
+constant ulong sz_substrings_gpu_chunk_bytes_max_metal_k = 0x7FFFFFFF;
+
 /** Bits of a tally slot index: 2048 slots of a key and a count each leave room in 32 KB of
  *  threadgroup memory. */
 constant uint sz_substrings_tally_slot_bits_metal_k = 11;
@@ -46,7 +49,7 @@ constant uint sz_substrings_round_hops_metal_k = 8;
 
 /** What a chunk walk does at each match, as @c sz_substrings_gpu_pass_t numbers it. */
 constant ulong sz_substrings_gpu_sizing_metal_k = 0, sz_substrings_gpu_writing_metal_k = 1,
-               sz_substrings_gpu_tallying_metal_k = 2;
+               sz_substrings_gpu_tallying_metal_k = 2, sz_substrings_gpu_rewriting_metal_k = 4;
 
 /** Fraction bits of a BM25 sum, as @c sz_substrings_gpu_bm25_fraction_bits_k. */
 constant uint sz_substrings_gpu_bm25_fraction_bits_metal_k = 32;
@@ -225,50 +228,73 @@ inline void sz_substrings_tally_metal_(thread sz_substrings_tally_metal_t const 
     atomic_store_explicit(tally->overflowed, 1u, memory_order_relaxed);
 }
 
-constant uint sz_substrings_folded_image_max_metal_k = 9;
-
-inline ulong sz_substrings_resolve_match_metal_(device uchar const *haystack, ulong source_end, uint trailing,
-                                                uint folded_match_bytes, uint shift, thread bool &repeats) {
-    uchar ring[sz_substrings_folded_image_max_metal_k] = {};
-    ulong const wanted = (ulong)folded_match_bytes + shift;
-    ulong position = source_end, start_here = ~0ul, start_earlier = ~0ul;
-    ulong bytes = 0;
-    uint pending = 0;
-    bool periodic = shift != 0;
-    repeats = false;
-    for (ulong stepped = 0; stepped < trailing + wanted; ++stepped) {
-        if (!pending) {
-            if (!position) break;
-            ulong candidate = position - 1;
-            for (uint back = 0; back != 3 && candidate && (haystack[candidate] & 0xc0) == 0x80; ++back) --candidate;
-            sz_utf8_folded_image_metal_t image;
-            uint const source_bytes = sz_utf8_fold_next_metal_(haystack + candidate, haystack + position, image);
-            if (!image.rune_ends || candidate + source_bytes != position) {
-                bytes = haystack[--position];
-                pending = 1;
-            }
-            else {
-                bytes = image.bytes;
-                pending = image.length;
-                position = candidate;
-            }
-        }
-        uchar const byte = uchar(bytes >> (8 * --pending));
-        if (stepped < trailing) continue;
-        ulong const taken = stepped - trailing + 1;
-        if (shift) {
-            if (taken > shift && ring[(taken - shift) % sz_substrings_folded_image_max_metal_k] != byte)
-                periodic = false;
-            ring[taken % sz_substrings_folded_image_max_metal_k] = byte;
-        }
-        if (taken == folded_match_bytes) start_here = position;
-        if (taken == wanted) start_earlier = position;
-        if (!periodic && taken >= folded_match_bytes) break;
-    }
-    repeats = periodic && start_here != ~0ul && start_here == start_earlier;
-    return start_here != ~0ul ? start_here : source_end;
+/** Gives a malformed byte the folded token @c FE or @c FF and one continuation byte, which UTF-8
+ *  never holds, so it matches only itself, as @c sz_substrings_image_opaque_simt_ does. */
+inline void sz_substrings_image_opaque_metal_(thread sz_utf8_folded_image_metal_t &image) {
+    if (image.rune_ends) return;
+    image.bytes = 0xFEul | (image.bytes >> 6 & 1ul) | (image.bytes & 0xBFul) << 8;
+    image.length = 2, image.rune_ends = 2;
 }
 
+/** The source span of one uncased match and which verbs take it, as @c sz_substrings_span_t. */
+struct sz_substrings_span_metal_t {
+    uint source_offset;
+    bool tightest;
+    bool exact;
+};
+
+/** Resolves the span of a match ending @p matched folded bytes into the letter at @p letter of
+ *  @p text, which folds to @p image, by stepping back over the @p folded_match_bytes it takes, as
+ *  @c sz_substrings_span_simt_ does. */
+inline sz_substrings_span_metal_t sz_substrings_span_metal_(device uchar const *text, uint letter,
+                                                            sz_utf8_folded_image_metal_t image, uint matched,
+                                                            uint folded_match_bytes) {
+    ulong const last = image.bytes >> (8 * (matched - 1)) & 0xFF;
+    bool const ends_whole = matched == image.length, ends_first = matched == 1;
+    bool const continues = !ends_whole && (image.bytes >> (8 * matched) & 0xFF) == last;
+    ulong differs = 0;
+    for (uint left = folded_match_bytes;;) {
+        uint const taken = min(left, matched);
+        matched -= taken, left -= taken;
+        differs |= (image.bytes >> (8 * matched) ^ last * 0x0101010101010101ul) << (64 - 8 * taken);
+        if (!left) break;
+        letter -= sz_utf8_fold_prev_metal_(text, text + letter, image);
+        sz_substrings_image_opaque_metal_(image);
+        matched = image.length;
+    }
+    bool const follows = matched && (image.bytes >> (8 * (matched - 1)) & 0xFF) == last;
+    return {letter, differs || !(continues || (follows && ends_first)),
+            ends_whole && (!matched || (follows && folded_match_bytes == 1))};
+}
+
+/** Reports the matches of @p state, @p matched folded bytes into the letter of @p text between
+ *  @p letter and @p position: the tightest spans, or in the rewriting pass those of whole letters.
+ *  Over the last @p unbroken bytes folded and source offsets agree, so a span is a difference. */
+inline void sz_substrings_emit_uncased_metal_(thread sz_substrings_automaton_metal_t const &automaton, uint state,
+                                              device uchar const *text, ulong walk_begin, uint letter, uint position,
+                                              sz_utf8_folded_image_metal_t image, uint matched, uint unbroken,
+                                              ulong pass, thread sz_substrings_sink_metal_t const *sink,
+                                              thread sz_substrings_tally_metal_t const *tally, thread ulong &found,
+                                              thread sz_substrings_last_metal_t &last) {
+    uint const count = automaton.outputs_counts[state];
+    ulong const first = automaton.outputs_offsets[state];
+    for (uint index = 0; index != count; ++index) {
+        sz_substrings_output_metal_t const output = automaton.outputs[first + index];
+        uint const folded = output.folded_match_bytes;
+        sz_substrings_span_metal_t span = {position - folded, true, true};
+        if (folded > unbroken) span = sz_substrings_span_metal_(text, letter, image, matched, folded);
+        if (!(pass == sz_substrings_gpu_rewriting_metal_k ? span.exact : span.tightest)) continue;
+        if (pass == sz_substrings_gpu_tallying_metal_k) {
+            sz_substrings_tally_metal_(tally, output.needle_index);
+            ++found;
+        }
+        else
+            sz_substrings_record_metal_(automaton, sink, found, last, output.needle_index,
+                                        walk_begin + span.source_offset, position - span.source_offset);
+    }
+}
+
+/** As @ref sz_substrings_walk_chunk_metal_, stepping the folded image of one letter at a time. */
 inline ulong sz_substrings_walk_chunk_uncased_metal_(thread sz_substrings_automaton_metal_t const &automaton,
                                                      device uchar const *haystack, ulong length, ulong chunk_begin,
                                                      ulong chunk_end, ulong pass,
@@ -276,53 +302,26 @@ inline ulong sz_substrings_walk_chunk_uncased_metal_(thread sz_substrings_automa
                                                      thread sz_substrings_tally_metal_t const *tally) {
     ulong const warm_up = automaton.max_source_match_bytes ? automaton.max_source_match_bytes - 1 : 0;
     ulong walk_begin = chunk_begin >= warm_up ? chunk_begin - warm_up : 0;
-    for (uint back = 0; back != 3 && walk_begin && (haystack[walk_begin] & 0xc0) == 0x80; ++back) --walk_begin;
-    uint state = sz_substrings_root_metal_k;
-    ulong folded = 0, last_break_folded_end = 0, found = 0;
+    for (uint back = 0; back != 3 && walk_begin && (haystack[walk_begin] & 0xC0) == 0x80; ++back) --walk_begin;
+    device uchar const *const text = haystack + walk_begin;
+    device uchar const *const text_end = haystack + length;
+    uint const walk_span = uint(chunk_end - walk_begin), emit_from = uint(chunk_begin - walk_begin);
+    uint state = sz_substrings_root_metal_k, position = 0, unbroken = 0;
+    ulong found = 0;
     sz_substrings_last_metal_t last = {~0ul, 0u, 0u, ~0ul};
-    for (ulong position = walk_begin; position < length;) {
+    while (position < walk_span) {
         sz_utf8_folded_image_metal_t image;
-        uint const source_bytes = sz_utf8_fold_next_metal_(haystack + position, haystack + length, image);
+        uint const letter = position, source_bytes = sz_utf8_fold_next_metal_(text + letter, text_end, image);
+        sz_substrings_image_opaque_metal_(image);
         position += source_bytes;
-        bool const breaks_boundary = popcount(image.rune_ends) != 1 || image.length != source_bytes;
-        uint previous_rune_end = 0;
+        if (position > walk_span) break;
+        unbroken = image.rune_ends == 1u << (source_bytes - 1) ? unbroken + source_bytes : 0;
         for (uint image_index = 0; image_index != image.length;) {
-            ++folded;
-            if (!image.rune_ends) {
-                ++image_index;
-                state = sz_substrings_root_metal_k;
-                continue;
-            }
             state = sz_substrings_step_metal_(automaton, state, uchar(image.bytes >> (8 * image_index)));
-            if (!((image.rune_ends >> image_index++) & 1u)) continue;
-            uint const trailing = image.length - image_index;
-            uint const shift = previous_rune_end ? image_index - previous_rune_end : 0;
-            previous_rune_end = image_index;
-            if (breaks_boundary) last_break_folded_end = folded + trailing;
-            if (position > chunk_end) return found;
-            if (position <= chunk_begin || !((automaton.accepts_words[state >> 5] >> (state & 31u)) & 1u)) continue;
-            uint const count = automaton.outputs_counts[state];
-            ulong const first = automaton.outputs_offsets[state];
-            for (uint index = 0; index != count; ++index) {
-                sz_substrings_output_metal_t const output = automaton.outputs[first + index];
-                uint const folded_length = output.folded_match_bytes;
-                if (folded < folded_length) continue;
-                bool repeats = false;
-                ulong const source_end = position - walk_begin;
-                ulong const source_offset = folded - folded_length >= last_break_folded_end
-                                                ? source_end - folded_length
-                                                : sz_substrings_resolve_match_metal_(haystack + walk_begin, source_end,
-                                                                                     trailing, folded_length, shift,
-                                                                                     repeats);
-                if (repeats) continue;
-                if (pass == sz_substrings_gpu_tallying_metal_k) {
-                    sz_substrings_tally_metal_(tally, output.needle_index);
-                    ++found;
-                }
-                else
-                    sz_substrings_record_metal_(automaton, sink, found, last, output.needle_index,
-                                                walk_begin + source_offset, source_end - source_offset);
-            }
+            if (!((image.rune_ends >> image_index++) & 1u) || position <= emit_from) continue;
+            if (!((automaton.accepts_words[state >> 5] >> (state & 31u)) & 1u)) continue;
+            sz_substrings_emit_uncased_metal_(automaton, state, text, walk_begin, letter, position, image, image_index,
+                                              unbroken, pass, sink, tally, found, last);
         }
     }
     return found;
@@ -1020,16 +1019,18 @@ inline void sz_substrings_bm25_walk_metal_(thread sz_substrings_automaton_metal_
                                            ulong threads, thread sz_substrings_tally_metal_t const *tally) {
     // Never narrower than the longest match, past which a chunk re-walks more warm-up than it owns.
     ulong const warm_up = max((ulong)automaton.max_source_match_bytes, 1ul);
-    ulong const chunk_bytes = max(sz_size_divide_round_up_metal_<ulong>(length, threads), warm_up);
-    ulong const chunk_begin = thread_index * chunk_bytes;
-    if (chunk_begin >= length) return;
-    ulong const chunk_end = min(chunk_begin + chunk_bytes, length);
-    if (automaton.uncased)
-        sz_substrings_walk_chunk_uncased_metal_(automaton, haystack, length, chunk_begin, chunk_end,
-                                                sz_substrings_gpu_tallying_metal_k, nullptr, tally);
-    else
-        sz_substrings_walk_chunk_metal_(automaton, haystack, chunk_begin, chunk_end, sz_substrings_gpu_tallying_metal_k,
-                                        nullptr, tally);
+    ulong const chunk_bytes = min(max(sz_size_divide_round_up_metal_<ulong>(length, threads), warm_up),
+                                  sz_substrings_gpu_chunk_bytes_max_metal_k);
+    // One chunk each, but for a haystack past what the threads' widest chunks hold.
+    for (ulong chunk_begin = thread_index * chunk_bytes; chunk_begin < length; chunk_begin += threads * chunk_bytes) {
+        ulong const chunk_end = min(chunk_begin + chunk_bytes, length);
+        if (automaton.uncased)
+            sz_substrings_walk_chunk_uncased_metal_(automaton, haystack, length, chunk_begin, chunk_end,
+                                                    sz_substrings_gpu_tallying_metal_k, nullptr, tally);
+        else
+            sz_substrings_walk_chunk_metal_(automaton, haystack, chunk_begin, chunk_end,
+                                            sz_substrings_gpu_tallying_metal_k, nullptr, tally);
+    }
 }
 
 /** Sums the terms of the threadgroup's own @p tally in fixed point into @p score, zeroing every

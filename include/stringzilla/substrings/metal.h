@@ -254,6 +254,12 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_scan_metal_(sz_metal_call_t *call, 
     return status;
 }
 
+/** The narrowest chunk a walk cuts a value into: four times the longest match, so the warm-up
+ *  before a chunk never outgrows a quarter of it, and at least one byte. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_substrings_chunk_floor_metal_(sz_substrings_engine_t const *engine) {
+    return sz_max_of_two(4 * (sz_size_t)engine->max_source_match_bytes, (sz_size_t)1);
+}
+
 /** Bytes of the workspace a round over @p haystacks_count texts takes, refusing more haystacks
  *  than the engine's budget. */
 STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_metal_(sz_substrings_engine_t const *engine,
@@ -283,8 +289,8 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_resident_metal_(sz_substrings_engin
                                buffers + sz_substrings_haystacks_offsets_buffer_metal_k);
 }
 
-/** Zeroes @p arguments and fills what every dispatch of a round reads: the blocks' host addresses
- *  and the automaton. */
+/** Zeroes @p arguments and fills what every dispatch of a round reads: the blocks' host addresses,
+ *  the automaton and the sizing pass. */
 STRINGZILLA_INLINE void sz_substrings_arguments_metal_(sz_substrings_engine_t const *engine,
                                                        sz_strings_view_t const *haystacks, void *workspace,
                                                        sz_substrings_arguments_metal_t *arguments) {
@@ -301,6 +307,7 @@ STRINGZILLA_INLINE void sz_substrings_arguments_metal_(sz_substrings_engine_t co
     arguments->overlap_policy = (sz_u64_t)engine->overlap_policy;
     arguments->case_sensitivity = (sz_u64_t)engine->case_sensitivity;
     arguments->haystacks_count = haystacks->count, arguments->haystacks_layout = (sz_u64_t)haystacks->layout;
+    arguments->pass = sz_substrings_gpu_sizing_k;
 }
 
 /**
@@ -348,7 +355,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_walk_metal_(sz_substrings_engine_t 
     arguments->doubled = covering ? (sz_u64_t)(block + arena.doubled) : 0;
     arguments->overflow_rows = (sz_u64_t)(block + arena.overflow_rows);
     arguments->slots_count = arena.slots_count, arguments->chunk_budget = engine->chunk_budget;
-    arguments->chunk_floor = sz_max_of_two(4 * (sz_size_t)engine->max_source_match_bytes, (sz_size_t)1);
+    arguments->chunk_floor = sz_substrings_chunk_floor_metal_(engine);
     arguments->matches_budget = engine->matches_budget;
     arguments->emitting = covering || emitting;
 
@@ -375,7 +382,6 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_walk_metal_(sz_substrings_engine_t 
     // Single walk over the chunk budget: keeps inline matches and spills the rest when `emitting`,
     // then scans the chunk slots, publishing what fit, and gathers the matches into `emitted`
     // without a second walk.
-    arguments->pass = sz_substrings_gpu_sizing_k;
     if (status == sz_success_k)
         status = sz_substrings_encode_strided_metal_(call, buffers, "sz_substrings_walk_metal_kernel_", arguments,
                                                      arena.slots_count);
@@ -443,6 +449,10 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_metal(
     status = sz_substrings_engine_compile_(needles, case_sensitivity, overlap_policy, hot_states, matches_budget,
                                            sz_cap_metal_k, &unified, stream, &built);
     if (status != sz_success_k) return status;
+    if (sz_substrings_chunk_floor_metal_(&built) > sz_substrings_gpu_chunk_bytes_max_k) {
+        sz_substrings_engine_free_(&built, stream);
+        return sz_overflow_risk_k;
+    }
     built.haystacks_budget = haystacks_budget;
 
     if (!sz_metal_resolve_(record, built.tables.host, built.tables.bytes, &bound)) status = sz_device_memory_mismatch_k;
@@ -469,8 +479,10 @@ STRINGZILLA_API sz_status_t sz_substrings_workspace_metal(sz_substrings_engine_t
     sz_metal_call_t const call = {sz_stream_record_metal_(stream), STRINGZILLA_NULL, STRINGZILLA_NULL};
     sz_metal_bound_t bound;
     sz_size_t bytes;
-    sz_unused_(haystacks_bytes);
     if (!call.record) return sz_missing_gpu_k;
+    if (sz_max_of_two(sz_size_divide_round_up(haystacks_bytes, sz_max_of_two(engine->chunk_budget, (sz_size_t)1)),
+                      sz_substrings_chunk_floor_metal_(engine)) > sz_substrings_gpu_chunk_bytes_max_k)
+        return sz_overflow_risk_k;
     if (!sz_metal_resolve_(call.record, engine->tables.host, engine->tables.bytes, &bound))
         return sz_device_memory_mismatch_k;
     sz_status_t const status = sz_substrings_workspace_metal_(engine, haystacks_count, &call, &bytes);
@@ -616,6 +628,7 @@ STRINGZILLA_API sz_status_t sz_substrings_replace_metal(sz_substrings_engine_t c
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
 
     sz_substrings_arguments_metal_(engine, haystacks, workspace, &arguments);
+    arguments.pass = sz_substrings_gpu_rewriting_k; // ? A letter is rewritten only when all of it matched
     status = sz_substrings_walk_metal_(engine, &call, buffers, haystacks, sz_true_k, STRINGZILLA_NULL, workspace,
                                        &arguments);
     arguments.target_ceiling = target_capacity, arguments.replacements_layout = (sz_u64_t)replacements->layout;

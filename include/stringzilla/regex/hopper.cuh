@@ -266,6 +266,21 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_retry_settle_simt_(round);
 }
 
+/** @ref sz_regex_whole_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_whole_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
+    sz_regex_whole_simt_(engine, haystacks, round);
+}
+
+/** @ref sz_regex_tighten_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_tighten_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                    sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
+    sz_regex_tighten_simt_(engine, haystacks, round);
+}
+
 /** @ref sz_regex_plan_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_plan_hopper_kernel_(sz_strings_view_t haystacks, sz_regex_extent_simt_t *extents, sz_size_t segment_slots,
@@ -471,6 +486,8 @@ static sz_regex_entry_points_simt_t const sz_regex_entry_points_hopper_ = {
     (void const *)sz_regex_retry_folded_hopper_kernel_,
     (void const *)sz_regex_retry_resume_hopper_kernel_,
     (void const *)sz_regex_retry_settle_hopper_kernel_,
+    (void const *)sz_regex_whole_hopper_kernel_,
+    (void const *)sz_regex_tighten_hopper_kernel_,
     (void const *)sz_regex_captures_plan_hopper_kernel_,
     (void const *)sz_regex_captures_chunks_hopper_kernel_,
     (void const *)sz_regex_captures_merge_hopper_kernel_,

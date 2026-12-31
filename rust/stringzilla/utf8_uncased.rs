@@ -291,13 +291,7 @@ impl<'a, O: Overlaps> Iterator for UTF8UncasedMatches<'a, O> {
             return None;
         };
         // An empty match at the end steps past it, parking the iterator.
-        let stride = if length == 0 {
-            rest.get(start).map_or(1, |&lead| rune_length(lead).min(rest.len() - start))
-        } else if O::OVERLAP {
-            rune_length(rest[start]).min(length)
-        } else {
-            length
-        };
+        let stride = if length == 0 || O::OVERLAP { decoded_length(&rest[start..]) } else { length };
         self.rest = rest.get(start + stride..);
         let span = IndexSpan::new(self.offset + start, length);
         self.offset += start + stride;
@@ -305,10 +299,11 @@ impl<'a, O: Overlaps> Iterator for UTF8UncasedMatches<'a, O> {
     }
 }
 
-/// Bytes in the UTF-8 sequence `lead` starts, or one for a byte that starts none.
-fn rune_length(lead: u8) -> usize {
-    match lead.leading_ones() {
-        length @ 2..=4 => length as usize,
+/// Bytes in the codepoint `text` starts with, or one for a malformed byte or an empty text.
+fn decoded_length(text: &[u8]) -> usize {
+    let width = text.first().map_or(1, |lead| lead.leading_ones().clamp(1, 4) as usize);
+    match text.get(..width).map(core::str::from_utf8) {
+        Some(Ok(_)) => width,
         _ => 1,
     }
 }
@@ -404,6 +399,17 @@ mod tests {
     }
 
     #[test]
+    fn utf8_uncased_matches_resume_right_after_a_malformed_lead() {
+        let spans = |haystack, needle| -> Vec<(usize, usize)> {
+            let matches = UTF8UncasedMatches::new(haystack, needle).overlapping();
+            matches.map(|span| (span.offset, span.length)).collect()
+        };
+        assert_eq!(spans(b"\xC3\xC3a", b"\xC3"), [(0, 1), (1, 1)]);
+        assert_eq!(spans(b"\xE1\x80a\xC3\xA9", b""), [(0, 0), (1, 0), (2, 0), (3, 0), (5, 0)]);
+        assert_eq!(spans("s\u{DF}ss".as_bytes(), b"ss"), [(1, 2), (3, 2)]);
+    }
+
+    #[test]
     fn utf8_uncased_search_matches_across_expansions() {
         // Curated cross-expansion cases where folding changes byte counts and matches can
         // straddle multiple expanding codepoints. Swept across prefix paddings so the match
@@ -449,9 +455,9 @@ mod tests {
         let haystack = "a\u{e9}".as_bytes();
         assert_eq!(UTF8UncasedMatches::new(haystack, b"").collect::<Vec<_>>(), boundaries);
         assert_eq!(UTF8UncasedMatches::new(haystack, b"").overlapping().collect::<Vec<_>>(), boundaries);
-        // A truncated three-byte rune runs to the end as one step, and the end still matches.
-        let truncated = [0, 1, 3].map(|offset| IndexSpan::new(offset, 0));
-        assert_eq!(UTF8UncasedMatches::new(b"a\xE4\xB8", b"").collect::<Vec<_>>(), truncated);
+        // Each byte of a truncated three-byte rune is a step.
+        let truncated = [0, 1, 2, 3].map(|offset| IndexSpan::new(offset, 0));
+        assert_eq!(UTF8UncasedMatches::new(b"\xE1\x80a", b"").collect::<Vec<_>>(), truncated);
     }
 
     #[test]

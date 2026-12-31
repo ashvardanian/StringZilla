@@ -99,14 +99,14 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_engine_init_scoped_cuda_(
 }
 
 STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_scoped_cuda_(
-    sz_substrings_engine_t const *engine, sz_size_t haystacks_count, sz_workspace_t *workspace,
-    sz_substrings_entry_points_simt_t const *entry_points, sz_stream_t stream) {
+    sz_substrings_engine_t const *engine, sz_size_t haystacks_count, sz_size_t haystacks_bytes,
+    sz_workspace_t *workspace, sz_substrings_entry_points_simt_t const *entry_points, sz_stream_t stream) {
     int caller = 0;
     sz_size_t bytes;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
     status = sz_memory_accessible_cuda_(engine->tables.device, engine->tables.bytes)
-                 ? sz_substrings_workspace_simt_(engine, haystacks_count,
+                 ? sz_substrings_workspace_simt_(engine, haystacks_count, haystacks_bytes,
                                                  sz_substrings_bm25_rows_cuda_(engine, entry_points), &bytes)
                  : sz_device_memory_mismatch_k;
     sz_device_leave_cuda_(caller);
@@ -222,7 +222,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_replace_scoped_cuda_(
     if (status == sz_success_k && !haystacks_count)
         status = sz_substrings_empty_simt_(offsets, overflow, sz_fill_cuda_, stream);
     if (status == sz_success_k && haystacks_count)
-        status = sz_substrings_walk_cuda_(engine, haystacks, sz_substrings_matches_needed_simt_k, STRINGZILLA_NULL,
+        status = sz_substrings_walk_cuda_(engine, haystacks, sz_substrings_matches_whole_simt_k, STRINGZILLA_NULL,
                                           overflow, workspace, &round, entry_points, stream);
     // One block per haystack, so the drift scan a rewrite needs stays inside one block's carry.
     if (status == sz_success_k && haystacks_count)
@@ -407,10 +407,11 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
                                             sz_strings_view_t haystacks, sz_size_t const *chunk_offsets,
                                             sz_size_t *chunk_slots, sz_size_t slots_count, sz_u32_t *kept,
                                             sz_substrings_spill_simt_t *spills, sz_size_t *spilled,
-                                            sz_size_t spills_capacity) {
-    sz_substrings_walk_chunks_simt_(&engine, sz_uncased_k, sz_substrings_gpu_sizing_k, staged_count, haystacks,
-                                    chunk_offsets, chunk_slots, slots_count, kept, spills, spilled, spills_capacity,
-                                    STRINGZILLA_NULL, STRINGZILLA_NULL);
+                                            sz_size_t spills_capacity, sz_bool_t rewriting) {
+    sz_substrings_walk_chunks_simt_(&engine, sz_uncased_k,
+                                    rewriting ? sz_substrings_gpu_rewriting_k : sz_substrings_gpu_sizing_k,
+                                    staged_count, haystacks, chunk_offsets, chunk_slots, slots_count, kept, spills,
+                                    spilled, spills_capacity, STRINGZILLA_NULL, STRINGZILLA_NULL);
 }
 
 /** @ref sz_substrings_gather_simt_ . */
@@ -578,9 +579,8 @@ STRINGZILLA_API sz_status_t sz_substrings_workspace_cuda(sz_substrings_engine_t 
                                                          sz_size_t haystacks_count, sz_size_t haystacks_bytes,
                                                          sz_workspace_t *workspace, sz_stream_t stream) {
     if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
-    sz_unused_(haystacks_bytes);
-    return sz_substrings_workspace_scoped_cuda_(engine, haystacks_count, workspace, &sz_substrings_entry_points_cuda_,
-                                                stream);
+    return sz_substrings_workspace_scoped_cuda_(engine, haystacks_count, haystacks_bytes, workspace,
+                                                &sz_substrings_entry_points_cuda_, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_substrings_contains_cuda(sz_substrings_engine_t const *engine,

@@ -150,7 +150,16 @@ Lookarounds are judged on the folded text too, but only between whole codepoints
 Both start passes step the folds of whole units, right to left, one window at a time rather than eight in lockstep; every byte past ASCII is live, so skips only pass bytes that fold onto themselves.
 A start inside the folds of one codepoint marks the codepoint's own start, and the end walk then tries each rune boundary inside its folds in order, the first that ends a match winning.
 A match ending inside the folds of a codepoint snaps outward to its end, and the search resumes there, so `s` over `ß` reports the whole codepoint once.
+Which match is taken is settled on the folded text, and only then does its start move, to the latest place where the same pattern matches the same folded text ending in the same letter.
+So `ss` in `sßx` is found as `ß`, while `s+` in `ßß` still takes both letters, and `^ss` in `sßx` stays `sß`, as its anchor holds nowhere later.
+Only the folds opening with one ASCII letter twice, those of `ß`, `ẞ`, `ﬀ`, `ﬃ` and `ﬄ`, let a match slide, by that one byte, so a second walk runs only where all of a match is that letter.
+On GPUs one kernel moves the starts of the matches a search or an extraction kept, and the next candidate, already walked, tells most of them apart.
 An empty match is never reported inside the folds of a codepoint, as it is never reported before a continuation byte.
+
+Rewriting takes a letter only when the pattern matched all of it, and then once, while counting, locating and `contains` still report partial matches.
+A match counts when it covers whole letters, or when it lies inside one letter, from its start on, and the same pattern goes on matching through the rest of that letter.
+So replacing `.` with `*` turns `aß` into `**`, replacing `s` turns `ß` into `*`, and replacing `t` leaves `ﬆ` unchanged.
+No such match starts past a codepoint's first rune, so a rewrite tries no other, and on GPUs one kernel drops the partial matches before the chain follows them, in place of those retrying the later runes.
 
 A cased engine reads `(?i)` at compile time only: every class it scopes gains the codepoints folding as its members do, so `(?i)k` also matches the Kelvin sign and `(?i)ß` matches `ẞ` but not `ss`, as `regex-syntax`'s simple folding has it, while haystacks walk unfolded.
 A negated class gains them before it complements, so `(?i)[^k]` matches none of the three.

@@ -132,10 +132,17 @@ STRINGZILLA_API sz_status_t sz_utf8_uncased_needle_init_best(sz_cptr_t needle, s
  *  Volnitsky search with UTF-8 case folding, glibc's O(n) time and O(1) space Two-Way matcher, and
  *  the uncased search of the uni-algo Unicode algorithms library.
  *
- *  Malformed UTF-8 is handled losslessly: any byte that does not begin a well-formed codepoint
- *  is matched byte-for-byte as a single literal byte (never as a Unicode codepoint) and
- *  processing resyncs at the next byte, so a search over invalid input is well-defined and
- *  identical across all backends.
+ *  @section utf8_uncased_search_contract Match Contract
+ *
+ *  A match is an occurrence of the folded needle in the folded haystack, between whole folded
+ *  runes, and its span is whole haystack letters: 't' is found in 'ﬆ' (U+FB06, EF AC 86) as all
+ *  three bytes. The tightest span wins, so a match containing a smaller one is dropped: "ss" is
+ *  found in "sß" as the 'ß' alone. A malformed byte is one opaque token, equal only to the same
+ *  malformed byte, in needles and haystacks alike, and processing resyncs at the next byte.
+ *
+ *  All backends report the same matches. There is no GPU kernel, as one short search does not pay
+ *  for a launch. The GPU counterpart is @c sz_substrings_search from @c substrings.h, with one
+ *  needle over a batch of haystacks.
  *
  *  @param[in] haystack UTF-8 string to be searched.
  *  @param[in] haystack_length Number of bytes in the haystack buffer.

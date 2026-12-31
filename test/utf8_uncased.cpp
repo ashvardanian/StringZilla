@@ -62,11 +62,11 @@ void test_utf8_uncased_unit() {
         expect_true(sz::utf8_uncased_matches(str("xyz"), "ab").empty());
         // An empty needle matches at codepoint boundaries, so 3 times in the 3 bytes of "aé".
         expect_equal(sz::utf8_uncased_matches(str("a\xC3\xA9"), "").size(), 3);
-        // A truncated rune is one step, capped at the end, where byte steps give 4.
+        // Each byte of a truncated rune is a step, where Unicode's maximal subparts give 3.
         {
-            str const truncated("a\xE4\xB8");
+            str const truncated("\xE1\x80\x61");
             expect_equal(offsets_within(truncated, sz::utf8_uncased_matches(truncated, "")),
-                         std::vector<std::ptrdiff_t> {0, 1, 3});
+                         std::vector<std::ptrdiff_t> {0, 1, 2, 3});
         }
 
         // 'ß' (U+00DF, 2 bytes) folds to "ss": each one is a length-2 match of the needle "SS".

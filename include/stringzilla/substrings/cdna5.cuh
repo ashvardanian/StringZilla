@@ -127,10 +127,11 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
                                              sz_strings_view_t haystacks, sz_size_t const *chunk_offsets,
                                              sz_size_t *chunk_slots, sz_size_t slots_count, sz_u32_t *kept,
                                              sz_substrings_spill_simt_t *spills, sz_size_t *spilled,
-                                             sz_size_t spills_capacity) {
-    sz_substrings_walk_chunks_simt_(&engine, sz_uncased_k, sz_substrings_gpu_sizing_k, staged_count, haystacks,
-                                    chunk_offsets, chunk_slots, slots_count, kept, spills, spilled, spills_capacity,
-                                    STRINGZILLA_NULL, STRINGZILLA_NULL);
+                                             sz_size_t spills_capacity, sz_bool_t rewriting) {
+    sz_substrings_walk_chunks_simt_(&engine, sz_uncased_k,
+                                    rewriting ? sz_substrings_gpu_rewriting_k : sz_substrings_gpu_sizing_k,
+                                    staged_count, haystacks, chunk_offsets, chunk_slots, slots_count, kept, spills,
+                                    spilled, spills_capacity, STRINGZILLA_NULL, STRINGZILLA_NULL);
 }
 
 /** @ref sz_substrings_gather_simt_ . */
@@ -290,9 +291,8 @@ STRINGZILLA_API sz_status_t sz_substrings_workspace_cdna5(sz_substrings_engine_t
                                                           sz_size_t haystacks_count, sz_size_t haystacks_bytes,
                                                           sz_workspace_t *workspace, sz_stream_t stream) {
     if (engine->capability != sz_cap_cdna5_k) return sz_device_code_mismatch_k;
-    sz_unused_(haystacks_bytes);
-    return sz_substrings_workspace_scoped_rocm_(engine, haystacks_count, workspace, &sz_substrings_entry_points_cdna5_,
-                                                stream);
+    return sz_substrings_workspace_scoped_rocm_(engine, haystacks_count, haystacks_bytes, workspace,
+                                                &sz_substrings_entry_points_cdna5_, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_substrings_contains_cdna5(sz_substrings_engine_t const *engine,

@@ -77,9 +77,14 @@
  *  joining as an alternative after it, so <tt>[ß]</tt> matches @c ss; a negated class, <tt>.</tt> among them,
  *  complements the single-codepoint folds of its members, so it matches one folded codepoint.
  *  Anchors, <tt>\\b</tt> and lookarounds are judged on the folded text, lookarounds only between whole
- *  codepoints, as none holds inside the folds of one. A match starting or ending inside the folds
- *  of one codepoint snaps outward to the whole codepoint, the search resuming past it, and an
- *  empty match is never reported there.
+ *  codepoints, as none holds inside the folds of one.
+ *
+ *  Which match is taken is settled on the folded text, and its span is whole haystack letters: one
+ *  starting or ending inside the folds of a codepoint snaps outward to all of it, the search
+ *  resuming past it, and an empty match is never reported there. The tightest span wins, so a match
+ *  starts at the latest place where the same pattern matches the same folded text ending in the
+ *  same letter: <tt>ss</tt> is found in "sßx" as the @c ß alone, while <tt>s+</tt> takes both letters of "ßß".
+ *  @b sz_regex_replace() rewrites a letter only when the pattern matched all of it, and then once.
  *
  *  An engine compiled by @c sz_regex_engine_init_serial into a device-readable allocator is a valid
  *  argument to every @c _simt_ walk, by value or rebased onto a device block.
@@ -121,7 +126,7 @@ extern "C" {
  *  @par Statuses:
  *  - @c sz_invalid_syntax_k An empty vocabulary or a pattern outside the syntax above.
  *  - @c sz_missing_kernel_k No capability of the mask has an init.
- *  - @c sz_overflow_risk_k An NFA exceeds a 32-bit state id, or @p patterns holds 2^29 or more.
+ *  - @c sz_overflow_risk_k An NFA exceeds a 32-bit state id, or @p patterns holds 2^28 or more.
  *  - @c sz_device_memory_mismatch_k A @p stream or @p allocator its capability cannot use.
  */
 STRINGZILLA_API sz_status_t sz_regex_engine_init(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
@@ -280,6 +285,14 @@ STRINGZILLA_API sz_status_t sz_regex_search(sz_regex_engine_t const *engine, sz_
  *  that took no part in the match or does not exist is empty, and a dollar starting no reference
  *  stands for itself, so <tt>$1a</tt> is group one followed by @c a. Groups are read only for the matches
  *  whose replacement names them, by a PikeVM over each such match's own span.
+ *
+ *  An @c sz_uncased_k engine rewrites a letter only when the pattern matched all of it, and then
+ *  once. A match counts when it covers whole letters, or when it lies inside one letter, from its
+ *  start on, and the same pattern goes on matching through the rest of that letter. So <tt>.</tt> rewrites
+ *  "aß" twice, <tt>s</tt> rewrites @c ß once, and <tt>t</tt> leaves the ligature @c ﬆ unchanged, where the other
+ *  verbs still report it. The match is chosen first, as @ref sz_regex_search chooses it, so where
+ *  it is refused no other pattern takes its place: <tt>sss</tt> then <tt>ss</tt> rewrite only the second letter
+ *  of "ßß", as <tt>sss|ss</tt> would.
  *
  *  @param[in] engine A compiled vocabulary.
  *  @param[in] haystacks The texts to rewrite; their bytes are read in place and never copied.

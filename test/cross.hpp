@@ -5838,8 +5838,15 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         // Groups read across a lookaround, whose bits the group walk reads as the search did.
         check_regex_replace_(tier, rewriting.replace, {"(?<=\\$)(\\d+)"}, {"<$1>"}, {"$12 and 34"}, {"$<12> and 34"});
 
-        // Uncased groups snap outward to whole codepoints, as matches do.
-        check_regex_replace_(tier, rewriting.replace, {"(s)(t)"}, {"$2$1"}, {"\xC3\x9FT"}, {"T\xC3\x9F"}, uncased);
+        // Uncased groups snap outward to whole codepoints, as matches do, while a codepoint is
+        // rewritten only where the pattern matched all of it, and then once.
+        check_regex_replace_(tier, rewriting.replace, {"(s)s(t)"}, {"$2$1"}, {"\xC3\x9FT"}, {"T\xC3\x9F"}, uncased);
+        check_regex_replace_(tier, rewriting.replace, {"(s)(t)"}, {"$2$1"}, {"\xC3\x9FT"}, {"\xC3\x9FT"}, uncased);
+        check_regex_replace_(tier, rewriting.replace, {"ss"}, {"*"}, {"s\xC3\x9Fx"}, {"s*x"}, uncased);
+        check_regex_replace_(tier, rewriting.replace, {"s"}, {"*"}, {"\xC3\x9F", "\xEF\xAC\x86"}, {"*", "\xEF\xAC\x86"},
+                             uncased);
+        check_regex_replace_(tier, rewriting.replace, {"."}, {"*"}, {"a\xC3\x9F", "\xEF\xAC\x83"}, {"**", "*"},
+                             uncased);
     }
 
     if (rewriting.extract) {

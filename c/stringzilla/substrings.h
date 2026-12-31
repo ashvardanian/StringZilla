@@ -13,6 +13,18 @@
  *  inserted byte for byte, and an uncased haystack is folded as the walk consumes it, so both sides
  *  meet in one canonical byte stream and the trie stays a tree with single-valued failure links.
  *
+ *  @section substrings_contract Match Contract
+ *
+ *  An uncased match is an occurrence of the folded needle in the folded haystack, between whole
+ *  folded runes, and its span is whole haystack letters: 't' is found in 'ﬆ' (U+FB06, EF AC 86) as
+ *  all three bytes. The tightest span wins, so a match containing a smaller one of the same needle
+ *  is dropped: "ss" is found in "sß" as the 'ß' alone. A malformed byte is one opaque token, equal
+ *  only to the same malformed byte, in needles and haystacks alike.
+ *
+ *  Only @ref sz_substrings_replace skips partial matches: it rewrites a letter only when all of it
+ *  matched, and then once, so replacing 't' leaves 'ﬆ' unchanged and replacing 's' rewrites 'ß'
+ *  once. All backends report the same matches.
+ *
  *  @section substrings_api Public API
  *
  *  - @ref sz_substrings_engine_init → compiles a vocabulary for the best capability of a mask, on
@@ -32,6 +44,11 @@
  *  @c substrings/serial.h. CPUs walk one haystack's bytes at a time, byte-exact ones several slices
  *  of it at once; GPUs walk chunks of the haystacks, one per thread, each primed by as many bytes
  *  before it as the longest match spans, and thin a leftmost cover after the walk.
+ *
+ *  Offsets inside a chunk are 32-bit, so a chunk spans less than 2 GiB, and at least four times
+ *  the longest match. A device refuses with @c sz_overflow_risk_k what would need wider chunks: a
+ *  vocabulary when its engine is compiled, and a text, never one below 4 TiB, when its workspace
+ *  is sized for its bytes.
  *
  *  The engine is a plain struct of flat arrays over one owned block, so a caller driving its own
  *  loops binds @ref sz_substrings_step and walks it directly, and a device backend passes it to a
@@ -82,8 +99,7 @@ extern "C" {
  *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k No capability of the mask has an init.
- *  - @c sz_overflow_risk_k The vocabulary exceeds a 32-bit state id.
- *  - @c sz_invalid_utf8_k A malformed needle under @ref sz_uncased_k.
+ *  - @c sz_overflow_risk_k The vocabulary exceeds a 32-bit state ID, or a device's chunks.
  *  - @c sz_unexpected_dimensions_k The vocabulary or one of its needles was empty.
  *  - @c sz_device_memory_mismatch_k On a device, a block or a @p stream it cannot use.
  */
@@ -107,7 +123,7 @@ STRINGZILLA_API void sz_substrings_engine_free(sz_substrings_engine_t *engine, s
  *  @param[in] engine The compiled vocabulary, which the workspace is sized for.
  *  @param[in] haystacks_count The most haystacks one round will carry.
  *  @param[in] haystacks_bytes The most bytes they will span together, the last offset of a tape;
- *      no tier sizes by it today, as a device derives its chunk width on the device.
+ *      no size depends on it today, but a device refuses more than its chunks hold.
  *  @param[out] workspace The bytes to pass, its fastest and smallest sizes alike.
  *  @param[in] stream Null on the CPU, or the GPU stream naming the device, which is never joined.
  *
@@ -115,6 +131,7 @@ STRINGZILLA_API void sz_substrings_engine_free(sz_substrings_engine_t *engine, s
  *
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k On a device, more haystacks than the engine's budget.
+ *  - @c sz_overflow_risk_k On a device, more bytes than its chunks hold.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A stream on the CPU, or on a device one or an engine the device
@@ -232,7 +249,8 @@ STRINGZILLA_API sz_status_t sz_substrings_search(sz_substrings_engine_t const *e
  *  @param[in] engine A vocabulary compiled under a leftmost policy;
  *      @ref sz_substrings_overlapping_k is refused, since a substitution over matches that share
  *      bytes is not a function.
- *  @param[in] haystacks The texts to rewrite; their bytes are read in place and never copied.
+ *  @param[in] haystacks The texts to rewrite; their bytes are read in place and never copied. Under
+ *      @ref sz_uncased_k a letter the needle matches only in part stays as it is.
  *  @param[in] replacements One replacement per needle, indexed by needle; an empty one deletes.
  *  @param[out] target Room for @p target_capacity bytes, or @c STRINGZILLA_NULL with zero capacity
  *      to size only.

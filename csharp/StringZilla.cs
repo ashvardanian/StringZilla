@@ -1199,7 +1199,7 @@ public readonly ref struct UTF8UncasedMatchEnumerable {
         _overlapping = overlapping;
     }
 
-    /// <summary>Report overlapping matches (advance by one byte) instead of skipping past each match.</summary>
+    /// <summary>Report overlapping matches (advance by one codepoint) instead of skipping past each match.</summary>
     public UTF8UncasedMatchEnumerable Overlapping() => new(_haystack, _needle, true);
 
     /// <summary>Returns an enumerator over the uncased matches.</summary>
@@ -1243,17 +1243,14 @@ public unsafe ref struct UTF8UncasedMatchEnumerator {
             long offset = _cursor + found;
             Current = new UTF8UncasedMatch(offset, length);
             // Overlapping and empty matches step a codepoint, keeping to rune boundaries.
-            _cursor = offset + (length != 0 && !_overlapping
-                ? length
-                : offset < _haystack.Length
-                    ? Math.Min(UTF8LeadWidth(_haystack[(int)offset]), _haystack.Length - offset)
-                    : 1);
+            _cursor = offset + (length != 0 && !_overlapping ? length : DecodedLength(_haystack[(int)offset..]));
             return true;
         }
     }
 
-    private static int UTF8LeadWidth(byte lead) =>
-        (lead & 0x80) == 0 ? 1 : (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : (lead & 0xF8) == 0xF0 ? 4 : 1;
+    // Bytes in the codepoint the text starts with, or one for a malformed byte or an empty text.
+    private static int DecodedLength(ReadOnlySpan<byte> text) =>
+        Rune.DecodeFromUtf8(text, out _, out int consumed) == OperationStatus.Done ? consumed : 1;
 
     /// <summary>Returns a copy of this enumerator, so it can be used directly in
     /// <c>foreach</c>.</summary>

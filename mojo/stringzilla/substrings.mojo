@@ -161,7 +161,7 @@ struct SubstringsEngine[vendor: Capability](Movable):
 
         Args:
             needles: The strings to look for, none empty.
-            case_sensitivity: Whether both sides are folded first.
+            case_sensitivity: Whether both sides are folded first, a malformed byte then equalling only the same malformed byte.
             overlap_policy: Which of the overlapping matches count.
             hot_states: The states kept in dense rows, or `SUBSTRINGS_HOT_STATES_AUTO`.
             matches_budget: The matches one GPU round may emit, or zero for the default.

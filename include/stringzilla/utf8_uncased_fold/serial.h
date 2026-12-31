@@ -1721,6 +1721,68 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_folded_reverse_iter_prev_(sz_utf8_folded
 
 #pragma endregion Folded Iterators
 
+#pragma region Folded Images
+
+/** One codepoint's folded UTF-8, carried in registers rather than in a buffer. */
+typedef struct sz_utf8_folded_image_t {
+
+    /** The folded bytes, the first in the lowest byte. */
+    sz_u64_t bytes;
+
+    /** How many folded bytes there are, from one to six. */
+    sz_u8_t length;
+
+    /** Bit @c index marks the byte at @c index as the last of a folded rune. */
+    sz_u8_t rune_ends;
+} sz_utf8_folded_image_t;
+
+/** Folds the codepoint at @p text into @p image and returns the source bytes it spans; a byte
+ *  beginning no codepoint folds to itself and ends no rune, which is how a walk tells it apart. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_fold_next_serial_(sz_u8_t const *text, sz_u8_t const *end,
+                                                          sz_utf8_folded_image_t *image) {
+    sz_u8_t const lead = *text;
+    sz_u8_t encoded[4];
+    sz_rune_t rune, folded[3];
+    sz_rune_length_t rune_length;
+    sz_size_t runes_count, rune_index, index, encoded_length;
+    if (sz_utf8_is_ascii_(lead)) {
+        image->bytes = sz_ascii_fold_(lead), image->length = 1, image->rune_ends = 1;
+        return 1;
+    }
+    image->bytes = lead, image->length = 1, image->rune_ends = 0;
+    rune_length = sz_rune_decode((sz_cptr_t)text, (sz_cptr_t)end, &rune);
+    if (rune_length == sz_rune_invalid_k) return 1;
+    // Nothing under this lead byte folds, so the codepoint's own bytes are its folded image.
+    if (!sz_utf8_lead_may_fold_(lead)) {
+        for (index = 1; index != (sz_size_t)rune_length; ++index) image->bytes |= (sz_u64_t)text[index] << (8 * index);
+        image->length = (sz_u8_t)rune_length, image->rune_ends = (sz_u8_t)(1u << (rune_length - 1));
+        return (sz_size_t)rune_length;
+    }
+    image->bytes = 0, image->length = 0;
+    runes_count = sz_unicode_fold_codepoint_(rune, folded);
+    for (rune_index = 0; rune_index != runes_count; ++rune_index) {
+        encoded_length = (sz_size_t)sz_rune_encode(folded[rune_index], encoded);
+        for (index = 0; index != encoded_length; ++index)
+            image->bytes |= (sz_u64_t)encoded[index] << (8 * image->length++);
+        image->rune_ends |= (sz_u8_t)(1u << (image->length - 1));
+    }
+    return (sz_size_t)rune_length;
+}
+
+/** Folds the codepoint ending right before @p end into @p image and returns the source bytes it
+ *  spans, as @c sz_utf8_folded_reverse_iter_prev_ steps back; a last byte ending no codepoint begun
+ *  at or after @p start folds to itself and ends no rune, as the forward step leaves it. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_fold_prev_serial_(sz_u8_t const *start, sz_u8_t const *end,
+                                                          sz_utf8_folded_image_t *image) {
+    sz_u8_t const *lead = end - 1;
+    for (int back = 0; back != 3 && lead > start && sz_utf8_is_continuation_(*lead); ++back) --lead;
+    if (sz_utf8_fold_next_serial_(lead, end, image) == (sz_size_t)(end - lead)) return (sz_size_t)(end - lead);
+    image->bytes = end[-1], image->length = 1, image->rune_ends = 0;
+    return 1;
+}
+
+#pragma endregion Folded Images
+
 #if STRINGZILLA_TARGET_SERIAL
 #if STRINGZILLA_FAMILY_UTF8_UNCASED_FOLD
 

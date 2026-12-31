@@ -27,6 +27,8 @@ A leftmost cover is settled during the walk, through a ring of undecided starts 
 Case folding lives in the stream rather than in the automaton.
 A needle is folded once at insertion, and a case-insensitive haystack is folded as the walk consumes it, one codepoint at a time, so both sides meet in one canonical byte stream and the trie stays a tree.
 A folded length brackets rather than fixes a source span: needle `k` matches both the one-byte `k` and the three-byte Kelvin sign, so a match's span is recovered per match.
+A malformed byte, in a needle or a haystack, folds to a token of `FE` or `FF` and one continuation byte, which UTF-8 never holds, so it equals only the same malformed byte.
+Stepping back over a match's letters also tells whether the needle matches in a smaller span, which then wins, and whether it matched every letter whole, without which a rewrite leaves the letters unchanged.
 
 ## SIMD Tiers
 

@@ -209,6 +209,8 @@ static char const *const sz_regex_kernels_metal_[] = {
     "sz_regex_retry_folded_metal_kernel_",
     "sz_regex_retry_resume_metal_kernel_",
     "sz_regex_retry_settle_metal_kernel_",
+    "sz_regex_whole_metal_kernel_",
+    "sz_regex_tighten_metal_kernel_",
     "sz_regex_captures_plan_metal_kernel_",
     "sz_regex_captures_chunks_metal_kernel_",
     "sz_regex_captures_merge_metal_kernel_",
@@ -828,6 +830,15 @@ STRINGZILLA_INLINE sz_status_t sz_regex_retries_metal_(sz_regex_engine_t const *
                                           call);
 }
 
+/** Launches @p kernel, which judges the spans of a folded round's matches, on as many threads as
+ *  the walks hold PikeVMs, as each may walk one pattern alone, as @c sz_regex_spans_simt_ does. */
+STRINGZILLA_INLINE sz_status_t sz_regex_spans_metal_(char const *kernel, sz_regex_arguments_metal_t *arguments,
+                                                     sz_regex_arena_metal_t const *arena, sz_size_t pike_walks,
+                                                     sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
+    arguments->walks_count = pike_walks, arguments->walk_bytes = arena->pike_bytes;
+    return sz_regex_launch_metal_(kernel, sz_regex_walks_grid_metal_(pike_walks), arguments, buffers, call);
+}
+
 /**
  *  @brief Launches the captures of the corpus, as @c sz_regex_captures_simt_ does: every long kept
  *      match's groups, walked in chunks from each NFA state a chunk may enter in, then composed in
@@ -907,8 +918,11 @@ STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_metal_(sz_regex_engine_
     // Without room for a continuation, one walk covers its whole haystack.
     sz_size_t const span = fitting ? 2 * arena->positions_per_segment : arena->looks_mask + 1;
     sz_size_t const chunks = fitting ? (sz_size_t)1 << sz_size_log2i_nonzero(sz_min_of_two(fitting, span)) : 1;
-    // A folded unit's walks step up to three runes, each a pass at most once its record settles.
-    sz_size_t const runes = engine->case_sensitivity != sz_cased_k ? 3 : 1;
+    // A folded unit's walks step up to three runes, a rewrite's only the first, each a pass at most
+    // once its record settles.
+    sz_bool_t const retrying = (sz_bool_t)(engine->case_sensitivity != sz_cased_k &&
+                                           arguments->verb != sz_regex_replacing_metal_k);
+    sz_size_t const runes = retrying ? 3 : 1;
     sz_size_t const passes = runes * sz_size_divide_round_up(arena->candidates, sz_min_of_two(records, leaders)) + 1;
     sz_u64_t const owners = arguments->links_next + arena->pike_ends.owners_offset;
     sz_u64_t const waiting = arguments->plan + sz_regex_plan_waiting_metal_k * sizeof(sz_u64_t);
@@ -1050,6 +1064,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *e
     sz_size_t const positions_walks = arena.positions_bytes
                                           ? sz_min_of_two(walks_bytes / arena.positions_bytes, arena.chunks)
                                           : arena.chunks;
+    sz_bool_t const searching = (sz_bool_t)(arguments->verb == sz_regex_searching_metal_k);
     sz_bool_t const replacing = (sz_bool_t)(arguments->verb == sz_regex_replacing_metal_k);
     sz_bool_t const extracting = (sz_bool_t)(arguments->verb == sz_regex_extracting_metal_k);
     sz_size_t segment, step;
@@ -1160,8 +1175,12 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *e
             status = sz_regex_launch_strided_metal_("sz_regex_links_double_metal_kernel_", arena.chunks, arguments,
                                                     buffers, call);
         }
-        if (status == sz_success_k && engine->forward_rows && folded)
+        // A rewrite takes only matches starting on a letter, so it tries no later runes.
+        if (status == sz_success_k && engine->forward_rows && folded && !replacing)
             status = sz_regex_retries_metal_(engine, arguments, &arena, buffers, call);
+        if (status == sz_success_k && folded && replacing)
+            status = sz_regex_spans_metal_("sz_regex_whole_metal_kernel_", arguments, &arena, pike_walks, buffers,
+                                           call);
         if (status == sz_success_k)
             status = sz_regex_launch_strided_metal_("sz_regex_chain_metal_kernel_", arena.chunks, arguments, buffers,
                                                     call);
@@ -1176,6 +1195,9 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *e
                                                     call);
         if (status == sz_success_k)
             status = sz_regex_scan_metal_(arguments, arguments->chunk_kept, arena.chunks + 1, buffers, call);
+        if (status == sz_success_k && folded && ((searching && arguments->matches_capacity) || extracting))
+            status = sz_regex_spans_metal_("sz_regex_tighten_metal_kernel_", arguments, &arena, pike_walks, buffers,
+                                           call);
         if (status == sz_success_k && (replacing || extracting))
             status = sz_regex_captures_metal_(engine, arguments, &arena, buffers, call);
 

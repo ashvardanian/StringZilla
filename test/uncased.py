@@ -214,7 +214,7 @@ def test_utf8_uncased_matches_edges():
     assert [str(m) for m in sz.utf8_uncased_matches("aé", "")] == ["", "", ""]
     assert [str(m) for m in sz.utf8_uncased_matches("aé", "", include_overlapping=True)] == ["", "", ""]
     assert [str(m) for m in sz.utf8_uncased_matches("", "")] == [""]
-    assert len(list(sz.utf8_uncased_matches(b"a\xe4\xb8", b""))) == 3  # a truncated rune is one step
+    assert len(list(sz.utf8_uncased_matches(b"\xe1\x80a", b""))) == 4  # each malformed byte is a step
 
     matches = sz.utf8_uncased_matches("abc", "B")
     assert [str(m) for m in matches] == ["b"]

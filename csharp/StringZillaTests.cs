@@ -602,10 +602,10 @@ public class StringZillaTests {
             matches.Add((match.Offset, match.Length));
         Assert.Equal(new (long, long)[] { (0, 0), (1, 0), (3, 0), (0, 0), (1, 0), (3, 0) }, matches);
 
-        offsets.Clear(); // a truncated three-byte rune is one step
-        foreach (var match in Sz.UTF8UncasedMatches(new byte[] { (byte)'a', 0xE4, 0xB8 }, default))
+        offsets.Clear(); // each malformed byte is a step
+        foreach (var match in Sz.UTF8UncasedMatches(new byte[] { 0xE1, 0x80, (byte)'a' }, default))
             offsets.Add(match.Offset);
-        Assert.Equal(new long[] { 0, 1, 3 }, offsets);
+        Assert.Equal(new long[] { 0, 1, 2, 3 }, offsets);
     }
 
     [Fact]

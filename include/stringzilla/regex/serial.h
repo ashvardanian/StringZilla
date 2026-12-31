@@ -97,9 +97,10 @@ enum { sz_regex_depth_limit_k = 250 };
 /** The largest product of nested counted repetitions, as RE2 allows. */
 enum { sz_regex_repeats_limit_k = 1000 };
 
-/** Low bits of a GPU tier's kept match that hold its pattern, below the fold byte the match starts
- *  at, which bounds a vocabulary below <tt>1 << 29</tt> patterns on every tier. */
-enum { sz_regex_pattern_bits_k = 29 };
+/** Low bits of a packed match that hold its pattern, below those telling where in the folds of its
+ *  first and last letters it starts and ends, which bounds a vocabulary below <tt>1 << 28</tt> patterns
+ *  on every tier. */
+enum { sz_regex_pattern_bits_k = 28 };
 
 /** The input unit past a haystack's last byte or before its first, after the 256 byte values. */
 enum { sz_regex_end_of_input_k = 256 };
@@ -3687,7 +3688,8 @@ typedef struct sz_regex_checkpoint_t {
     /** The end-finding state the walk held at @c position. */
     sz_u32_t state;
 
-    /** The pattern of that match. */
+    /** The pattern of that match, and above @c sz_regex_pattern_bits_k the folded bytes its last
+     *  letter has past it. */
     sz_u32_t pattern;
 } sz_regex_checkpoint_t;
 
@@ -3723,6 +3725,9 @@ typedef struct sz_regex_pike_t {
     sz_size_t end;
     sz_u32_t pattern;
     sz_bool_t found;
+
+    /** Folded bytes the last letter of the last walk's match has past it. */
+    sz_size_t trailing;
 } sz_regex_pike_t;
 
 /** The scratch one haystack's walk carves out of the engine's round block,
@@ -3968,8 +3973,10 @@ STRINGZILLA_INLINE sz_regex_walk_layout_t sz_regex_walk_layout_(sz_regex_engine_
     sz_size_t const edges = sz_size_saturating_mul(layout.windows + 1, layout.stride);
     sz_size_t const sets = sz_size_saturating_mul(2 * sz_regex_chains_serial_k + 3, words);
     layout.words_count = sz_size_saturating_add(starts, sz_size_saturating_add(edges, sets));
-    layout.pike_states = !engine->forward_rows || slots_count || engine->lookarounds_count ? engine->nfa_states_count
-                                                                                           : 0;
+    layout.pike_states = !engine->forward_rows || slots_count || engine->lookarounds_count ||
+                                 engine->case_sensitivity != sz_cased_k
+                             ? engine->nfa_states_count
+                             : 0;
     layout.pike_entered = layout.pike_states ? sz_size_saturating_add(engine->nfa_links_count, 1) : 0;
     sz_size_t const threads = sz_size_saturating_add(layout.pike_states, layout.pike_entered);
     layout.pike_slots = sz_size_saturating_add(sz_size_saturating_mul(sz_size_saturating_add(threads, 2), slots_count),
@@ -4093,8 +4100,9 @@ STRINGZILLA_INLINE sz_status_t sz_regex_workspace_open_(sz_regex_engine_t const 
  *  The workspace starts with a count of the walks it served this call, which numbers each walk's
  *  checkpoints, then the checkpoints, both at offsets no haystack moves, so every checkpoint left
  *  there carries an older number. A PikeVM keeping @p slots_count capture slots per thread is
- *  carved too where end walks need it, slots are asked for, or a vocabulary with lookarounds runs
- *  it to fill the table of where they hold, which happens here, before any walk reads it.
+ *  carved too where end walks need it, slots are asked for, an uncased engine may walk one pattern
+ *  alone, or a vocabulary with lookarounds runs it to fill the table of where they hold, which
+ *  happens here, before any walk reads it.
  */
 STRINGZILLA_INLINE void sz_regex_walk_scratch_(
     sz_regex_engine_t const *engine, void *workspace, sz_cptr_t haystack, sz_size_t length,
@@ -5006,15 +5014,16 @@ STRINGZILLA_INLINE sz_regex_checkpoint_t const *sz_regex_checkpoint_meet_(sz_reg
     return STRINGZILLA_NULL;
 }
 
-/** Tells every checkpoint a walk left in <tt>[first, bound)</tt> the match the walk ended with,
- *  valid only past it. */
+/** Tells every checkpoint a walk left in <tt>[first, bound)</tt> the match the walk ended with, valid
+ *  only past it, which a match ending inside the letter before the checkpoint is not. */
 STRINGZILLA_INLINE void sz_regex_checkpoints_settle_(sz_regex_walk_t *walk, sz_size_t first, sz_size_t bound,
                                                      sz_size_t end, sz_u32_t pattern) {
+    sz_size_t const inside = pattern >> sz_regex_pattern_bits_k != 0;
     for (sz_size_t crossed = first; crossed < bound; crossed += sz_regex_checkpoint_spacing_k) {
         sz_regex_checkpoint_t *const checkpoint = walk->checkpoints +
                                                   crossed / sz_regex_checkpoint_spacing_k % sz_regex_checkpoints_k;
         if (checkpoint->serial != walk->serial || checkpoint->position != crossed) continue;
-        checkpoint->end = end != STRINGZILLA_SIZE_MAX && end >= crossed ? end : STRINGZILLA_SIZE_MAX;
+        checkpoint->end = end != STRINGZILLA_SIZE_MAX && end >= crossed + inside ? end : STRINGZILLA_SIZE_MAX;
         checkpoint->pattern = pattern;
     }
 }
@@ -5073,6 +5082,7 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_walk_end_serial_(sz_regex_engine_t const *
 /**
  *  @brief @ref sz_regex_walk_end_serial_ over folded bytes, from @p offset bytes into the folds of
  *      the unit at @p start, for an uncased engine.
+ *  @param[out] trailing Folded bytes the last letter has past the match, zero for a whole one.
  *  @return Whether a match ends there, an empty one counting only at the unit's own start.
  *
  *  A match ending inside the folds of one codepoint snaps outward to the codepoint's end.
@@ -5081,7 +5091,8 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_walk_end_serial_(sz_regex_engine_t const *
  */
 STRINGZILLA_INLINE sz_bool_t sz_regex_walk_end_folded_(sz_regex_engine_t const *engine, sz_cptr_t haystack,
                                                        sz_size_t length, sz_size_t start, sz_size_t offset,
-                                                       sz_regex_walk_t *walk, sz_size_t *end, sz_u32_t *pattern) {
+                                                       sz_regex_walk_t *walk, sz_size_t *end, sz_u32_t *pattern,
+                                                       sz_size_t *trailing) {
     sz_u32_t const *const rows = engine->forward_rows;
     sz_u8_t const *const byte_to_class = engine->byte_to_class;
     sz_u32_t const accepts = engine->forward_accepts_begin;
@@ -5089,6 +5100,7 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_walk_end_folded_(sz_regex_engine_t const *
     sz_regex_checkpoint_t const *met = STRINGZILLA_NULL;
     sz_regex_image_t image;
     sz_size_t position = start, unit_end = start, byte = offset, kind = 0, consumed = 0, last_consumed = 0;
+    sz_size_t last_trailing = 0;
     sz_size_t last_end = STRINGZILLA_SIZE_MAX, first_checkpoint = STRINGZILLA_SIZE_MAX;
     sz_u32_t state, last = 0, last_pattern = 0;
     if (start != length) unit_end = sz_regex_image_after_(haystack, length, start, &image);
@@ -5105,7 +5117,9 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_walk_end_folded_(sz_regex_engine_t const *
             break;
         state = rows[state + (byte ? 0 : sz_regex_block_at_(engine, walk->looks, position)) +
                      byte_to_class[image.bytes[byte]]];
-        if (state >= accepts) last = state, last_end = byte ? unit_end : position, last_consumed = consumed;
+        if (state >= accepts)
+            last = state, last_end = byte ? unit_end : position, last_consumed = consumed,
+            last_trailing = byte ? image.length - byte : 0;
         ++consumed;
         if (++byte != image.length) continue;
         position = unit_end, byte = 0;
@@ -5113,14 +5127,17 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_walk_end_folded_(sz_regex_engine_t const *
     }
     if (!met && state != 0 &&
         (state = rows[state + sz_regex_block_at_(engine, walk->looks, length) + engine->classes_count]) >= accepts)
-        last = state, last_end = length, last_consumed = consumed;
-    if (last) last_pattern = engine->forward_patterns[(last - accepts) / stride];
+        last = state, last_end = length, last_consumed = consumed, last_trailing = 0;
+    if (last)
+        last_pattern = engine->forward_patterns[(last - accepts) / stride] | (sz_u32_t)last_trailing
+                                                                                 << sz_regex_pattern_bits_k;
     if (met && met->end != STRINGZILLA_SIZE_MAX) last_end = met->end, last_pattern = met->pattern, last_consumed = 1;
-    // A walk dying inside a unit stops at the unit's start, where it may have left
-    // a checkpoint too.
-    sz_regex_checkpoints_settle_(walk, first_checkpoint, position + 1, last_end, last_pattern);
+    // A walk dying inside a unit may have left a checkpoint at the unit's start, while one at the
+    // boundary it dies on is another walk's.
+    sz_regex_checkpoints_settle_(walk, first_checkpoint, position + (byte != 0), last_end, last_pattern);
     if (last_end == STRINGZILLA_SIZE_MAX || (offset && !last_consumed)) return sz_false_k;
-    *end = last_end, *pattern = last_pattern;
+    *end = last_end, *pattern = last_pattern & ((1u << sz_regex_pattern_bits_k) - 1u);
+    *trailing = last_pattern >> sz_regex_pattern_bits_k;
     return sz_true_k;
 }
 
@@ -5289,7 +5306,7 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_walk_pike_(sz_regex_engine_t const *engine
         sz_u32_t const held = byte ? 0 : sz_regex_looks_at_(looks, position);
         sz_bool_t const alive = sz_regex_pike_step_(engine, pike, before, after, held, position,
                                                     byte ? unit_end : position);
-        if (pike->found) matched = sz_true_k, last_step = step;
+        if (pike->found) matched = sz_true_k, last_step = step, pike->trailing = byte ? image.length - byte : 0;
         if (!alive || (position == bound && byte == 0)) break;
         before = after;
         if (++byte != image.length) continue;
@@ -5298,6 +5315,87 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_walk_pike_(sz_regex_engine_t const *engine
     }
     if (!matched || (offset && last_step == 0)) return sz_false_k;
     *end = pike->end, *pattern = pike->pattern;
+    return sz_true_k;
+}
+
+/** The match a search takes from @p offset folded bytes into the unit at @p start, for an uncased
+ *  engine or one without forward rows, kept out of line as every verb of every tier reaches it. */
+STRINGZILLA_OUTLINED sz_bool_t sz_regex_match_from_(sz_regex_engine_t const *engine, sz_cptr_t haystack,
+                                                    sz_size_t length, sz_regex_walk_t *walk, sz_size_t start,
+                                                    sz_size_t offset, sz_size_t *end, sz_u32_t *pattern,
+                                                    sz_size_t *trailing) {
+    if (engine->forward_rows)
+        return sz_regex_walk_end_folded_(engine, haystack, length, start, offset, walk, end, pattern, trailing);
+    if (!sz_regex_walk_pike_(engine, &walk->pike, haystack, length, start, offset, engine->nfa_start, length,
+                             walk->looks, end, pattern))
+        return sz_false_k;
+    *trailing = walk->pike.trailing;
+    return sz_true_k;
+}
+
+/**
+ *  @brief The match @p pattern alone takes from @p offset folded bytes into the letter at @p start,
+ *      whatever the other patterns of an uncased engine match there.
+ *
+ *  The search tells it, unless an earlier pattern wins there or matches empty inside the letter,
+ *  and only then does a PikeVM walk @p pattern by itself.
+ */
+STRINGZILLA_OUTLINED sz_bool_t sz_regex_match_alone_(sz_regex_engine_t const *engine, sz_cptr_t haystack,
+                                                     sz_size_t length, sz_regex_walk_t *walk, sz_size_t start,
+                                                     sz_size_t offset, sz_u32_t pattern, sz_size_t *end,
+                                                     sz_size_t *trailing) {
+    sz_u32_t found = 0;
+    sz_bool_t const matched = sz_regex_match_from_(engine, haystack, length, walk, start, offset, end, &found,
+                                                   trailing);
+    sz_bool_t const hidden = (sz_bool_t)(pattern != 0 && (matched ? found < pattern : offset != 0));
+    if (!hidden) return (sz_bool_t)(matched && found == pattern);
+    if (!sz_regex_walk_pike_(engine, &walk->pike, haystack, length, start, offset, engine->patterns_starts[pattern],
+                             length, walk->looks, end, &found))
+        return sz_false_k;
+    *trailing = walk->pike.trailing;
+    return sz_true_k;
+}
+
+/**
+ *  @brief Moves the start of a match to the latest place where the same pattern matches the same
+ *      folded text ending in the same letter, where @p trailing folded bytes follow the match.
+ *
+ *  Only the folds opening with one ASCII letter twice, like the "ss" of 'ß', let a match slide, by
+ *  that one byte, and only where all of its text is that letter.
+ */
+STRINGZILLA_OUTLINED void sz_regex_tighten_(sz_regex_engine_t const *engine, sz_cptr_t haystack, sz_size_t length,
+                                            sz_regex_walk_t *walk, sz_size_t *start, sz_size_t *offset, sz_size_t end,
+                                            sz_u32_t pattern, sz_size_t trailing) {
+    sz_regex_image_t image;
+    sz_size_t letter = sz_regex_image_before_(haystack, end, &image), later = end, later_end, later_trailing;
+    sz_u8_t const repeated = image.bytes[0];
+    if (trailing + 1 != image.length || image.bytes[1] != repeated) return;
+    while (letter != *start) {
+        later = letter, letter = sz_regex_image_before_(haystack, later, &image);
+        for (sz_size_t byte = 0; byte != image.length; ++byte)
+            if (image.bytes[byte] != repeated) return;
+    }
+    // The start moves on to the next letter only from the last folded byte of its own.
+    if (*offset + 1 != image.length) return;
+    if (sz_regex_match_alone_(engine, haystack, length, walk, later, 0, pattern, &later_end, &later_trailing) &&
+        later_end == end && later_trailing + 1 == trailing)
+        *start = later, *offset = 0;
+}
+
+/** Whether a match with @p trailing folded bytes of its last letter past it lies in that letter
+ *  alone, from its start on, and the same pattern goes on matching through the rest of it. */
+STRINGZILLA_OUTLINED sz_bool_t sz_regex_covers_letter_(sz_regex_engine_t const *engine, sz_cptr_t haystack,
+                                                       sz_size_t length, sz_regex_walk_t *walk, sz_size_t start,
+                                                       sz_size_t end, sz_u32_t pattern, sz_size_t trailing) {
+    sz_regex_image_t image;
+    if (sz_regex_image_after_(haystack, length, start, &image) != end) return sz_false_k;
+    while (trailing) {
+        sz_size_t next_end;
+        if (!sz_regex_match_alone_(engine, haystack, length, walk, start, image.length - trailing, pattern, &next_end,
+                                   &trailing) ||
+            next_end != end)
+            return sz_false_k;
+    }
     return sz_true_k;
 }
 
@@ -5524,18 +5622,21 @@ STRINGZILLA_OUTLINED void sz_regex_looks_serial_(sz_regex_engine_t const *engine
 
 /**
  *  @brief Finds the leftmost-first match starting at or past @p from, as @c regex-automata does.
+ *  @param[in] exact Whether to pass matches covering a part of a letter, as rewriting does, unless
+ *      @ref sz_regex_covers_letter_ holds.
  *  @param[out] offset Folded bytes into its first unit the match starts at, zero unless uncased.
  *
  *  Windows are marked a batch at a time, from the window the cursor first reaches. An empty
  *  match before a UTF-8 continuation byte is dropped and the search resumes one byte further;
  *  only an empty match can start there, as no class matches it. An uncased start may lie between
  *  the runes one codepoint folds to, so each of them is tried in turn, and an empty match there
- *  is dropped too.
+ *  is dropped too. What matches is settled on the folded text first, and only then does
+ *  @ref sz_regex_tighten_ move the start.
  */
 STRINGZILLA_INLINE sz_bool_t sz_regex_search_serial_(sz_regex_engine_t const *engine, sz_cptr_t haystack,
                                                      sz_size_t length, sz_regex_walk_t *walk, sz_size_t from,
-                                                     sz_size_t *start, sz_size_t *end, sz_u32_t *pattern,
-                                                     sz_size_t *offset) {
+                                                     sz_bool_t exact, sz_size_t *start, sz_size_t *end,
+                                                     sz_u32_t *pattern, sz_size_t *offset) {
     sz_u8_t const *const bytes = (sz_u8_t const *)haystack;
     for (;;) {
         sz_size_t candidate = STRINGZILLA_SIZE_MAX;
@@ -5567,20 +5668,23 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_search_serial_(sz_regex_engine_t const *en
         image.runes_count = 1, image.rune_starts[0] = 0;
         if (engine->case_sensitivity != sz_cased_k && candidate != length)
             sz_regex_image_after_(haystack, length, candidate, &image);
-        for (sz_size_t rune = 0; rune != image.runes_count; ++rune) {
+        for (sz_size_t rune = 0; rune != (exact ? 1 : image.runes_count); ++rune) {
+            sz_size_t trailing = 0;
             sz_bool_t const found =
-                !engine->forward_rows
-                    ? sz_regex_walk_pike_(engine, &walk->pike, haystack, length, candidate, image.rune_starts[rune],
-                                          engine->nfa_start, length, walk->looks, end, pattern)
-                : engine->case_sensitivity != sz_cased_k
-                    ? sz_regex_walk_end_folded_(engine, haystack, length, candidate, image.rune_starts[rune], walk, end,
-                                                pattern)
+                !engine->forward_rows || engine->case_sensitivity != sz_cased_k
+                    ? sz_regex_match_from_(engine, haystack, length, walk, candidate, image.rune_starts[rune], end,
+                                           pattern, &trailing)
                 : walk->looks
                     ? sz_regex_walk_end_serial_(engine, bytes, length, candidate, walk->looks, walk, end, pattern)
                     : sz_regex_walk_end_serial_(engine, bytes, length, candidate, STRINGZILLA_NULL, walk, end, pattern);
             if (!found || (*end == candidate && candidate < length && sz_utf8_is_continuation_(bytes[candidate])))
                 continue;
+            if (exact && trailing &&
+                !sz_regex_covers_letter_(engine, haystack, length, walk, candidate, *end, *pattern, trailing))
+                continue;
             *start = candidate, *offset = image.rune_starts[rune];
+            if (!exact && trailing)
+                sz_regex_tighten_(engine, haystack, length, walk, start, offset, *end, *pattern, trailing);
             return sz_true_k;
         }
         from = candidate + 1;
@@ -5595,10 +5699,10 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_search_serial_(sz_regex_engine_t const *en
  *  search one byte further, so matches share no bytes and none repeats.
  */
 STRINGZILLA_INLINE sz_bool_t sz_regex_next_(sz_regex_engine_t const *engine, sz_cptr_t haystack, sz_size_t length,
-                                            sz_regex_walk_t *walk, sz_size_t cursor, sz_size_t found, sz_size_t *start,
-                                            sz_size_t *end, sz_u32_t *pattern, sz_size_t *offset) {
+                                            sz_regex_walk_t *walk, sz_size_t cursor, sz_size_t found, sz_bool_t exact,
+                                            sz_size_t *start, sz_size_t *end, sz_u32_t *pattern, sz_size_t *offset) {
     for (sz_size_t from = cursor;; from = cursor + 1) {
-        if (!sz_regex_search_serial_(engine, haystack, length, walk, from, start, end, pattern, offset))
+        if (!sz_regex_search_serial_(engine, haystack, length, walk, from, exact, start, end, pattern, offset))
             return sz_false_k;
         if (!found || *start != *end || *end != cursor) return sz_true_k;
     }
@@ -5617,7 +5721,7 @@ STRINGZILLA_INLINE sz_size_t sz_regex_walk_serial_(sz_regex_engine_t const *engi
                                                    sz_size_t *matches_count) {
     sz_size_t cursor = 0, found = 0, start, end, offset;
     sz_u32_t pattern;
-    while (sz_regex_next_(engine, haystack, length, walk, cursor, found, &start, &end, &pattern, &offset)) {
+    while (sz_regex_next_(engine, haystack, length, walk, cursor, found, sz_false_k, &start, &end, &pattern, &offset)) {
         if (matches && *matches_count < matches_capacity) {
             sz_match_t *const match = matches + *matches_count;
             match->haystack_index = haystack_index, match->needle_index = pattern;
@@ -5655,8 +5759,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_contains_with_(
                                find_prefixes, fill_looks, 0, &walk);
         if ((haystack_index & 7) == 0) contained[haystack_index >> 3] = 0;
         if (sz_regex_next_(engine, views[haystack_index % sz_strings_block_views_k].start,
-                           views[haystack_index % sz_strings_block_views_k].length, &walk, 0, 0, &start, &end, &pattern,
-                           &offset))
+                           views[haystack_index % sz_strings_block_views_k].length, &walk, 0, 0, sz_false_k, &start,
+                           &end, &pattern, &offset))
             contained[haystack_index >> 3] |= (sz_u1x8_t)(1u << (haystack_index & 7));
     }
     return sz_success_k;
@@ -5843,7 +5947,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_replace_with_(
         sz_regex_walk_scratch_(engine, workspace, haystack, length, rfind_live, find_escape, find_prefixes, fill_looks,
                                slots_count, &walk);
         offsets[haystack_index] = written;
-        while (sz_regex_next_(engine, haystack, length, &walk, cursor, found, &start, &end, &pattern, &offset)) {
+        while (sz_regex_next_(engine, haystack, length, &walk, cursor, found, sz_true_k, &start, &end, &pattern,
+                              &offset)) {
             sz_size_t const index = pattern;
             sz_string_view_t replacement;
             sz_regex_append_(target, target_capacity, written, haystack + cursor, start - cursor);
@@ -5897,8 +6002,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_extract_with_(
         sz_regex_walk_scratch_(engine, workspace, haystack, length, rfind_live, find_escape, find_prefixes, fill_looks,
                                2 * groups_count + 2, &walk);
         groups_offsets[haystack_index] = rows_count;
-        while (!matched &&
-               sz_regex_next_(engine, haystack, length, &walk, cursor, found, &start, &end, &pattern, &offset))
+        while (!matched && sz_regex_next_(engine, haystack, length, &walk, cursor, found, sz_false_k, &start, &end,
+                                          &pattern, &offset))
             matched = (sz_bool_t)(pattern == pattern_index), cursor = end, ++found;
         if (!matched) continue;
         if (groups_count)

@@ -871,7 +871,7 @@ fn bm25_scores<'scope>(&'scope self,
 No verb writes the engine, so it is `Send` and `Sync`, and every verb takes `&self` and a `workspace` of at least the `device.smallest_bytes` of `workspace` for its haystacks, which one size serves for every verb.
 Threads and streams may walk one engine at once, each with a workspace of its own.
 
-`CaseSensitivity::Cased` matches bytes exactly and accepts arbitrary needles, while `CaseSensitivity::Uncased` folds both sides under full Unicode case folding and requires valid UTF-8.
+`CaseSensitivity::Cased` matches bytes exactly and accepts arbitrary needles, while `CaseSensitivity::Uncased` folds both sides under full Unicode case folding, and a malformed byte matches only itself.
 Folding is not a byte-length-preserving operation, so a 1-byte needle can match a 3-byte span — the Kelvin sign `U+212A` folds to `k` — which is why every `Match` carries its own `byte_length` rather than borrowing the needle's.
 
 `SubstringsOverlapPolicy` decides what a walk reports, and it sizes the workspace, so it is fixed at construction and one engine runs exactly one of the three:
