@@ -3708,6 +3708,11 @@ inline void check_subdocuments_device_unit_(auto const &backend) {
     // fastest workspace must all admit to the cooperative walk, or the one left out overflows.
     std::string const past_stack = std::string(32770, '[') + "1" + std::string(32770, ']');
     check_subdocuments_against_serial_(backend, std::vector<std::string>(8, past_stack), {"$..[-1]"});
+    // Short documents past their share of the batch, each rounding up a chunk, which the fastest
+    // workspace must also hold, or the last document, deeper than any stack seats, overflows.
+    std::vector<std::string> past_share(23, std::string(256, ' ') + "1");
+    past_share.push_back(std::string(65536, '[') + "1" + std::string(65536, ']'));
+    check_subdocuments_against_serial_(backend, past_share, {"$[-1]"});
     std::string deep_markup;
     for (std::size_t level = 0; level != 40; ++level) deep_markup += "<a id=\"" + std::to_string(level) + "\">t";
     for (std::size_t level = 0; level != 40; ++level) deep_markup += "</a>";

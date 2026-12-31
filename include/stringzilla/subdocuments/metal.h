@@ -389,12 +389,16 @@ STRINGZILLA_INLINE sz_subdocuments_plan_metal_t sz_subdocuments_plan_metal_(sz_s
         frame_bytes);
     plan.region = sz_size_saturating_mul(
         sz_size_divide_round_up(sz_size_saturating_add(plan.stacks, plan.stacks_bytes), 64), 64);
-    // Frame- and length-routed documents both pass this floor, each rounding up one more chunk.
+    // Each listed document rounds up one more chunk, and passes this floor or its batch share.
     sz_size_t const listed_floor = sz_subdocuments_deep_frames_metal_k - sz_subdocuments_spare_frames_(engine);
+    sz_size_t const shares = documents_bytes > sz_subdocuments_large_bytes_metal_k
+                                 ? walkers / sz_subdocuments_large_walkers_metal_k
+                                 : 0;
+    sz_size_t const listed = sz_min_of_two(count, sz_max_of_two(documents_bytes / listed_floor, shares));
     plan.chunks = cooperative && documents_bytes > listed_floor
-                      ? sz_min_of_two(sz_size_divide_round_up(documents_bytes, sz_subdocuments_chunk_bytes_metal_k) +
-                                          documents_bytes / listed_floor,
-                                      (sz_size_t)sz_subdocuments_large_chunks_metal_k)
+                      ? sz_min_of_two(
+                            sz_size_divide_round_up(documents_bytes, sz_subdocuments_chunk_bytes_metal_k) + listed,
+                            (sz_size_t)sz_subdocuments_large_chunks_metal_k)
                       : 0;
     plan.large_threads = sz_min_of_two(resident_threads,
                                        sz_size_divide_round_up(plan.chunks * sz_subdocuments_chunk_bytes_metal_k / 2,
