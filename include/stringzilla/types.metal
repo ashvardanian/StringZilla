@@ -216,3 +216,11 @@ inline uint sz_utf8_decode_rune_metal_(device uchar const *text, ulong length, u
         rune = (lead & 0x07) << 18 | (second & 0x3F) << 12 | (text[offset + 2] & 0x3F) << 6 | (text[offset + 3] & 0x3F);
     return needed;
 }
+
+/** The first place at or after @p position a serial walk over UTF-8 steps on, which is where both
+ *  neighbours of a cut agree to split, as @c sz_chain_utf8_cut_simt_ finds it. */
+inline ulong sz_chain_utf8_cut_metal_(device uchar const *text, ulong length, ulong position) {
+    for (uint step = 0; step != 3 && position && position < length && (text[position] & 0xC0u) == 0x80u; ++step)
+        ++position;
+    return position;
+}

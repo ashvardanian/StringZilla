@@ -171,6 +171,28 @@ inline uint sz_utf8_normalize_compose_pair_metal_(uint a, uint b) {
     return 0;
 }
 
+/** @c sz_utf8_decode_rune_metal_ with one way out, at its end. Around the shared one, which returns
+ *  early, this kernel lost bytes under Metal's shader validation. */
+inline uint sz_utf8_normalize_decode_metal_(device uchar const *text, ulong length, ulong offset, thread uint &rune) {
+    ulong const left = offset < length ? length - offset : 0;
+    uint const lead = left ? text[offset] : 0xFF;
+    uint const needed = lead < 0x80 ? 1 : lead < 0xC2 || lead > 0xF4 ? 0 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+    bool const whole = needed != 0 && needed <= left;
+    uint const second = whole && needed > 1 ? text[offset + 1] : 0x80;
+    uint const third = whole && needed > 2 ? text[offset + 2] : 0x80;
+    uint const fourth = whole && needed > 3 ? text[offset + 3] : 0x80;
+    bool const formed = whole && (second & 0xC0) == 0x80 && (third & 0xC0) == 0x80 && (fourth & 0xC0) == 0x80 &&
+                        !(lead == 0xE0 && second < 0xA0) && !(lead == 0xED && second >= 0xA0) &&
+                        !(lead == 0xF0 && second < 0x90) && !(lead == 0xF4 && second >= 0x90);
+    uint const value = needed == 1   ? lead
+                       : needed == 2 ? (lead & 0x1F) << 6 | (second & 0x3F)
+                       : needed == 3
+                           ? (lead & 0x0F) << 12 | (second & 0x3F) << 6 | (third & 0x3F)
+                           : (lead & 0x07) << 18 | (second & 0x3F) << 12 | (third & 0x3F) << 6 | (fourth & 0x3F);
+    rune = formed ? value : rune;
+    return formed ? needed : 0;
+}
+
 inline ulong sz_utf8_normalize_emit_metal_(device uchar *target, ulong written, uint rune) {
     if (target) return (ulong)sz_utf8_normalize_encode_metal_(rune, target + written);
     return 1 + (rune > 0x7F) + (rune > 0x7FF) + (rune > 0xFFFF);
@@ -192,13 +214,10 @@ inline ulong sz_utf8_normalize_flush_metal_(thread uint *runes, thread uchar *ca
             bool const adjacent = last_canonical_combining_class < (int)canonical_combining_class ||
                                   last_canonical_combining_class == 0;
             uint const composed = adjacent ? sz_utf8_normalize_compose_pair_metal_(starter, codepoint) : 0;
-            if (composed) {
-                starter = composed, runes[0] = composed;
-                continue;
-            }
-            last_canonical_combining_class = canonical_combining_class;
-            runes[produced] = codepoint, canonical_combining_classes[produced] = canonical_combining_class;
-            ++produced;
+            if (composed) starter = composed, runes[0] = composed;
+            else
+                last_canonical_combining_class = canonical_combining_class, runes[produced] = codepoint,
+                canonical_combining_classes[produced] = canonical_combining_class, ++produced;
         }
         count = produced;
     }
@@ -217,36 +236,32 @@ inline ulong sz_utf8_normalize_run_metal_(device uchar const *source, ulong leng
     bool follows_malformed = false;
     while (position < end) {
         uint rune;
-        uint const rune_length = sz_utf8_decode_rune_metal_(position, (ulong)(end - position), 0, rune);
+        uint const rune_length = sz_utf8_normalize_decode_metal_(position, (ulong)(end - position), 0, rune);
         if (rune_length == 0) {
             // A malformed byte is an opaque barrier, emitted verbatim between the segments.
             written += sz_utf8_normalize_flush_metal_(segment, segment_classes, segment_length, form, target, written);
             segment_length = 0;
             if (target) target[written] = *position;
-            ++written, ++position, follows_malformed = true;
-            continue;
+            ++written, ++position;
         }
         position += rune_length;
-        parts = sz_utf8_normalize_decompose_rune_metal_(rune, form, decomposed, decomposed_classes);
-        if (parts == 0 && follows_malformed)
+        parts = rune_length ? sz_utf8_normalize_decompose_rune_metal_(rune, form, decomposed, decomposed_classes) : 0;
+        if (parts == 0 && rune_length && follows_malformed)
             parts = sz_utf8_normalize_decompose_rune_metal_(rune, sz_normal_form_nfd_k, decomposed, decomposed_classes);
-        follows_malformed = false;
+        follows_malformed = rune_length == 0;
         for (part = 0; part != parts; ++part) {
             uint const merged = compose && decomposed_classes[part] == 0 && segment_length == 1 &&
                                         segment_classes[0] == 0
                                     ? sz_utf8_normalize_compose_pair_metal_(segment[0], decomposed[part])
                                     : 0;
-            if (merged) {
-                segment[0] = merged;
-                continue;
-            }
-            if (decomposed_classes[part] == 0 || segment_length >= sz_utf8_normalize_seg_cap_k) {
+            if (merged) segment_length = 0;
+            else if (decomposed_classes[part] == 0 || segment_length >= sz_utf8_normalize_seg_cap_k) {
                 written += sz_utf8_normalize_flush_metal_(segment, segment_classes, segment_length, form, target,
                                                           written);
                 segment_length = 0;
             }
-            segment[segment_length] = decomposed[part], segment_classes[segment_length] = decomposed_classes[part];
-            ++segment_length;
+            segment[segment_length] = merged ? merged : decomposed[part];
+            segment_classes[segment_length] = decomposed_classes[part], ++segment_length;
         }
     }
     written += sz_utf8_normalize_flush_metal_(segment, segment_classes, segment_length, form, target, written);
@@ -256,7 +271,7 @@ inline ulong sz_utf8_normalize_run_metal_(device uchar const *source, ulong leng
 inline ulong sz_utf8_normalize_step_metal_(device uchar const *text, ulong length, ulong position, uint form,
                                            thread bool *boundary) {
     uint rune;
-    uint const rune_length = sz_utf8_decode_rune_metal_(text, length, position, rune);
+    uint const rune_length = sz_utf8_normalize_decode_metal_(text, length, position, rune);
     if (rune_length == 0) {
         *boundary = true;
         return 1;
@@ -265,17 +280,14 @@ inline ulong sz_utf8_normalize_step_metal_(device uchar const *text, ulong lengt
     return rune_length;
 }
 
-inline ulong sz_utf8_normalize_cut_metal_(device uchar const *text, ulong length, ulong position, ulong limit,
-                                          uint form) {
-    if (!position) return 0;
-    for (uint step = 0; step != 3 && position < length && (text[position] & 0xC0u) == 0x80u; ++step) ++position;
-    while (position < limit) {
-        bool boundary;
+inline ulong sz_utf8_normalize_cut_metal_(device uchar const *text, ulong length, ulong position, uint form) {
+    bool boundary = false;
+    position = sz_chain_utf8_cut_metal_(text, length, position);
+    while (position != 0 && position < length && !boundary) {
         ulong const step = sz_utf8_normalize_step_metal_(text, length, position, form, &boundary);
-        if (boundary) return position;
-        position += step;
+        position += boundary ? 0 : step;
     }
-    return limit;
+    return position;
 }
 
 inline ulong sz_utf8_normalize_span_metal_(device uchar const *text, ulong length, ulong begin, ulong end, uint form,
@@ -283,30 +295,20 @@ inline ulong sz_utf8_normalize_span_metal_(device uchar const *text, ulong lengt
     ulong written = 0, clean_from = begin, segment = begin, position = begin, tail, index;
     bool boundary;
     while (position < end) {
-        uint rune;
-        uint const rune_length = sz_utf8_decode_rune_metal_(text, length, position, rune);
-        sz_utf8_normalize_props_t properties;
-        if (rune_length == 0) {
-            segment = position++;
-            continue;
+        tail = position + sz_utf8_normalize_step_metal_(text, length, position, form, &boundary);
+        if (boundary) segment = position;
+        else {
+            while (tail < end && !boundary) {
+                ulong const step = sz_utf8_normalize_step_metal_(text, length, tail, form, &boundary);
+                tail += boundary ? 0 : step;
+            }
+            for (index = clean_from; target && index != segment; ++index)
+                target[written + index - clean_from] = text[index];
+            written += segment - clean_from;
+            written += sz_utf8_normalize_run_metal_(text + segment, tail - segment, form, target, written);
+            clean_from = segment = tail;
         }
-        properties = sz_utf8_normalize_lookup_metal_(rune);
-        if (!sz_utf8_normalize_dirty_metal_(rune, properties, form)) {
-            segment = position;
-            position += rune_length;
-            continue;
-        }
-        tail = position + rune_length;
-        while (tail < end) {
-            ulong const step = sz_utf8_normalize_step_metal_(text, length, tail, form, &boundary);
-            if (boundary) break;
-            tail += step;
-        }
-        if (target)
-            for (index = clean_from; index != segment; ++index) target[written + index - clean_from] = text[index];
-        written += segment - clean_from;
-        written += sz_utf8_normalize_run_metal_(text + segment, tail - segment, form, target, written);
-        clean_from = segment = position = tail;
+        position = tail;
     }
     if (target)
         for (index = clean_from; index != end; ++index) target[written + index - clean_from] = text[index];
@@ -325,9 +327,9 @@ kernel void sz_utf8_normalize_metal_kernel_(device uchar const *text [[buffer(0)
     ulong const length = arguments.length;
     ulong const quotient = length / threads, remainder = length % threads;
     ulong const begin = sz_utf8_normalize_cut_metal_(text, length, lane * quotient + min((ulong)lane, remainder),
-                                                     length, (uint)arguments.form);
+                                                     (uint)arguments.form);
     ulong const end = sz_utf8_normalize_cut_metal_(
-        text, length, (lane + 1) * quotient + min((ulong)(lane + 1), remainder), length, (uint)arguments.form);
+        text, length, (lane + 1) * quotient + min((ulong)(lane + 1), remainder), (uint)arguments.form);
     offsets[lane] = sz_utf8_normalize_span_metal_(text, length, begin, end, (uint)arguments.form, nullptr);
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (!lane) {
@@ -354,17 +356,10 @@ kernel void sz_utf8_normalize_count_metal_kernel_(device uchar const *text [[buf
                                                   uint group [[threadgroup_position_in_grid]],
                                                   uint lane [[thread_index_in_threadgroup]]) {
     threadgroup ulong totals[1];
-    ulong const index = ulong(group) * 32 + lane;
-    ulong begin = arguments.length, end = arguments.length, bytes = 0;
-    if (index < arguments.chunks) {
-        ulong const first = index * 64, limit = min(first + 64, arguments.length);
-        begin = sz_utf8_normalize_cut_metal_(text, arguments.length, first, limit, uint(arguments.form));
-        if (begin < limit) {
-            end = sz_utf8_normalize_cut_metal_(text, arguments.length, limit, arguments.length, uint(arguments.form));
-            bytes = sz_utf8_normalize_span_metal_(text, arguments.length, begin, end, uint(arguments.form), nullptr);
-        }
-        else begin = end;
-    }
+    ulong const index = ulong(group) * 32 + lane, length = arguments.length;
+    ulong const begin = sz_utf8_normalize_cut_metal_(text, length, min(index * 64, length), uint(arguments.form));
+    ulong const end = sz_utf8_normalize_cut_metal_(text, length, min(index * 64 + 64, length), uint(arguments.form));
+    ulong const bytes = sz_utf8_normalize_span_metal_(text, length, begin, end, uint(arguments.form), nullptr);
     ulong total;
     ulong const offset = sz_block_scan_metal_(bytes, totals, total, lane, 32);
     if (index < arguments.chunks) spans[index] = {begin, end, offset};

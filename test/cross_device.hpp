@@ -4087,6 +4087,14 @@ inline void check_utf8_normalize_device_safety_(split_mix_generator_t &generator
     hangul += "\xE1\x84\x80\xE1\x85\xA1\xE1\x86\xA8";
     hangul.append(1024, 'y');
     compare(hangul.data(), hangul.size());
+    // Every form keeps 64 marks, which no kernel may split, and the stray byte after them at 16512.
+    std::string stray(16384, '.');
+    stray += repeat("\xCC\x96", 64) + '\x80';
+    for (sz_normal_form_t const form : normal_forms_) {
+        std::string output(sz_utf8_normalize_target_capacity(stray.size(), form), '\0');
+        output.resize(kernel_result<sz_size_t>(staged, stray.data(), stray.size(), form, output.data()));
+        if (output != stray) fail_backend_(backend.name, "a stray byte after a long run of marks is lost");
+    }
     std::string marks = "a";
     for (std::size_t index = 0; index != 70000; ++index) marks += index % 2 ? "\xCC\x80" : "\xCC\x95";
     marks += "\xFF";

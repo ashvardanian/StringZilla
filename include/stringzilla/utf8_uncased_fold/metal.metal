@@ -60,12 +60,6 @@ inline uint sz_utf8_fold_prev_metal_(device uchar const *start, device uchar con
     return 1;
 }
 
-inline ulong sz_utf8_fold_cut_metal_(device uchar const *text, ulong length, ulong position) {
-    for (uint step = 0; step != 3 && position && position < length && (text[position] & 0xC0u) == 0x80u; ++step)
-        ++position;
-    return position;
-}
-
 inline uint sz_utf8_uncased_fold_span_metal_(device uchar const *source, ulong length, ulong begin, ulong end,
                                              device uchar *target) {
     uint folded = 0;
@@ -101,8 +95,8 @@ kernel void sz_utf8_uncased_fold_metal_kernel_(device uchar const *source [[buff
                                                constant sz_utf8_uncased_fold_arguments_metal_t &args [[buffer(3)]],
                                                uint lane [[thread_index_in_threadgroup]]) {
     threadgroup uint totals[8];
-    ulong const begin = sz_utf8_fold_cut_metal_(source, args.length, min(ulong(lane) * args.span, args.length));
-    ulong const end = sz_utf8_fold_cut_metal_(source, args.length, min(ulong(lane + 1) * args.span, args.length));
+    ulong const begin = sz_chain_utf8_cut_metal_(source, args.length, min(ulong(lane) * args.span, args.length));
+    ulong const end = sz_chain_utf8_cut_metal_(source, args.length, min(ulong(lane + 1) * args.span, args.length));
     uint const measured = sz_utf8_uncased_fold_span_metal_(source, args.length, begin, end, nullptr);
     uint const preceding = sz_utf8_uncased_fold_prefix_metal_(measured, lane, totals);
     sz_utf8_uncased_fold_span_metal_(source, args.length, begin, end, target + preceding);
@@ -117,8 +111,8 @@ kernel void sz_utf8_uncased_fold_count_metal_kernel_(device uchar const *source 
                                                      uint lane [[thread_index_in_threadgroup]]) {
     threadgroup uint totals[8];
     ulong const index = ulong(group) * 256 + lane;
-    ulong const begin = sz_utf8_fold_cut_metal_(source, args.length, min(index * args.span, args.length));
-    ulong const end = sz_utf8_fold_cut_metal_(source, args.length, min((index + 1) * args.span, args.length));
+    ulong const begin = sz_chain_utf8_cut_metal_(source, args.length, min(index * args.span, args.length));
+    ulong const end = sz_chain_utf8_cut_metal_(source, args.length, min((index + 1) * args.span, args.length));
     uint const measured = sz_utf8_uncased_fold_span_metal_(source, args.length, begin, end, nullptr);
     uint const preceding = sz_utf8_uncased_fold_prefix_metal_(measured, lane, totals);
     device uint *offsets = (device uint *)(scratch + args.groups);
@@ -150,8 +144,8 @@ kernel void sz_utf8_uncased_fold_write_metal_kernel_(
     device ulong const *scratch [[buffer(3)]], constant sz_utf8_uncased_fold_arguments_metal_t &args [[buffer(4)]],
     uint group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]]) {
     ulong const index = ulong(group) * 256 + lane;
-    ulong const begin = sz_utf8_fold_cut_metal_(source, args.length, min(index * args.span, args.length));
-    ulong const end = sz_utf8_fold_cut_metal_(source, args.length, min((index + 1) * args.span, args.length));
+    ulong const begin = sz_chain_utf8_cut_metal_(source, args.length, min(index * args.span, args.length));
+    ulong const end = sz_chain_utf8_cut_metal_(source, args.length, min((index + 1) * args.span, args.length));
     device uint const *offsets = (device uint const *)(scratch + args.groups);
     sz_utf8_uncased_fold_span_metal_(source, args.length, begin, end, target + scratch[group] + offsets[index]);
 }
