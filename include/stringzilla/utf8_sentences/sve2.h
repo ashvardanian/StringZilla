@@ -187,7 +187,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_sve2_( //
     sz_u8_t const *text_u8 = (sz_u8_t const *)text;
     sz_size_t const vector_bytes = svcntb();
     sz_size_t const chunk_bytes = vector_bytes < 64 ? vector_bytes : 64;
-    sz_size_t const window_capacity = (64 / chunk_bytes) * chunk_bytes;
+    sz_size_t const window_capacity = 64;
 
     sz_size_t sentence_start = 0;
     sz_size_t position = 0;

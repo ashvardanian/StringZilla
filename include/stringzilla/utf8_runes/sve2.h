@@ -224,6 +224,17 @@ STRINGZILLA_INLINE svuint32_t sz_utf8_rune_quarter_words_sve2_(svuint16_t half_l
     return high_quarter ? svunpkhi_u32(half_u16x) : svunpklo_u32(half_u16x);
 }
 
+/** Widens the first @p count of a vector of 16-bit runes, given in two halves, into @p runes. The
+ *  stores count in vectors from @p runes, so none forms a pointer past the last one. */
+STRINGZILLA_INLINE void sz_utf8_rune_store_quarters_sve2_(sz_rune_t *runes, sz_size_t count, svuint16_t half_lo_u16x,
+                                                          svuint16_t half_hi_u16x) {
+    sz_u64_t const lanes = svcntw(), end = count;
+    svst1_vnum_u32(svwhilelt_b32_u64(0, end), runes, 0, svunpklo_u32(half_lo_u16x));
+    svst1_vnum_u32(svwhilelt_b32_u64(lanes, end), runes, 1, svunpkhi_u32(half_lo_u16x));
+    svst1_vnum_u32(svwhilelt_b32_u64(2 * lanes, end), runes, 2, svunpklo_u32(half_hi_u16x));
+    svst1_vnum_u32(svwhilelt_b32_u64(3 * lanes, end), runes, 3, svunpkhi_u32(half_hi_u16x));
+}
+
 /**
  *  @brief Emit the classified starts of one chunk as sequential UTF-32 runes, one 32-bit quarter at
  *      a time - the rune-valued SVE2 twin of @ref sz_utf8_rune_drain_icelake_.
@@ -388,7 +399,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_decode_once_sve2_( //
     sz_u8_t const *text_u8 = (sz_u8_t const *)text;
     sz_size_t const vector_bytes = svcntb();
     sz_size_t const chunk_bytes = vector_bytes < 64 ? vector_bytes : 64; // u8 lane-index domain cap
-    sz_size_t const window_capacity = (64 / chunk_bytes) * chunk_bytes;  // one 64-byte window, or one giant chunk
+    sz_size_t const window_capacity = 64;
     sz_size_t const window = window_capacity < length ? window_capacity : length;
     svbool_t const all_b8x = svptrue_b8();
     svuint8_t const lane_iota_u8x = svindex_u8(0, 1);
@@ -407,56 +418,49 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_decode_once_sve2_( //
         // prose - one `svld3_u8` structure load deinterleaves a whole vector of (lead, cont1, cont2) triples, so a
         // handful of range checks validates `svcntb()` runes at once and the codepoints assemble and store with no
         // compaction. Any irregularity falls through to the chunked engine below at the same cursor.
-        if ((text_u8[chunk_base] & 0xF0) == 0xE0) {
+        if ((text_u8[chunk_base] & 0xF0) == 0xE0 && length - chunk_base >= 3) {
             sz_size_t tile_runes = (length - chunk_base) / 3; // tiles use no lane offsets, so the window cap waives
             sz_size_t const tile_room = runes_capacity - produced_total;
             if (tile_runes > vector_bytes) tile_runes = vector_bytes;
             if (tile_runes > tile_room) tile_runes = tile_room;
-            if (tile_runes) {
-                svbool_t const rune_b8x = svwhilelt_b8_u64(0, (sz_u64_t)tile_runes);
-                svuint8x3_t const triple_u8x3 = svld3_u8(rune_b8x, text_u8 + chunk_base);
-                svuint8_t const b0_u8x = svget3_u8(triple_u8x3, 0);
-                svuint8_t const b1_u8x = svget3_u8(triple_u8x3, 1);
-                svuint8_t const b2_u8x = svget3_u8(triple_u8x3, 2);
-                svbool_t const shape_b8x = svand_b_z(
-                    rune_b8x, svcmpeq_n_u8(rune_b8x, svand_n_u8_x(rune_b8x, b0_u8x, 0xF0), 0xE0),
-                    svand_b_z(rune_b8x, svcmpeq_n_u8(rune_b8x, svand_n_u8_x(rune_b8x, b1_u8x, 0xC0), 0x80),
-                              svcmpeq_n_u8(rune_b8x, svand_n_u8_x(rune_b8x, b2_u8x, 0xC0), 0x80)));
-                svbool_t const bounds_bad_b8x = svorr_b_z(
-                    rune_b8x,
-                    svand_b_z(rune_b8x, svcmpeq_n_u8(rune_b8x, b0_u8x, 0xE0), svcmplt_n_u8(rune_b8x, b1_u8x, 0xA0)),
-                    svand_b_z(rune_b8x, svcmpeq_n_u8(rune_b8x, b0_u8x, 0xED), svcmpge_n_u8(rune_b8x, b1_u8x, 0xA0)));
-                // Emit the clean 3-byte prefix when it covers the whole attempt (a window- or capacity-clamped
-                // tile) or is long enough to out-run the chunked engine; a short prefix cut by an irregular byte
-                // means separator-dense text (Hangul, Devanagari), which the chunked ASCII+3-byte lane below
-                // digests together with its separators.
-                svbool_t const bad_b8x = svorr_b_z(rune_b8x, svbic_b_z(rune_b8x, rune_b8x, shape_b8x), bounds_bad_b8x);
-                sz_size_t const clean_runes = svcntp_b8(rune_b8x, svbrkb_b_z(rune_b8x, bad_b8x));
-                int const tile_pays = clean_runes == tile_runes || clean_runes >= (vector_bytes >> 2);
-                tile_runes = clean_runes;
-                if (tile_runes && tile_pays) {
-                    svbool_t const all_pair_b8x = svptrue_b8();
-                    svuint8_t const cp_lo_u8x = svorr_u8_x(
-                        all_pair_b8x, svand_n_u8_x(all_pair_b8x, svlsl_n_u8_x(all_pair_b8x, b1_u8x, 6), 0xC0),
-                        svand_n_u8_x(all_pair_b8x, b2_u8x, 0x3F));
-                    svuint8_t const cp_hi_u8x = svorr_u8_x(
-                        all_pair_b8x, svlsl_n_u8_x(all_pair_b8x, svand_n_u8_x(all_pair_b8x, b0_u8x, 0x0F), 4),
-                        svand_n_u8_x(all_pair_b8x, svlsr_n_u8_x(all_pair_b8x, b1_u8x, 2), 0x0F));
-                    svuint16_t const first_half_u16x = svreinterpret_u16_u8(svzip1_u8(cp_lo_u8x, cp_hi_u8x));
-                    svuint16_t const second_half_u16x = svreinterpret_u16_u8(svzip2_u8(cp_lo_u8x, cp_hi_u8x));
-                    for (sz_size_t emitted = 0; emitted < tile_runes; emitted += quarter_lanes) {
-                        int const quarter = (int)(emitted / quarter_lanes);
-                        svuint32_t const words_u32x = sz_utf8_rune_quarter_words_sve2_(
-                            first_half_u16x, second_half_u16x, quarter & 2, quarter & 1);
-                        svbool_t const store_b32x = svwhilelt_b32_u64(0, (sz_u64_t)(tile_runes - emitted));
-                        svst1_u32(store_b32x, runes + produced_total + emitted, words_u32x);
-                    }
-                    produced_total += tile_runes;
-                    consumed_total = chunk_base + tile_runes * 3;
-                    carry_step2_u8x = carry_step3_u8x = carry_step4_u8x = zeros_u8x;
-                    chunk_base += tile_runes * 3;
-                    continue;
-                }
+            svbool_t const rune_b8x = svwhilelt_b8_u64(0, (sz_u64_t)tile_runes);
+            svuint8x3_t const triple_u8x3 = svld3_u8(rune_b8x, text_u8 + chunk_base);
+            svuint8_t const b0_u8x = svget3_u8(triple_u8x3, 0);
+            svuint8_t const b1_u8x = svget3_u8(triple_u8x3, 1);
+            svuint8_t const b2_u8x = svget3_u8(triple_u8x3, 2);
+            svbool_t const shape_b8x = svand_b_z(
+                rune_b8x, svcmpeq_n_u8(rune_b8x, svand_n_u8_x(rune_b8x, b0_u8x, 0xF0), 0xE0),
+                svand_b_z(rune_b8x, svcmpeq_n_u8(rune_b8x, svand_n_u8_x(rune_b8x, b1_u8x, 0xC0), 0x80),
+                          svcmpeq_n_u8(rune_b8x, svand_n_u8_x(rune_b8x, b2_u8x, 0xC0), 0x80)));
+            svbool_t const bounds_bad_b8x = svorr_b_z(
+                rune_b8x,
+                svand_b_z(rune_b8x, svcmpeq_n_u8(rune_b8x, b0_u8x, 0xE0), svcmplt_n_u8(rune_b8x, b1_u8x, 0xA0)),
+                svand_b_z(rune_b8x, svcmpeq_n_u8(rune_b8x, b0_u8x, 0xED), svcmpge_n_u8(rune_b8x, b1_u8x, 0xA0)));
+            // Emit the clean 3-byte prefix when it covers the whole attempt (a window- or
+            // capacity-clamped tile) or is long enough to out-run the chunked engine; a short
+            // prefix cut by an irregular byte means separator-dense text (Hangul, Devanagari),
+            // which the chunked ASCII+3-byte lane below digests together with its separators.
+            svbool_t const bad_b8x = svorr_b_z(rune_b8x, svbic_b_z(rune_b8x, rune_b8x, shape_b8x), bounds_bad_b8x);
+            sz_size_t const clean_runes = svcntp_b8(rune_b8x, svbrkb_b_z(rune_b8x, bad_b8x));
+            int const tile_pays = clean_runes == tile_runes || clean_runes >= (vector_bytes >> 2);
+            tile_runes = clean_runes;
+            if (tile_runes && tile_pays) {
+                svbool_t const all_pair_b8x = svptrue_b8();
+                svuint8_t const cp_lo_u8x = svorr_u8_x(
+                    all_pair_b8x, svand_n_u8_x(all_pair_b8x, svlsl_n_u8_x(all_pair_b8x, b1_u8x, 6), 0xC0),
+                    svand_n_u8_x(all_pair_b8x, b2_u8x, 0x3F));
+                svuint8_t const cp_hi_u8x = svorr_u8_x(
+                    all_pair_b8x, svlsl_n_u8_x(all_pair_b8x, svand_n_u8_x(all_pair_b8x, b0_u8x, 0x0F), 4),
+                    svand_n_u8_x(all_pair_b8x, svlsr_n_u8_x(all_pair_b8x, b1_u8x, 2), 0x0F));
+                svuint16_t const first_half_u16x = svreinterpret_u16_u8(svzip1_u8(cp_lo_u8x, cp_hi_u8x));
+                svuint16_t const second_half_u16x = svreinterpret_u16_u8(svzip2_u8(cp_lo_u8x, cp_hi_u8x));
+                sz_utf8_rune_store_quarters_sve2_(runes + produced_total, tile_runes, first_half_u16x,
+                                                  second_half_u16x);
+                produced_total += tile_runes;
+                consumed_total = chunk_base + tile_runes * 3;
+                carry_step2_u8x = carry_step3_u8x = carry_step4_u8x = zeros_u8x;
+                chunk_base += tile_runes * 3;
+                continue;
             }
         }
 
@@ -484,14 +488,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_decode_once_sve2_( //
                 svst1_u32(all_b32x, runes + produced_total + 2 * quarter_lanes, svunpklo_u32(ascii_hi_u16x));
                 svst1_u32(all_b32x, runes + produced_total + 3 * quarter_lanes, svunpkhi_u32(ascii_hi_u16x));
             }
-            else
-                for (sz_size_t emitted = 0; emitted < ascii_span; emitted += quarter_lanes) {
-                    int const quarter = (int)(emitted / quarter_lanes);
-                    svuint32_t const words_u32x = sz_utf8_rune_quarter_words_sve2_(ascii_lo_u16x, ascii_hi_u16x,
-                                                                                   quarter & 2, quarter & 1);
-                    svbool_t const store_b32x = svwhilelt_b32_u64(0, (sz_u64_t)(ascii_span - emitted));
-                    svst1_u32(store_b32x, runes + produced_total + emitted, words_u32x);
-                }
+            else sz_utf8_rune_store_quarters_sve2_(runes + produced_total, ascii_span, ascii_lo_u16x, ascii_hi_u16x);
             produced_total += ascii_span;
             consumed_total = chunk_base + ascii_span;
             carry_step2_u8x = carry_step3_u8x = carry_step4_u8x = zeros_u8x;

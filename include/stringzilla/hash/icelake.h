@@ -17,7 +17,7 @@
 #include "stringzilla/hash/serial.h"   // `sz_hash_state_aligned_t`
 #include "stringzilla/hash/westmere.h" // `sz_hash_state_short_update_aligned_westmere_`
 #include "stringzilla/hash/skylake.h"  // `sz_hash_state_init_skylake_`
-#include "stringzilla/hash/goldmont.h" // `sz_sha256_state_update_goldmont_`
+#include "stringzilla/hash/goldmont.h" // `sz_sha256_state_digest_goldmont_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -748,7 +748,7 @@ STRINGZILLA_API sz_status_t sz_hash_multiseed_icelake(sz_cptr_t text, sz_size_t 
 }
 
 /*  A 16-lane group costs the same however few lanes it holds, and SHA-NI hashes a message in about
- *  an eighth of that, so fewer than 8 leftover messages go to it one by one. */
+ *  an eighth of that, so it takes fewer than 8 leftover messages. */
 
 STRINGZILLA_API sz_status_t sz_sha256_multistate_update_icelake(sz_sha256_state_t *states,
                                                                 sz_strings_view_t const *texts, sz_stream_t stream) {
@@ -763,9 +763,7 @@ STRINGZILLA_API sz_status_t sz_sha256_multistate_update_icelake(sz_sha256_state_
     sz_size_t const leftover_count = sz_strings_get_block_(texts, first_lane_index, views);
     // SHA-NI has no VEX form, and Clang leaves the wide registers dirty, which slows it 30 times
     _mm256_zeroupper();
-    for (sz_size_t position = 0; position != leftover_count; ++position)
-        sz_sha256_state_update_goldmont_(&states[first_lane_index + position], views[position].start,
-                                         views[position].length);
+    sz_sha256_multistate_update_lanes_goldmont_(&states[first_lane_index], views, leftover_count);
     return sz_success_k;
 }
 

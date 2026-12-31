@@ -208,6 +208,130 @@ STRINGZILLA_INLINE void sz_sha256_process_blocks_goldmont_(sz_u32_t hash[sz_at_l
     _mm_storeu_si128((__m128i *)&hash[4], state1_u32x4);
 }
 
+/** Runs four SHA-256 rounds of one message over the next four schedule words. */
+STRINGZILLA_INLINE void sz_sha256_quad_round_goldmont_(__m128i *abef_u32x4, __m128i *cdgh_u32x4, __m128i schedule_u32x4,
+                                                       __m128i constants_u32x4) {
+    __m128i const words_u32x4 = _mm_add_epi32(schedule_u32x4, constants_u32x4);
+    *cdgh_u32x4 = _mm_sha256rnds2_epu32(*cdgh_u32x4, *abef_u32x4, words_u32x4);
+    *abef_u32x4 = _mm_sha256rnds2_epu32(*abef_u32x4, *cdgh_u32x4, _mm_shuffle_epi32(words_u32x4, 0x0E));
+}
+
+/** Derives the next four message schedule words from the previous sixteen, oldest quarter first. */
+STRINGZILLA_INLINE __m128i sz_sha256_extend_goldmont_(__m128i oldest_words_u32x4, __m128i next_words_u32x4,
+                                                      __m128i ninth_words_u32x4, __m128i newest_words_u32x4) {
+    __m128i const partial_u32x4 = _mm_add_epi32(_mm_sha256msg1_epu32(oldest_words_u32x4, next_words_u32x4),
+                                                _mm_alignr_epi8(newest_words_u32x4, ninth_words_u32x4, 4));
+    return _mm_sha256msg2_epu32(partial_u32x4, newest_words_u32x4);
+}
+
+/** Loads a hash into the @c abef and @c cdgh order of the SHA instructions. */
+STRINGZILLA_INLINE void sz_sha256_hash_load_goldmont_(sz_u32_t const hash[sz_at_least_(8)], __m128i *abef_u32x4,
+                                                      __m128i *cdgh_u32x4) {
+    __m128i const cdab_u32x4 = _mm_shuffle_epi32(_mm_loadu_si128((__m128i const *)&hash[0]), 0xB1);
+    __m128i const efgh_u32x4 = _mm_shuffle_epi32(_mm_loadu_si128((__m128i const *)&hash[4]), 0x1B);
+    *abef_u32x4 = _mm_alignr_epi8(cdab_u32x4, efgh_u32x4, 8);
+    *cdgh_u32x4 = _mm_blend_epi16(efgh_u32x4, cdab_u32x4, 0xF0);
+}
+
+/** Stores a hash back from the @c abef and @c cdgh order of the SHA instructions. */
+STRINGZILLA_INLINE void sz_sha256_hash_store_goldmont_(__m128i abef_u32x4, __m128i cdgh_u32x4,
+                                                       sz_u32_t hash[sz_at_least_(8)]) {
+    __m128i const feba_u32x4 = _mm_shuffle_epi32(abef_u32x4, 0x1B);
+    __m128i const dchg_u32x4 = _mm_shuffle_epi32(cdgh_u32x4, 0xB1);
+    _mm_storeu_si128((__m128i *)&hash[0], _mm_blend_epi16(feba_u32x4, dchg_u32x4, 0xF0));
+    _mm_storeu_si128((__m128i *)&hash[4], _mm_alignr_epi8(dchg_u32x4, feba_u32x4, 8));
+}
+
+/**
+ *  @brief Processes as many 64-byte blocks of two independent messages.
+ *  @param[in,out] first_hash The hash of the first message, modified in place.
+ *  @param[in] first_blocks The first block of the first message.
+ *  @param[in,out] second_hash The hash of the second message, modified in place.
+ *  @param[in] second_blocks The first block of the second message.
+ *  @param[in] blocks_count Number of blocks in each message, possibly zero.
+ *
+ *  Every round waits on the one before it, which leaves gaps in the SHA unit that the rounds of a
+ *  second message fill.
+ */
+STRINGZILLA_INLINE void sz_sha256_process_blocks_x2_goldmont_(sz_u32_t first_hash[sz_at_least_(8)],
+                                                              sz_u8_t const *first_blocks,
+                                                              sz_u32_t second_hash[sz_at_least_(8)],
+                                                              sz_u8_t const *second_blocks, sz_size_t blocks_count) {
+    sz_u32_t const *round_constants = sz_sha256_round_constants_();
+    __m128i const byte_swap_u8x16 = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+    __m128i first_abef_u32x4, first_cdgh_u32x4, second_abef_u32x4, second_cdgh_u32x4, constants_u32x4;
+    __m128i first_schedule_u32x4[4], second_schedule_u32x4[4];
+    sz_sha256_hash_load_goldmont_(first_hash, &first_abef_u32x4, &first_cdgh_u32x4);
+    sz_sha256_hash_load_goldmont_(second_hash, &second_abef_u32x4, &second_cdgh_u32x4);
+
+    for (; blocks_count; --blocks_count) {
+        __m128i const first_abef_saved_u32x4 = first_abef_u32x4, first_cdgh_saved_u32x4 = first_cdgh_u32x4;
+        __m128i const second_abef_saved_u32x4 = second_abef_u32x4, second_cdgh_saved_u32x4 = second_cdgh_u32x4;
+        for (sz_size_t quarter = 0; quarter != 4; ++quarter) {
+            first_schedule_u32x4[quarter] = _mm_shuffle_epi8(
+                _mm_loadu_si128((__m128i const *)&first_blocks[quarter * 16]), byte_swap_u8x16);
+            second_schedule_u32x4[quarter] = _mm_shuffle_epi8(
+                _mm_loadu_si128((__m128i const *)&second_blocks[quarter * 16]), byte_swap_u8x16);
+            constants_u32x4 = _mm_loadu_si128((__m128i const *)&round_constants[quarter * 4]);
+            sz_sha256_quad_round_goldmont_(&first_abef_u32x4, &first_cdgh_u32x4, first_schedule_u32x4[quarter],
+                                           constants_u32x4);
+            sz_sha256_quad_round_goldmont_(&second_abef_u32x4, &second_cdgh_u32x4, second_schedule_u32x4[quarter],
+                                           constants_u32x4);
+        }
+        for (sz_size_t turn_index = 1; turn_index != 4; ++turn_index) {
+            sz_u32_t const *turn_constants = round_constants + turn_index * 16;
+
+            constants_u32x4 = _mm_loadu_si128((__m128i const *)&turn_constants[0]);
+            first_schedule_u32x4[0] = sz_sha256_extend_goldmont_(first_schedule_u32x4[0], first_schedule_u32x4[1],
+                                                                 first_schedule_u32x4[2], first_schedule_u32x4[3]);
+            second_schedule_u32x4[0] = sz_sha256_extend_goldmont_(second_schedule_u32x4[0], second_schedule_u32x4[1],
+                                                                  second_schedule_u32x4[2], second_schedule_u32x4[3]);
+            sz_sha256_quad_round_goldmont_(&first_abef_u32x4, &first_cdgh_u32x4, first_schedule_u32x4[0],
+                                           constants_u32x4);
+            sz_sha256_quad_round_goldmont_(&second_abef_u32x4, &second_cdgh_u32x4, second_schedule_u32x4[0],
+                                           constants_u32x4);
+
+            constants_u32x4 = _mm_loadu_si128((__m128i const *)&turn_constants[4]);
+            first_schedule_u32x4[1] = sz_sha256_extend_goldmont_(first_schedule_u32x4[1], first_schedule_u32x4[2],
+                                                                 first_schedule_u32x4[3], first_schedule_u32x4[0]);
+            second_schedule_u32x4[1] = sz_sha256_extend_goldmont_(second_schedule_u32x4[1], second_schedule_u32x4[2],
+                                                                  second_schedule_u32x4[3], second_schedule_u32x4[0]);
+            sz_sha256_quad_round_goldmont_(&first_abef_u32x4, &first_cdgh_u32x4, first_schedule_u32x4[1],
+                                           constants_u32x4);
+            sz_sha256_quad_round_goldmont_(&second_abef_u32x4, &second_cdgh_u32x4, second_schedule_u32x4[1],
+                                           constants_u32x4);
+
+            constants_u32x4 = _mm_loadu_si128((__m128i const *)&turn_constants[8]);
+            first_schedule_u32x4[2] = sz_sha256_extend_goldmont_(first_schedule_u32x4[2], first_schedule_u32x4[3],
+                                                                 first_schedule_u32x4[0], first_schedule_u32x4[1]);
+            second_schedule_u32x4[2] = sz_sha256_extend_goldmont_(second_schedule_u32x4[2], second_schedule_u32x4[3],
+                                                                  second_schedule_u32x4[0], second_schedule_u32x4[1]);
+            sz_sha256_quad_round_goldmont_(&first_abef_u32x4, &first_cdgh_u32x4, first_schedule_u32x4[2],
+                                           constants_u32x4);
+            sz_sha256_quad_round_goldmont_(&second_abef_u32x4, &second_cdgh_u32x4, second_schedule_u32x4[2],
+                                           constants_u32x4);
+
+            constants_u32x4 = _mm_loadu_si128((__m128i const *)&turn_constants[12]);
+            first_schedule_u32x4[3] = sz_sha256_extend_goldmont_(first_schedule_u32x4[3], first_schedule_u32x4[0],
+                                                                 first_schedule_u32x4[1], first_schedule_u32x4[2]);
+            second_schedule_u32x4[3] = sz_sha256_extend_goldmont_(second_schedule_u32x4[3], second_schedule_u32x4[0],
+                                                                  second_schedule_u32x4[1], second_schedule_u32x4[2]);
+            sz_sha256_quad_round_goldmont_(&first_abef_u32x4, &first_cdgh_u32x4, first_schedule_u32x4[3],
+                                           constants_u32x4);
+            sz_sha256_quad_round_goldmont_(&second_abef_u32x4, &second_cdgh_u32x4, second_schedule_u32x4[3],
+                                           constants_u32x4);
+        }
+        first_abef_u32x4 = _mm_add_epi32(first_abef_u32x4, first_abef_saved_u32x4);
+        first_cdgh_u32x4 = _mm_add_epi32(first_cdgh_u32x4, first_cdgh_saved_u32x4);
+        second_abef_u32x4 = _mm_add_epi32(second_abef_u32x4, second_abef_saved_u32x4);
+        second_cdgh_u32x4 = _mm_add_epi32(second_cdgh_u32x4, second_cdgh_saved_u32x4);
+        first_blocks += STRINGZILLA_SHA256_BLOCK_LENGTH, second_blocks += STRINGZILLA_SHA256_BLOCK_LENGTH;
+    }
+
+    sz_sha256_hash_store_goldmont_(first_abef_u32x4, first_cdgh_u32x4, first_hash);
+    sz_sha256_hash_store_goldmont_(second_abef_u32x4, second_cdgh_u32x4, second_hash);
+}
+
 STRINGZILLA_INLINE void sz_sha256_state_update_goldmont_(sz_sha256_state_t *state_ptr, sz_cptr_t data,
                                                          sz_size_t length) {
     sz_u8_t const *input = (sz_u8_t const *)data;
@@ -276,6 +400,32 @@ STRINGZILLA_INLINE void sz_sha256_state_digest_goldmont_(
                      _mm_shuffle_epi8(_mm_load_si128((__m128i const *)&hash[4]), bswap_mask_u8x16));
 }
 
+/** Appends @p texts to as many @p states, the blocks a pair has in common together, advancing
+ *  @p texts past them. */
+STRINGZILLA_INLINE void sz_sha256_multistate_update_lanes_goldmont_(sz_sha256_state_t *states, sz_string_view_t *texts,
+                                                                    sz_size_t lanes_count) {
+    sz_size_t lane_index = 0;
+    for (; lane_index + 1 < lanes_count; lane_index += 2) {
+        sz_sha256_state_t *const first_state = &states[lane_index], *const second_state = &states[lane_index + 1];
+        sz_string_view_t *const first_text = &texts[lane_index], *const second_text = &texts[lane_index + 1];
+        sz_size_t const common_blocks = sz_min_of_two(first_text->length, second_text->length) /
+                                        STRINGZILLA_SHA256_BLOCK_LENGTH;
+        if (common_blocks && !first_state->block_length && !second_state->block_length) {
+            sz_size_t const common_length = common_blocks * STRINGZILLA_SHA256_BLOCK_LENGTH;
+            sz_sha256_process_blocks_x2_goldmont_(first_state->hash, (sz_u8_t const *)first_text->start,
+                                                  second_state->hash, (sz_u8_t const *)second_text->start,
+                                                  common_blocks);
+            first_state->total_length += common_length, second_state->total_length += common_length;
+            first_text->start += common_length, first_text->length -= common_length;
+            second_text->start += common_length, second_text->length -= common_length;
+        }
+        sz_sha256_state_update_goldmont_(first_state, first_text->start, first_text->length);
+        sz_sha256_state_update_goldmont_(second_state, second_text->start, second_text->length);
+    }
+    if (lane_index != lanes_count)
+        sz_sha256_state_update_goldmont_(&states[lane_index], texts[lane_index].start, texts[lane_index].length);
+}
+
 #if STRINGZILLA_TARGET_GOLDMONT
 
 #if STRINGZILLA_FAMILY_HASH
@@ -303,10 +453,8 @@ STRINGZILLA_API sz_status_t sz_sha256_state_digest_goldmont(
     return sz_success_k;
 }
 
-/*  SHA-NI compresses one message at a time — its state layout is fixed and there is no
- *  lane-parallel form — so this tier has no wide kernel to offer. It exists so a CPU with SHA-NI
- *  but no AVX2 still reaches the hardware compressor for batched work instead of falling back to
- *  the serial one. */
+/*  SHA-NI has no lane-parallel form, so long messages run in pairs instead. The digest goes one by
+ *  one, as the CPU overlaps the single blocks of consecutive messages by itself. */
 
 STRINGZILLA_API sz_status_t sz_sha256_multistate_update_goldmont(sz_sha256_state_t *states,
                                                                  sz_strings_view_t const *texts, sz_stream_t stream) {
@@ -314,9 +462,7 @@ STRINGZILLA_API sz_status_t sz_sha256_multistate_update_goldmont(sz_sha256_state
     sz_string_view_t views[sz_strings_block_views_k];
     for (sz_size_t block_start = 0; block_start < texts->count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(texts, block_start, views);
-        for (sz_size_t position = 0; position != block_count; ++position)
-            sz_sha256_state_update_goldmont_(&states[block_start + position], views[position].start,
-                                             views[position].length);
+        sz_sha256_multistate_update_lanes_goldmont_(&states[block_start], views, block_count);
     }
     return sz_success_k;
 }
