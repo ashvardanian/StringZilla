@@ -961,6 +961,39 @@ def test_translate_stays_in_bounds_on_degenerate_windows(start):
     sz.translate("abcdef", table, False, start)  # copy: must not leak heap bytes
 
 
+@pytest.mark.parametrize("write", [lambda text: text.translate({"a": "A"}, inplace=True), sz.fill_random])
+def test_in_place_writes_refuse_views_of_immutable_objects(write, tmp_path):
+    """A `String` is only as writable as what it views, so `str`, `bytes`, `File`, and `Strings` stay unchanged."""
+    path = tmp_path / "abc.txt"
+    path.write_bytes(b"abcabc")
+    file, strings = sz.File(str(path)), Strings(["abcabc"])
+    for source in ("abcabc", b"abcabc", memoryview(b"abcabc"), file, strings[0]):
+        view = String(source)
+        for text in (view, view[1:4], String(view), view.partition("b")[2]):
+            before = bytes(text)
+            with pytest.raises(TypeError, match="immutable|read-only"):
+                write(text)
+            assert bytes(text) == before
+
+
+@pytest.mark.parametrize("wrap", [bytearray, memoryview])
+def test_in_place_writes_reach_the_viewed_buffer(wrap):
+    """A `String` over a `bytearray`, or a writable `memoryview` of one, is written in place."""
+    backing = bytearray(b"abcabc")
+    view = String(backing if wrap is bytearray else wrap(backing))
+    assert view[1:].translate({"a": "A"}, inplace=True) is None
+    assert backing == b"abcAbc"
+    assert sz.fill_random(view, alphabet="x") is None
+    assert backing == b"xxxxxx"
+
+
+def test_in_place_writes_reach_owned_bytes():
+    """A `String` that owns its bytes, like a concatenation, is written in place."""
+    text = String("abc") + "abc"
+    assert text.translate({"a": "A"}, inplace=True) is None
+    assert text == "AbcAbc"
+
+
 def test_translate_maps_non_ascii_text_as_utf8_bytes():
     """A `str` translates as its UTF-8 bytes and decodes back, and a dict entry names one byte below U+0100."""
     assert sz.translate("café ∑", {"a": "A"}) == "cAfé ∑"

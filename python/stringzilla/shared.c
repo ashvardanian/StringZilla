@@ -53,6 +53,12 @@ Strings *Strings_alloc_(void) {
 /** Checks if a Python object represents a mutable buffer. Returns @c sz_true_k if the object can
  *  be written to, and @c sz_false_k with a Python exception set if it is immutable. */
 sz_bool_t sz_py_is_mutable(PyObject *object) {
+    // A `String` is as mutable as the object it views, and without one it owns its memory
+    while (PyObject_TypeCheck(object, StringType)) {
+        object = ((String *)object)->parent;
+        if (!object) return sz_true_k;
+    }
+
     if (PyUnicode_Check(object)) {
         PyErr_SetString(PyExc_TypeError, "str objects are immutable (use bytearray instead)");
         return sz_false_k;
@@ -71,7 +77,11 @@ sz_bool_t sz_py_is_mutable(PyObject *object) {
             return sz_false_k;
         }
     }
-    // Everything else is optimistically considered mutable
+    else if (!PyByteArray_Check(object)) {
+        // A `File` maps read-only, and a member of `Strings` may view memory Arrow owns
+        PyErr_SetString(PyExc_TypeError, "File objects and members of Strings are immutable (use bytearray instead)");
+        return sz_false_k;
+    }
     return sz_true_k;
 }
 
