@@ -115,10 +115,11 @@ STRINGZILLA_INLINE __m256i sz_utf8_wordbreaks_ascii_class_haswell_(__m256i bytes
 /** Start-compacting BMP classify: the BMP flat-table lookup is bit-exact but its output is consumed
  *  only on 2-/3-byte codepoint-start lanes (ASCII lanes are overwritten by the property-table
  *  blend, 4-byte lanes by the astral blend, continuation lanes are don't-cares). A 64-byte window
- *  holds at most 32 such BMP starts, so this packs their @b (high,low) bytes into one dense
- *  @c __m256i pair via the substrate @c ctz index loop, runs the lookup a single time instead of
- *  twice over the full halves - halving the @c vpgatherdd count - then scatters the dense class
- *  bytes back to their original byte lanes. The pack/scatter touch only set bits of @p bmp_starts.
+ *  holds at most 32 such BMP starts, or up to 64 with adjacent malformed leads, so this packs their
+ *  @b (high,low) bytes into dense halves via the substrate @c ctz index loop, runs the lookup once
+ *  per half in use - halving the @c vpgatherdd count on well-formed text - then scatters the dense
+ *  class bytes back to their original byte lanes. The pack/scatter touch only set bits of
+ *  @p bmp_starts.
  *  Bit-identical to two full @ref sz_utf8_wordbreaks_bmp_class_haswell_ passes on every BMP-start
  *  lane; every other lane is a don't-care left at its incoming value. */
 STRINGZILLA_INLINE void sz_utf8_wordbreaks_bmp_compact_haswell_( //
@@ -130,21 +131,23 @@ STRINGZILLA_INLINE void sz_utf8_wordbreaks_bmp_compact_haswell_( //
     _mm256_storeu_si256((__m256i *)(low_bytes + 0), low_lo_u8x32);
     _mm256_storeu_si256((__m256i *)(low_bytes + 32), low_hi_u8x32);
 
-    sz_u8_t dense_high[32] = {0}, dense_low[32] = {0};
+    sz_u512_vec_t dense_high_vec, dense_low_vec, dense_class_vec;
+    dense_high_vec.ymms[0] = dense_high_vec.ymms[1] = _mm256_setzero_si256();
+    dense_low_vec.ymms[0] = dense_low_vec.ymms[1] = _mm256_setzero_si256();
     sz_u64_t remaining = bmp_starts;
     sz_size_t dense_index = 0;
     while (remaining) {
         sz_size_t const lane = (sz_size_t)_tzcnt_u64(remaining);
         remaining = _blsr_u64(remaining);
-        dense_high[dense_index] = high_bytes[lane];
-        dense_low[dense_index] = low_bytes[lane];
+        dense_high_vec.u8s[dense_index] = high_bytes[lane];
+        dense_low_vec.u8s[dense_index] = low_bytes[lane];
         ++dense_index;
     }
 
-    __m256i const dense_class_u8x32 = sz_utf8_wordbreaks_bmp_class_haswell_(
-        _mm256_loadu_si256((__m256i const *)dense_high), _mm256_loadu_si256((__m256i const *)dense_low));
-    sz_u8_t class_bytes[32];
-    _mm256_storeu_si256((__m256i *)class_bytes, dense_class_u8x32);
+    // Well-formed text fills one half; adjacent malformed leads spill into the second.
+    for (sz_size_t half = 0; half * 32 < dense_index; ++half)
+        dense_class_vec.ymms[half] = sz_utf8_wordbreaks_bmp_class_haswell_(dense_high_vec.ymms[half],
+                                                                           dense_low_vec.ymms[half]);
 
     sz_u8_t scatter_lo[32], scatter_hi[32];
     _mm256_storeu_si256((__m256i *)scatter_lo, *out_lo_u8x32);
@@ -154,7 +157,7 @@ STRINGZILLA_INLINE void sz_utf8_wordbreaks_bmp_compact_haswell_( //
     while (remaining) {
         sz_size_t const lane = (sz_size_t)_tzcnt_u64(remaining);
         remaining = _blsr_u64(remaining);
-        sz_u8_t const value = class_bytes[dense_index++];
+        sz_u8_t const value = dense_class_vec.u8s[dense_index++];
         if (lane < 32) scatter_lo[lane] = value;
         else scatter_hi[lane - 32] = value;
     }

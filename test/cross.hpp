@@ -7708,6 +7708,11 @@ inline std::string_view const utf8_wordbreaks_motifs[] = {
  *  WB6/7/11/12 Mid-bridge carry state, pinned across the 64-byte window boundary. Stored as raw
  *  bytes for the differential driver to feed to serial-vs-ISA directly, with no inline asserts. */
 inline std::string_view const utf8_wordbreaks_seam_regressions[] = {
+    // adjacent malformed leads, more in one window than well-formed text can start
+    "\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1" //
+    "\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1" //
+    " h\xC3\xA0 n\xE1\xBB\x99i. ph\xE1\xBB\x91 ab"                                     //
+    " and a well-formed tail that fills the second window"sv,
     // ri_after_newline (65 bytes)
     "\xE3\x82\xAB\x2D\x0A\xF0\x9F\x87\xA6\x62\xC2\xAD\xF0\x9F\x87\xA6\xCC\x80\x0A\x5F\xF0\x9F\x87\xA6" //
     "\xF0\x9F\x87\xA6\xC2\xAD\x0A\xCC\x88\xF0\x9F\x87\xBA\xF0\x9F\x8F\xBB\xCC\x88\xC2\xAD\xE2\x81\xA0" //
@@ -8139,6 +8144,10 @@ inline utf8_unit_case_t const utf8_sentences_unit_cases[] = {
  *  terminator + Close + Space + case, paragraph separators after a terminator, SContinue,
  *  abbreviation-like and numeric. */
 inline std::string_view const utf8_sentences_motifs[] = {
+    // adjacent malformed leads, more in one window than well-formed text can start
+    "\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1" //
+    "\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1\xE1" //
+    " h\xC3\xA0 n\xE1\xBB\x99i. ph\xE1\xBB\x91 ab"sv,
     "End. Next"sv,               // ATerm + space + uppercase (SB break)
     "End! Next"sv,               // STerm + space + uppercase (SB break)
     "End? Next"sv,               // STerm '?' + space + uppercase

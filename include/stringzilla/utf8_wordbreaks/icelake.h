@@ -247,36 +247,30 @@ STRINGZILLA_INLINE __m512i sz_utf8_wordbreaks_classify_four_byte_icelake_(__m512
 
 /** Start-compacting flat-lookup classify for the COLD <tt>0x800..0xFFFF</tt> residue (Devanagari, Bengali,
  *  Thai, Tamil, ...). The rule engine reads classes only at codepoint-start lanes, and every cold
- *  lane is a 3-byte lead, so a 64-byte window holds at most 21 cold starts. Their @c high/low bytes
- *  are @c vpcompressb- compacted into the low lanes, widened to full 32-bit codepoints in up to two
- *  16-lane registers, resolved by the shared @ref sz_utf8_rune_flat_lookup_icelake_ (page LUT
- *  @c vpermb plus one @c vpgatherdd each), then @c vpexpandb-scattered back onto @p classes at
- *  their original byte-lane positions. The second half only runs when more than sixteen cold starts
- *  are present. Cold continuation lanes are don't-cares (decide reads only start lanes) and keep
- *  their prior value. */
+ *  lane is a 3-byte lead, so a well-formed window holds at most 21 cold starts. Their @c high/low
+ *  bytes are @c vpcompressb- compacted into the low lanes, widened to full 32-bit codepoints in up
+ *  to four 16-lane registers, resolved by the shared @ref sz_utf8_rune_flat_lookup_icelake_ (page
+ *  LUT @c vpermb plus one @c vpgatherdd each), then @c vpexpandb-scattered back onto @p classes at
+ *  their original byte-lane positions. Each sixteen cold starts take one more lookup. Cold
+ *  continuation lanes keep their prior value, as decide reads only start lanes. */
 STRINGZILLA_INLINE __m512i sz_utf8_wordbreaks_cold_compact_icelake_( //
     __m512i classes_u8x64, __m512i high_bytes_u8x64, __m512i low_bytes_u8x64, sz_u64_t cold_starts) {
     __mmask64 const cold_start_mask_m64 = _cvtu64_mask64(cold_starts);
     __m512i const high_packed_u8x64 = _mm512_maskz_compress_epi8(cold_start_mask_m64, high_bytes_u8x64);
     __m512i const low_packed_u8x64 = _mm512_maskz_compress_epi8(cold_start_mask_m64, low_bytes_u8x64);
 
-    //  Unused (zeroed) compacted lanes decode to codepoint 0, a safe in-bounds flat index whose class is discarded.
-    __m512i const codepoints_first_u32x16 = _mm512_or_si512(
-        _mm512_slli_epi32(_mm512_cvtepu8_epi32(_mm512_castsi512_si128(high_packed_u8x64)), 8),
-        _mm512_cvtepu8_epi32(_mm512_castsi512_si128(low_packed_u8x64)));
-    __m128i const classes_first_u8x16 = _mm512_cvtepi32_epi8(sz_utf8_rune_flat_lookup_icelake_(
-        sz_utf8_wordbreaks_bmp_page_lut_, sz_utf8_wordbreaks_flat_bmp_, codepoints_first_u32x16));
-    __m512i classes_packed_u8x64 = _mm512_castsi128_si512(classes_first_u8x16);
-
-    if (_mm_popcnt_u64(cold_starts) > 16) {
-        __m512i const codepoints_second_u32x16 = _mm512_or_si512(
-            _mm512_slli_epi32(_mm512_cvtepu8_epi32(_mm512_extracti32x4_epi32(high_packed_u8x64, 1)), 8),
-            _mm512_cvtepu8_epi32(_mm512_extracti32x4_epi32(low_packed_u8x64, 1)));
-        __m128i const classes_second_u8x16 = _mm512_cvtepi32_epi8(sz_utf8_rune_flat_lookup_icelake_(
-            sz_utf8_wordbreaks_bmp_page_lut_, sz_utf8_wordbreaks_flat_bmp_, codepoints_second_u32x16));
-        classes_packed_u8x64 = _mm512_inserti32x4(classes_packed_u8x64, classes_second_u8x16, 1);
+    // Well-formed text has at most 21 cold starts; adjacent malformed leads reach 64.
+    sz_u512_vec_t high_packed_vec, low_packed_vec, classes_packed_vec;
+    high_packed_vec.zmm = high_packed_u8x64, low_packed_vec.zmm = low_packed_u8x64;
+    classes_packed_vec.zmm = _mm512_setzero_si512();
+    for (int chunk = 0; chunk * 16 < _mm_popcnt_u64(cold_starts); ++chunk) {
+        __m512i const codepoints_u32x16 = _mm512_or_si512(
+            _mm512_slli_epi32(_mm512_cvtepu8_epi32(high_packed_vec.xmms[chunk]), 8),
+            _mm512_cvtepu8_epi32(low_packed_vec.xmms[chunk]));
+        classes_packed_vec.xmms[chunk] = _mm512_cvtepi32_epi8(sz_utf8_rune_flat_lookup_icelake_(
+            sz_utf8_wordbreaks_bmp_page_lut_, sz_utf8_wordbreaks_flat_bmp_, codepoints_u32x16));
     }
-    return _mm512_mask_expand_epi8(classes_u8x64, cold_start_mask_m64, classes_packed_u8x64);
+    return _mm512_mask_expand_epi8(classes_u8x64, cold_start_mask_m64, classes_packed_vec.zmm);
 }
 
 /** Classify a 64-byte window to per-lane Word_Break properties. ASCII through the ASCII permute,
