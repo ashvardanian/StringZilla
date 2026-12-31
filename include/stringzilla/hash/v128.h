@@ -526,31 +526,28 @@ STRINGZILLA_API sz_status_t sz_hash_state_init_v128(sz_hash_state_t *state, sz_u
 STRINGZILLA_API sz_status_t sz_hash_state_update_v128(sz_hash_state_t *packed, sz_cptr_t text, sz_size_t length,
                                                       sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    // Load the packed public state, at any alignment, into an aligned twin once, buffer and absorb
-    // on it, then store it back.
+    if (!length) return sz_success_k; // The text may be null
+    // A full block stays pending until more text comes, as the total length picks the digest path
     sz_hash_state_aligned_t state = sz_hash_state_load_v128_(packed);
-
-    // `ins` is exactly one 64-byte block, four v128 lanes, so buffering is just: track how many
-    // bytes it holds, absorb it only once it becomes interior as more bytes arrive, the deferral
-    // `digest` needs to choose minimal or full by total length, and append incoming bytes with a
-    // contiguous copy. The deferred trailing block reads back as a nonzero multiple of 64 in
-    // `ins_length`, which counts as `buffered == 64`. The copy touches only the bytes from
-    // `buffered` to `buffered + take`, and `ins` is re-zeroed after each absorb, so the high lanes
-    // stay zero-padded for `finalize` to fold.
-    v128_t const zero_u64x2 = wasm_u64x2_splat(0);
-    sz_size_t buffered = state.ins_length % 64;
-    if (buffered == 0 && state.ins_length) buffered = 64;
-    while (length) {
-        if (buffered == 64) { // the deferred block is now interior - absorb it and re-zero the buffer
-            sz_hash_state_absorb_v128_(&state);
-            for (sz_size_t lane_index = 0; lane_index < 4; ++lane_index) state.ins.u128s[lane_index].v128 = zero_u64x2;
-            buffered = 0;
-        }
-        sz_size_t const take = sz_min_of_two(length, (sz_size_t)64 - buffered);
-        for (sz_size_t byte_index = 0; byte_index < take; ++byte_index)
-            state.ins.u8s[buffered + byte_index] = text[byte_index];
-        buffered += take, text += take, length -= take, state.ins_length += take;
+    sz_size_t const total_length = state.ins_length + length;
+    if (state.ins_length) {
+        sz_size_t const buffered = 1 + (state.ins_length - 1) % 64;
+        sz_size_t const head_length = sz_min_of_two(length, 64 - buffered);
+        for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
+            state.ins.u8s[buffered + byte_index] = (sz_u8_t)text[byte_index];
+        text += head_length, length -= head_length;
+        if (length) sz_hash_state_absorb_v128_(&state);
     }
+    for (; length > 64; text += 64, length -= 64) {
+        for (sz_size_t lane = 0; lane != 4; ++lane) state.ins.u128s[lane].v128 = wasm_v128_load(text + lane * 16);
+        sz_hash_state_absorb_v128_(&state);
+    }
+    if (length) {
+        v128_t tail_u8x16[4];
+        sz_load_block_v128_(text, length, tail_u8x16);
+        for (sz_size_t lane = 0; lane != 4; ++lane) state.ins.u128s[lane].v128 = tail_u8x16[lane];
+    }
+    state.ins_length = total_length;
     sz_hash_state_store_v128_(packed, &state);
     return sz_success_k;
 }

@@ -504,12 +504,10 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_loongsonasx_
             sz_hash_state_absorb_loongsonasx_(&state);
         }
 
-        // Stage the final 1..64 bytes in a zeroed buffer for finalize to fold.
-        __m256i const zero_u8x32 = __lasx_xvreplgr2vr_b(0);
-        __lasx_xvst(zero_u8x32, state.ins.u8s, 0);
-        __lasx_xvst(zero_u8x32, state.ins.u8s + 32, 0);
-        for (sz_size_t byte_index = 0; state.ins_length < length; ++byte_index, ++state.ins_length)
-            state.ins.u8s[byte_index] = (sz_u8_t)start[state.ins_length];
+        __m128i tail_u8x16[4];
+        sz_load_block_loongsonasx_(start + state.ins_length, length - state.ins_length, tail_u8x16);
+        for (sz_size_t lane = 0; lane != 4; ++lane) __lsx_vst(tail_u8x16[lane], state.ins.u8s + lane * 16, 0);
+        state.ins_length = length;
         return sz_hash_state_finalize_loongsonasx_(state);
     }
 }
@@ -640,27 +638,29 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_state_finalize_loongsonasx_(sz_hash_state_al
 STRINGZILLA_API sz_status_t sz_hash_state_update_loongsonasx(sz_hash_state_t *packed, sz_cptr_t text, sz_size_t length,
                                                              sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    // Load the packed public state, at any alignment, into an aligned twin once, buffer and absorb
-    // on it, then store it back.
+    if (!length) return sz_success_k; // The text may be null
+    // A full block stays pending until more text comes, as the total length picks the digest path
     sz_hash_state_aligned_t state = sz_hash_state_load_loongsonasx_(packed);
-    __m256i const zero_u8x32 = __lasx_xvreplgr2vr_b(0);
-    while (length) {
-        sz_size_t progress_in_block = state.ins_length % 64;
-        // A full block from an earlier fill is still buffered: its absorption is deferred so
-        // `digest` can choose the same minimal (<=64) / full (>64) path the one-shot `sz_hash`
-        // would, keyed on the total length. Now that more bytes have arrived, that block is
-        // interior - flush it and clear the buffer.
-        if (progress_in_block == 0 && state.ins_length != 0) {
-            sz_hash_state_absorb_loongsonasx_(&state);
-            __lasx_xvst(zero_u8x32, state.ins.u8s, 0);
-            __lasx_xvst(zero_u8x32, state.ins.u8s + 32, 0);
-        }
-        sz_size_t to_copy = sz_min_of_two(length, 64 - progress_in_block);
-        state.ins_length += to_copy;
-        length -= to_copy;
-        // Append to the internal buffer; the block that exactly fills it stays deferred, as above.
-        while (to_copy--) state.ins.u8s[progress_in_block++] = (sz_u8_t)*text++;
+    sz_size_t const total_length = state.ins_length + length;
+    if (state.ins_length) {
+        sz_size_t const buffered = 1 + (state.ins_length - 1) % 64;
+        sz_size_t const head_length = sz_min_of_two(length, 64 - buffered);
+        for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
+            state.ins.u8s[buffered + byte_index] = (sz_u8_t)text[byte_index];
+        text += head_length, length -= head_length;
+        if (length) sz_hash_state_absorb_loongsonasx_(&state);
     }
+    for (; length > 64; text += 64, length -= 64) {
+        __lasx_xvst(__lasx_xvld(text, 0), state.ins.u8s, 0);
+        __lasx_xvst(__lasx_xvld(text + 32, 0), state.ins.u8s + 32, 0);
+        sz_hash_state_absorb_loongsonasx_(&state);
+    }
+    if (length) {
+        __m128i tail_u8x16[4];
+        sz_load_block_loongsonasx_(text, length, tail_u8x16);
+        for (sz_size_t lane = 0; lane != 4; ++lane) __lsx_vst(tail_u8x16[lane], state.ins.u8s + lane * 16, 0);
+    }
+    state.ins_length = total_length;
     sz_hash_state_store_loongsonasx_(packed, &state);
     return sz_success_k;
 }

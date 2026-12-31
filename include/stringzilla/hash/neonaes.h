@@ -221,25 +221,24 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_state_finalize_neonaes_(sz_hash_state_aligne
 }
 
 STRINGZILLA_INLINE void sz_hash_state_update_neonaes_(sz_hash_state_t *packed, sz_cptr_t text, sz_size_t length) {
-    // Load the packed public state (any alignment) into an aligned twin once, buffer/absorb on it, then store back.
+    if (!length) return; // The text may be null
+    // A full block stays pending until more text comes, as the total length picks the digest path
     sz_hash_state_aligned_t state = sz_hash_state_load_neonaes_(packed);
-    uint8x16_t const zeros_u8x16 = vdupq_n_u8(0);
-    while (length) {
-        sz_size_t progress_in_block = state.ins_length % 64;
-        // A full block from an earlier fill is still buffered: its absorption is deferred so
-        // `digest` can choose the same minimal (<=64) / full (>64) path the one-shot `sz_hash`
-        // would, keyed on the total length. Now that more bytes have arrived, that block is
-        // interior - flush it and clear the buffer.
-        if (progress_in_block == 0 && state.ins_length != 0) {
-            sz_hash_state_absorb_neonaes_(&state);
-            for (int lane_index = 0; lane_index < 4; ++lane_index) state.ins.u8x16s[lane_index] = zeros_u8x16;
-        }
-        sz_size_t to_copy = sz_min_of_two(length, 64 - progress_in_block);
-        state.ins_length += to_copy;
-        length -= to_copy;
-        // Append to the internal buffer; the block that exactly fills it stays deferred (see above).
-        while (to_copy--) state.ins.u8s[progress_in_block++] = (sz_u8_t)*text++;
+    sz_size_t const total_length = state.ins_length + length;
+    if (state.ins_length) {
+        sz_size_t const buffered = 1 + (state.ins_length - 1) % 64;
+        sz_size_t const head_length = sz_min_of_two(length, 64 - buffered);
+        for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
+            state.ins.u8s[buffered + byte_index] = (sz_u8_t)text[byte_index];
+        text += head_length, length -= head_length;
+        if (length) sz_hash_state_absorb_neonaes_(&state);
     }
+    for (; length > 64; text += 64, length -= 64) {
+        sz_load_block_neon_(text, 64, state.ins.u8x16s);
+        sz_hash_state_absorb_neonaes_(&state);
+    }
+    if (length) sz_load_block_neon_(text, length, state.ins.u8x16s);
+    state.ins_length = total_length;
     sz_hash_state_store_neonaes_(packed, &state);
 }
 
@@ -355,14 +354,8 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_neonaes_(sz_
             sz_hash_state_absorb_neonaes_(&state);
         }
 
-        // Stage the final [ins_length, length) bytes (1..64) into a zeroed buffer; finalize folds them.
-        uint8x16_t const zeros_u8x16 = vdupq_n_u8(0);
-        state.ins.u8x16s[0] = zeros_u8x16;
-        state.ins.u8x16s[1] = zeros_u8x16;
-        state.ins.u8x16s[2] = zeros_u8x16;
-        state.ins.u8x16s[3] = zeros_u8x16;
-        for (sz_size_t byte_index = 0; state.ins_length < length; ++byte_index, ++state.ins_length)
-            state.ins.u8s[byte_index] = (sz_u8_t)text[state.ins_length];
+        sz_load_block_neon_(text + state.ins_length, length - state.ins_length, state.ins.u8x16s);
+        state.ins_length = length;
         return sz_hash_state_finalize_neonaes_(state);
     }
 }

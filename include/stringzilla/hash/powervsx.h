@@ -27,6 +27,16 @@ extern "C" {
 #pragma GCC target("power9-vector")
 #endif
 
+/** Loads the @p length bytes, at most 64, of @p text into 4 lanes, zeros past them. */
+STRINGZILLA_INLINE void sz_load_block_powervsx_(sz_cptr_t text, sz_size_t length,
+                                                __vector unsigned char quarters_u8x16[sz_at_least_(4)]) {
+    for (sz_size_t quarter = 0; quarter != 4; ++quarter) {
+        sz_size_t const quarter_length = sz_min_of_two(length, 16);
+        quarters_u8x16[quarter] = vec_xl_len((unsigned char *)text, quarter_length);
+        text += quarter_length, length -= quarter_length;
+    }
+}
+
 STRINGZILLA_INLINE sz_u64_t sz_bytesum_powervsx_(sz_cptr_t text, sz_size_t length) {
     sz_u64_t sum = 0;
     __vector unsigned char const ones_u8x16 = vec_splats((unsigned char)1);
@@ -349,10 +359,10 @@ STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_powervsx_(sz_cptr_t start, sz_s
             sz_hash_state_absorb_powervsx_(&state);
         }
 
-        // Stage the final [ins_length, length) bytes (1..64) into a zeroed buffer; finalize folds them.
-        for (sz_size_t byte_index = 0; byte_index != 64; ++byte_index) state.ins.u8s[byte_index] = 0;
-        for (sz_size_t byte_index = 0; state.ins_length < length; ++byte_index, ++state.ins_length)
-            state.ins.u8s[byte_index] = (sz_u8_t)start[state.ins_length];
+        __vector unsigned char tail_u8x16[4];
+        sz_load_block_powervsx_(start + state.ins_length, length - state.ins_length, tail_u8x16);
+        for (sz_size_t lane = 0; lane != 4; ++lane) state.ins.u128s[lane].vsx_u8 = tail_u8x16[lane];
+        state.ins_length = length;
         return sz_hash_state_finalize_powervsx_(state);
     }
 }
@@ -515,24 +525,29 @@ STRINGZILLA_API sz_status_t sz_hash_multiseed_powervsx(sz_cptr_t text, sz_size_t
 STRINGZILLA_API sz_status_t sz_hash_state_update_powervsx(sz_hash_state_t *packed, sz_cptr_t text, sz_size_t length,
                                                           sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    // Load the packed public state (any alignment) into an aligned twin once, buffer/absorb on it, then store back.
+    if (!length) return sz_success_k; // The text may be null
+    // A full block stays pending until more text comes, as the total length picks the digest path
     sz_hash_state_aligned_t state = sz_hash_state_load_powervsx_(packed);
-    while (length) {
-        sz_size_t progress_in_block = state.ins_length % 64;
-        // A full block from an earlier fill is still buffered: its absorption is deferred so
-        // `digest` can choose the same minimal (<=64) / full (>64) path the one-shot `sz_hash`
-        // would, keyed on the total length. Now that more bytes have arrived, that block is
-        // interior - flush it and clear the buffer.
-        if (progress_in_block == 0 && state.ins_length != 0) {
-            sz_hash_state_absorb_powervsx_(&state);
-            for (sz_size_t byte_index = 0; byte_index < 64; ++byte_index) state.ins.u8s[byte_index] = 0;
-        }
-        sz_size_t to_copy = sz_min_of_two(length, 64 - progress_in_block);
-        state.ins_length += to_copy;
-        length -= to_copy;
-        // Append to the internal buffer; the block that exactly fills it stays deferred (see above).
-        while (to_copy--) state.ins.u8s[progress_in_block++] = (sz_u8_t)*text++;
+    sz_size_t const total_length = state.ins_length + length;
+    if (state.ins_length) {
+        sz_size_t const buffered = 1 + (state.ins_length - 1) % 64;
+        sz_size_t const head_length = sz_min_of_two(length, 64 - buffered);
+        for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
+            state.ins.u8s[buffered + byte_index] = (sz_u8_t)text[byte_index];
+        text += head_length, length -= head_length;
+        if (length) sz_hash_state_absorb_powervsx_(&state);
     }
+    for (; length > 64; text += 64, length -= 64) {
+        for (sz_size_t lane = 0; lane != 4; ++lane)
+            state.ins.u128s[lane].vsx_u8 = vec_xl(0, (unsigned char const *)(text + lane * 16));
+        sz_hash_state_absorb_powervsx_(&state);
+    }
+    if (length) {
+        __vector unsigned char tail_u8x16[4];
+        sz_load_block_powervsx_(text, length, tail_u8x16);
+        for (sz_size_t lane = 0; lane != 4; ++lane) state.ins.u128s[lane].vsx_u8 = tail_u8x16[lane];
+    }
+    state.ins_length = total_length;
     sz_hash_state_store_powervsx_(packed, &state);
     return sz_success_k;
 }
@@ -661,16 +676,6 @@ STRINGZILLA_API sz_status_t sz_fill_random_powervsx(sz_ptr_t target, sz_size_t l
  *  once, but no round instruction. Each working variable therefore lives splatted across its own
  *  register, so the rounds need no lane bookkeeping, and the schedule grows four words at once. */
 #pragma region SHA256
-
-/** Loads the @p length bytes, at most 64, of @p text into 4 lanes, zeros past them. */
-STRINGZILLA_INLINE void sz_load_block_powervsx_(sz_cptr_t text, sz_size_t length,
-                                                __vector unsigned char quarters_u8x16[sz_at_least_(4)]) {
-    for (sz_size_t quarter = 0; quarter != 4; ++quarter) {
-        sz_size_t const quarter_length = sz_min_of_two(length, 16);
-        quarters_u8x16[quarter] = vec_xl_len((unsigned char *)text, quarter_length);
-        text += quarter_length, length -= quarter_length;
-    }
-}
 
 /** Loads four big-endian SHA-256 message words, byte-swapping each on little-endian Power. */
 STRINGZILLA_INLINE __vector unsigned int sz_sha256_load_words_powervsx_(sz_u8_t const *bytes) {

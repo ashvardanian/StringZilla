@@ -284,13 +284,8 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_westmere_(sz
             state.ins.xmms[3] = _mm_lddqu_si128((__m128i const *)(start + state.ins_length + 48));
             sz_hash_state_absorb_westmere_(&state);
         }
-        // Stage the final [ins_length, length) bytes (1..64) into a zeroed buffer; finalize folds them.
-        state.ins.xmms[0] = _mm_setzero_si128();
-        state.ins.xmms[1] = _mm_setzero_si128();
-        state.ins.xmms[2] = _mm_setzero_si128();
-        state.ins.xmms[3] = _mm_setzero_si128();
-        for (sz_size_t byte_index = 0; state.ins_length < length; ++byte_index, ++state.ins_length)
-            state.ins.u8s[byte_index] = start[state.ins_length];
+        sz_load_block_westmere_(start + state.ins_length, length - state.ins_length, state.ins.xmms);
+        state.ins_length = length;
         return sz_hash_state_finalize_westmere_(&state);
     }
 }
@@ -540,29 +535,24 @@ STRINGZILLA_API sz_status_t sz_hash_state_update_westmere(sz_hash_state_t *state
                                                           sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
 
-    // Load the packed public state, at any alignment, into an aligned twin once, buffer and absorb
-    // on it, then store it back. `ins` is one 64-byte block; track how many bytes it holds, 0..64,
-    // where 64 is a full block an earlier call deferred so `digest` can still choose minimal or
-    // full by total length. Absorb it only once it becomes interior, as more bytes arrive, and
-    // append with a single contiguous copy, as SSE has no masked store. Re-zeroing `ins` after
-    // each absorb keeps the high lanes zero-padded for `finalize` to fold.
+    if (!length) return sz_success_k; // The text may be null
+    // A full block stays pending until more text comes, as the total length picks the digest path
     sz_hash_state_aligned_t state = sz_hash_state_load_westmere_(state_ptr);
-    sz_size_t buffered = state.ins_length % 64;
-    if (buffered == 0 && state.ins_length) buffered = 64;
-    while (length) {
-        if (buffered == 64) { // the deferred block is now interior - absorb it (4x AES-NI) and re-zero the buffer
-            sz_hash_state_absorb_westmere_(&state);
-            state.ins.xmms[0] = _mm_setzero_si128();
-            state.ins.xmms[1] = _mm_setzero_si128();
-            state.ins.xmms[2] = _mm_setzero_si128();
-            state.ins.xmms[3] = _mm_setzero_si128();
-            buffered = 0;
-        }
-        sz_size_t const to_copy = sz_min_of_two(length, (sz_size_t)64 - buffered);
-        for (sz_size_t byte_index = 0; byte_index < to_copy; ++byte_index)
+    sz_size_t const total_length = state.ins_length + length;
+    if (state.ins_length) {
+        sz_size_t const buffered = 1 + (state.ins_length - 1) % 64;
+        sz_size_t const head_length = sz_min_of_two(length, 64 - buffered);
+        for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
             state.ins.u8s[buffered + byte_index] = (sz_u8_t)text[byte_index];
-        buffered += to_copy, text += to_copy, length -= to_copy, state.ins_length += to_copy;
+        text += head_length, length -= head_length;
+        if (length) sz_hash_state_absorb_westmere_(&state);
     }
+    for (; length > 64; text += 64, length -= 64) {
+        sz_load_block_westmere_(text, 64, state.ins.xmms);
+        sz_hash_state_absorb_westmere_(&state);
+    }
+    if (length) sz_load_block_westmere_(text, length, state.ins.xmms);
+    state.ins_length = total_length;
     sz_hash_state_store_westmere_(state_ptr, &state);
     return sz_success_k;
 }
