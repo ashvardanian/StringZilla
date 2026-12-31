@@ -9,7 +9,7 @@
  *  Ports the validated AVX2 architecture to 32-byte NEON chunks held as @c uint8x16x2_t, two
  *  16-byte registers mirroring a 32-byte YMM. The needle classification, match verification, and
  *  danger-zone scanning stay ISA-independent in <tt>serial.h</tt>; per-script fold and alarm helpers
- *  become @c uint8x16x2_t functions; and the shared force-inlined @c scripted_ driver walks the
+ *  become @c uint8x16x2_t functions; and the shared force-inlined @c scripted driver walks the
  *  haystack in 32-byte steps. AVX2's two compare domains map directly: byte-mask vectors for folds,
  *  which feed masked adds, and a 32-bit movemask integer for alarms and probe filters, where scalar
  *  shifts replace @c VPMOVMSKB -shift algebra bit-for-bit. The 256-bit register has no NEON
@@ -25,8 +25,8 @@
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_NEON_
 
-#include "stringzilla/compare/neon.h" // `sz_load_short_neon_`
-#include "stringzilla/find/neon.h"    // `sz_find_neon_`
+#include "stringzilla/compare/neon.h"           // `sz_load_short_neon_`
+#include "stringzilla/find/neon.h"              // `sz_find_neon_`
 #include "stringzilla/utf8_uncased/serial.h"    // `sz_utf8_uncased_rune_safe_western_europe_k`
 #include "stringzilla/utf8_uncased_fold/neon.h" // `sz_utf8_fold_ascii_neon_`
 
@@ -70,8 +70,8 @@ STRINGZILLA_INLINE sz_u32_t sz_utf8_uncased_movemask_u8x16x2_neon_(uint8x16_t lo
 /** Detects bytes in the unsigned range from @p range_start up to, but excluding, @p range_start +
  *  @p range_length. NEON has unsigned byte compares, so <tt>(x − start) < length</tt> is one wrap-around
  *  subtraction plus one @c VCLT: bytes below the start wrap above the length and drop out. */
-STRINGZILLA_INLINE uint8x16_t sz_utf8_uncased_in_byte_range_u8x16_neon_(uint8x16_t values_u8x16, sz_u8_t range_start,
-                                                                        sz_u8_t range_length) {
+STRINGZILLA_INLINE uint8x16_t sz_utf8_uncased_in_range_u8x16_neon_(uint8x16_t values_u8x16, sz_u8_t range_start,
+                                                                   sz_u8_t range_length) {
     return vcltq_u8(vsubq_u8(values_u8x16, vdupq_n_u8(range_start)), vdupq_n_u8(range_length));
 }
 
@@ -86,7 +86,7 @@ STRINGZILLA_INLINE uint8x16_t sz_utf8_uncased_in_byte_range_u8x16_neon_(uint8x16
  *  lead byte's fold never needs its predecessor; the candidate-window re-fold uses the same
  *  zero-predecessor convention, so both agree at every real match position.
  */
-STRINGZILLA_INLINE uint8x16x2_t sz_utf8_uncased_previous_bytes_u8x16x2_neon_(uint8x16x2_t source_u8x16x2) {
+STRINGZILLA_INLINE uint8x16x2_t sz_utf8_uncased_previous_u8x16x2_neon_(uint8x16x2_t source_u8x16x2) {
     uint8x16_t const zero_u8x16 = vdupq_n_u8(0x00);
     uint8x16x2_t result_u8x16x2;
     result_u8x16x2.val[0] = vextq_u8(zero_u8x16, source_u8x16x2.val[0], 15);
@@ -97,7 +97,7 @@ STRINGZILLA_INLINE uint8x16x2_t sz_utf8_uncased_previous_bytes_u8x16x2_neon_(uin
 /** Shifts the 32 chunk bytes left by one lane, so lane @c i holds byte i + 1. Lane 15 of the high
  *  register receives zero; lane 15 of the low register receives the high register's lane 0.
  *  Vector-domain equivalent of Ice Lake's <tt>k-mask >> 1</tt>. */
-STRINGZILLA_INLINE uint8x16x2_t sz_utf8_uncased_next_bytes_u8x16x2_neon_(uint8x16x2_t source_u8x16x2) {
+STRINGZILLA_INLINE uint8x16x2_t sz_utf8_uncased_next_u8x16x2_neon_(uint8x16x2_t source_u8x16x2) {
     uint8x16_t const zero_u8x16 = vdupq_n_u8(0x00);
     uint8x16x2_t result_u8x16x2;
     result_u8x16x2.val[0] = vextq_u8(source_u8x16x2.val[0], source_u8x16x2.val[1], 1);
@@ -222,13 +222,13 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_3probe_neon_( //
 #pragma region Scripted Uncased Find
 
 /** Folds one 32-byte chunk of haystack text using script-specific rules. */
-typedef uint8x16x2_t (*sz_utf8_uncased_fold_u8x16x2_t_)(uint8x16x2_t text_u8x16x2);
+typedef uint8x16x2_t (*sz_utf8_uncased_search_fold_neon_t_)(uint8x16x2_t text_u8x16x2);
 
 /**
  *  @brief Flags positions of "danger" characters that fold to a different byte width.
  *  @param[in] load_mask Bitmask of the bytes loaded from the haystack, for tail-safe range checks.
  */
-typedef sz_u32_t (*sz_utf8_uncased_alarm_u8x16x2_t_)(uint8x16x2_t text_u8x16x2, sz_u32_t load_mask);
+typedef sz_u32_t (*sz_utf8_uncased_search_alarm_neon_t_)(uint8x16x2_t text_u8x16x2, sz_u32_t load_mask);
 
 /**
  *  @brief Shared scan loop behind all script-specific uncased searches.
@@ -237,9 +237,8 @@ typedef sz_u32_t (*sz_utf8_uncased_alarm_u8x16x2_t_)(uint8x16x2_t text_u8x16x2, 
  *  verifies the head (backwards) and tail (forwards) using codepoint-by-codepoint comparison to
  *  handle variable-width folding correctly.
  *
- *  Every per-script kernel is a thin wrapper passing its own @p fold and @p alarm callbacks. The
- *  driver is force-inlined into each wrapper, so the callbacks resolve to direct calls with no
- *  indirect branches in the emitted code.
+ *  Every script passes its own @p fold and @p alarm callbacks. The driver is force-inlined, so they
+ *  resolve to direct calls with no indirect branches in the emitted code.
  *
  *  Tail chunks shorter than 32 bytes are zero-padded through a stack buffer, so they take the exact
  *  main-loop path; and like on Ice Lake, two danger-scan rules preserve correctness for expanding
@@ -252,8 +251,8 @@ typedef sz_u32_t (*sz_utf8_uncased_alarm_u8x16x2_t_)(uint8x16x2_t text_u8x16x2, 
  *      danger characters: the danger branch disappears and the full step is used.
  */
 STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_neon_( //
-    sz_utf8_uncased_fold_u8x16x2_t_ fold,                           //
-    sz_utf8_uncased_alarm_u8x16x2_t_ alarm,                         //
+    sz_utf8_uncased_search_fold_neon_t_ fold,                       //
+    sz_utf8_uncased_search_alarm_neon_t_ alarm,                     //
     sz_cptr_t haystack, sz_size_t haystack_length,                  //
     sz_cptr_t needle, sz_size_t needle_length,                      //
     sz_utf8_uncased_needle_t const *needle_metadata,                //
@@ -394,20 +393,6 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_neon_( //
     return STRINGZILLA_NULL_CHAR;
 }
 
-/** 4-probe ASCII uncased search: the shared scripted driver with the ASCII fold and no alarm -
- *  ASCII never changes byte width when folded, so the danger machinery compiles away entirely and
- *  the step covers every valid start position. */
-STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_4probe_neon_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,                      //
-    sz_cptr_t needle, sz_size_t needle_length,                          //
-    sz_utf8_uncased_needle_t const *needle_metadata,                    //
-    sz_size_t *match_length) {
-    return sz_utf8_uncased_search_scripted_neon_( //
-        sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_,
-        (sz_utf8_uncased_alarm_u8x16x2_t_)STRINGZILLA_NULL, //
-        haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
-}
-
 #pragma endregion Scripted Uncased Find
 
 #pragma region Western European Uncased Find
@@ -422,7 +407,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_4probe_neon_( //
  */
 STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_western_europe_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
     uint8x16x2_t result_u8x16x2 = sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_(text_u8x16x2);
-    uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_bytes_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
 
     for (sz_size_t register_index = 0; register_index != 2; ++register_index) {
         uint8x16_t text_u8x16 = text_u8x16x2.val[register_index];
@@ -439,7 +424,7 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_western_europe_fold_u8x
         is_eszett_second_u8x16x2.val[register_index] = is_eszett_second_u8x16;
         is_eszett_second_u8x16x2.val[register_index ^ 1] = vdupq_n_u8(0x00);
         uint8x16_t next_eszett_second_u8x16 =
-            sz_utf8_uncased_next_bytes_u8x16x2_neon_(is_eszett_second_u8x16x2).val[register_index];
+            sz_utf8_uncased_next_u8x16x2_neon_(is_eszett_second_u8x16x2).val[register_index];
         uint8x16_t is_eszett_u8x16 = vorrq_u8(is_eszett_second_u8x16, next_eszett_second_u8x16);
         result_u8x16 = vbslq_u8(is_eszett_u8x16, vdupq_n_u8('s'), result_u8x16);
 
@@ -447,7 +432,7 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_western_europe_fold_u8x
         //    excluding '×' (C3 97, no case variant) and 'ß' (C3 9F, already handled above)
         uint8x16_t is_97_u8x16 = vceqq_u8(text_u8x16, vdupq_n_u8(0x97));
         uint8x16_t is_latin1_upper_u8x16 = vandq_u8(
-            is_after_c3_u8x16, vbicq_u8(sz_utf8_uncased_in_byte_range_u8x16_neon_(text_u8x16, 0x80, 0x1F),
+            is_after_c3_u8x16, vbicq_u8(sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0x80, 0x1F),
                                         vorrq_u8(is_eszett_second_u8x16, is_97_u8x16)));
         result_u8x16 = vaddq_u8(result_u8x16, vandq_u8(is_latin1_upper_u8x16, vdupq_n_u8(0x20)));
         result_u8x16x2.val[register_index] = result_u8x16;
@@ -477,15 +462,15 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_western_europe_fold_u8x
  */
 STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_western_europe_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
                                                                                         sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_alarm_u8x16x2_t_` signature
+    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_search_alarm_neon_t_` signature
 
     // The driver only tests the danger mask for non-emptiness, so the whole alarm stays in the
     // byte-mask domain: every pattern is anchored at its second byte, with the lead read from the
     // `previous` view and the third byte from the `next` view. AVX2's `movemask <</>> 1` predecessor
     // algebra becomes plain `vceqq` against those shifted views, and a single `vmaxvq_u8` over the
     // accumulated danger lanes replaces the dozen per-value horizontal reductions.
-    uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_bytes_u8x16x2_neon_(text_u8x16x2);
-    uint8x16x2_t next_u8x16x2 = sz_utf8_uncased_next_bytes_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t next_u8x16x2 = sz_utf8_uncased_next_u8x16x2_neon_(text_u8x16x2);
 
     uint8x16_t any_danger_u8x16 = vdupq_n_u8(0);
     for (sz_size_t register_index = 0; register_index != 2; ++register_index) {
@@ -496,7 +481,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_western_europe_alarm_u8x16x
 
         uint8x16_t danger_u8x16 = vandq_u8( // Capital Sharp S & co (E1 BA 96-9E)
             vandq_u8(vceqq_u8(text_u8x16, vdupq_n_u8(0xBA)), vceqq_u8(previous_u8x16, vdupq_n_u8(0xE1))),
-            sz_utf8_uncased_in_byte_range_u8x16_neon_(next_u8x16, 0x96, 0x09));
+            sz_utf8_uncased_in_range_u8x16_neon_(next_u8x16, 0x96, 0x09));
         danger_u8x16 = vorrq_u8( // Kelvin/Angstrom (E2 84 AA/AB)
             danger_u8x16,
             vandq_u8(vandq_u8(vceqq_u8(text_u8x16, vdupq_n_u8(0x84)), vceqq_u8(previous_u8x16, vdupq_n_u8(0xE2))),
@@ -512,21 +497,6 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_western_europe_alarm_u8x16x
         any_danger_u8x16 = vorrq_u8(any_danger_u8x16, danger_u8x16);
     }
     return vmaxvq_u8(any_danger_u8x16);
-}
-
-/**
- *  @brief Western European uncased search for needles with safe slices up to 16 bytes.
- *  @sa sz_utf8_uncased_rune_safe_western_europe_k
- */
-STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_western_europe_neon_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,                        //
-    sz_cptr_t needle, sz_size_t needle_length,                            //
-    sz_utf8_uncased_needle_t const *needle_metadata,                      //
-    sz_size_t *match_length) {
-    return sz_utf8_uncased_search_scripted_neon_( //
-        sz_utf8_uncased_search_western_europe_fold_u8x16x2_neon_,
-        sz_utf8_uncased_search_western_europe_alarm_u8x16x2_neon_, //
-        haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 }
 
 #pragma endregion Western European Uncased Find
@@ -551,7 +521,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_western_europe_neon_( //
  */
 STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_central_europe_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
     uint8x16x2_t result_u8x16x2 = sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_(text_u8x16x2);
-    uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_bytes_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
     uint8x16x4_t const c4_deltas_lut_u8x16x4 = vld1q_u8_x4(sz_utf8_uncased_central_c4_deltas_lut_);
     uint8x16x4_t const c5_deltas_lut_u8x16x4 = vld1q_u8_x4(sz_utf8_uncased_central_c5_deltas_lut_);
 
@@ -566,7 +536,7 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_central_europe_fold_u8x
 
         // 1. Latin-1 Supplement: C3 80-9E → +0x20, except '×' (C3 97)
         uint8x16_t is_latin1_upper_u8x16 = vandq_u8(
-            is_after_c3_u8x16, vbicq_u8(sz_utf8_uncased_in_byte_range_u8x16_neon_(text_u8x16, 0x80, 0x1F),
+            is_after_c3_u8x16, vbicq_u8(sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0x80, 0x1F),
                                         vceqq_u8(text_u8x16, vdupq_n_u8(0x97))));
         result_u8x16 = vaddq_u8(result_u8x16, vandq_u8(is_latin1_upper_u8x16, vdupq_n_u8(0x20)));
 
@@ -598,12 +568,12 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_central_europe_fold_u8x
  */
 STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_central_europe_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
                                                                                         sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_alarm_u8x16x2_t_` signature
+    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_search_alarm_neon_t_` signature
 
     // Byte-mask danger detection anchored at the second byte; the lead comes from the `previous`
     // view. All pairs are two-byte, so no `next` lookup is needed, and one `vmaxvq_u8` gates the
     // driver's danger branch in place of seven per-value movemasks.
-    uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_bytes_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
 
     uint8x16_t any_danger_u8x16 = vdupq_n_u8(0);
     for (sz_size_t register_index = 0; register_index != 2; ++register_index) {
@@ -631,21 +601,6 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_central_europe_alarm_u8x16x
     return vmaxvq_u8(any_danger_u8x16);
 }
 
-/**
- *  @brief Central European uncased search for needles with safe slices up to 16 bytes.
- *  @sa sz_utf8_uncased_rune_safe_central_europe_k
- */
-STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_central_europe_neon_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,                        //
-    sz_cptr_t needle, sz_size_t needle_length,                            //
-    sz_utf8_uncased_needle_t const *needle_metadata,                      //
-    sz_size_t *match_length) {
-    return sz_utf8_uncased_search_scripted_neon_( //
-        sz_utf8_uncased_search_central_europe_fold_u8x16x2_neon_,
-        sz_utf8_uncased_search_central_europe_alarm_u8x16x2_neon_, //
-        haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
-}
-
 #pragma endregion Central European Uncased Find
 
 #pragma region Cyrillic Uncased Find
@@ -667,8 +622,8 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_central_europe_neon_( //
  */
 STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_cyrillic_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
     uint8x16x2_t result_u8x16x2 = sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_(text_u8x16x2);
-    uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_bytes_u8x16x2_neon_(text_u8x16x2);
-    uint8x16x2_t next_bytes_u8x16x2 = sz_utf8_uncased_next_bytes_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t next_bytes_u8x16x2 = sz_utf8_uncased_next_u8x16x2_neon_(text_u8x16x2);
 
     // Second-byte offsets keyed by the high nibble: 8 → +0x10, 9 → +0x20, A → −0x20 (0xE0)
     static sz_u8_t const cyrillic_offset_lut[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x20, 0xE0, 0, 0, 0, 0, 0};
@@ -689,8 +644,8 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_cyrillic_fold_u8x16x2_n
         // block, so their D0 lead takes a masked +1; 'А'-'П' (seconds 90-9F) stay under D0
         uint8x16_t is_d0_u8x16 = vceqq_u8(text_u8x16, vdupq_n_u8(0xD0));
         uint8x16_t needs_d1_u8x16 = vandq_u8(
-            is_d0_u8x16, vorrq_u8(sz_utf8_uncased_in_byte_range_u8x16_neon_(next_bytes_u8x16, 0x80, 0x10),
-                                  sz_utf8_uncased_in_byte_range_u8x16_neon_(next_bytes_u8x16, 0xA0, 0x10)));
+            is_d0_u8x16, vorrq_u8(sz_utf8_uncased_in_range_u8x16_neon_(next_bytes_u8x16, 0x80, 0x10),
+                                  sz_utf8_uncased_in_range_u8x16_neon_(next_bytes_u8x16, 0xA0, 0x10)));
         result_u8x16 = vaddq_u8(result_u8x16, vandq_u8(needs_d1_u8x16, vdupq_n_u8(0x01)));
         result_u8x16x2.val[register_index] = result_u8x16;
     }
@@ -709,37 +664,22 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_cyrillic_fold_u8x16x2_n
  */
 STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_cyrillic_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
                                                                                   sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_alarm_u8x16x2_t_` signature
+    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_search_alarm_neon_t_` signature
 
     // E1 B2 is dangerous only when the third (next) byte folds, i.e. lands in 80-88. Anchored at the
     // B2 second byte: lead from `previous`, third from `next`, gated by one `vmaxvq_u8`.
-    uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_bytes_u8x16x2_neon_(text_u8x16x2);
-    uint8x16x2_t next_u8x16x2 = sz_utf8_uncased_next_bytes_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t next_u8x16x2 = sz_utf8_uncased_next_u8x16x2_neon_(text_u8x16x2);
 
     uint8x16_t any_danger_u8x16 = vdupq_n_u8(0);
     for (sz_size_t register_index = 0; register_index != 2; ++register_index) {
         uint8x16_t danger_u8x16 = vandq_u8(
             vandq_u8(vceqq_u8(text_u8x16x2.val[register_index], vdupq_n_u8(0xB2)),
                      vceqq_u8(previous_u8x16x2.val[register_index], vdupq_n_u8(0xE1))),
-            sz_utf8_uncased_in_byte_range_u8x16_neon_(next_u8x16x2.val[register_index], 0x80, 0x09));
+            sz_utf8_uncased_in_range_u8x16_neon_(next_u8x16x2.val[register_index], 0x80, 0x09));
         any_danger_u8x16 = vorrq_u8(any_danger_u8x16, danger_u8x16);
     }
     return vmaxvq_u8(any_danger_u8x16);
-}
-
-/**
- *  @brief Cyrillic uncased search for needles with safe slices up to 16 bytes.
- *  @sa sz_utf8_uncased_rune_safe_cyrillic_k
- */
-STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_cyrillic_neon_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,                  //
-    sz_cptr_t needle, sz_size_t needle_length,                      //
-    sz_utf8_uncased_needle_t const *needle_metadata,                //
-    sz_size_t *match_length) {
-    return sz_utf8_uncased_search_scripted_neon_( //
-        sz_utf8_uncased_search_cyrillic_fold_u8x16x2_neon_,
-        sz_utf8_uncased_search_cyrillic_alarm_u8x16x2_neon_, //
-        haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 }
 
 #pragma endregion Cyrillic Uncased Find
@@ -763,7 +703,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_cyrillic_neon_( //
  */
 STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_armenian_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
     uint8x16x2_t result_u8x16x2 = sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_(text_u8x16x2);
-    uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_bytes_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
 
     // The lead +1 bump comes from the second byte's class shifted one lane forward, which must
     // cross the internal boundary - so the two per-register `is_minus_10` masks are assembled
@@ -778,16 +718,16 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_armenian_fold_u8x16x2_n
 
         // Second-byte classes; the [B1, FF] range realizes the unbounded `≥ B1` check
         uint8x16_t is_d4_upper_u8x16 = vandq_u8(is_after_d4_u8x16, //
-                                                sz_utf8_uncased_in_byte_range_u8x16_neon_(text_u8x16, 0xB1, 0x4F));
+                                                sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0xB1, 0x4F));
         uint8x16_t is_d5_low_u8x16 = vandq_u8(is_after_d5_u8x16, //
-                                              sz_utf8_uncased_in_byte_range_u8x16_neon_(text_u8x16, 0x80, 0x10));
+                                              sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0x80, 0x10));
         uint8x16_t is_d5_high_u8x16 = vandq_u8(is_after_d5_u8x16, //
-                                               sz_utf8_uncased_in_byte_range_u8x16_neon_(text_u8x16, 0x90, 0x07));
+                                               sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0x90, 0x07));
         is_minus_10_u8x16x2.val[register_index] = vorrq_u8(is_d4_upper_u8x16, is_d5_high_u8x16);
         is_d5_low_u8x16x2.val[register_index] = is_d5_low_u8x16;
     }
 
-    uint8x16x2_t lead_plus_one_u8x16x2 = sz_utf8_uncased_next_bytes_u8x16x2_neon_(is_minus_10_u8x16x2);
+    uint8x16x2_t lead_plus_one_u8x16x2 = sz_utf8_uncased_next_u8x16x2_neon_(is_minus_10_u8x16x2);
     for (sz_size_t register_index = 0; register_index != 2; ++register_index) {
         // Disjoint positions merge into one offset vector and a single add
         uint8x16_t offsets_u8x16 = vandq_u8(is_minus_10_u8x16x2.val[register_index], vdupq_n_u8(0xF0));
@@ -811,10 +751,10 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_armenian_fold_u8x16x2_n
  */
 STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_armenian_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
                                                                                   sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_alarm_u8x16x2_t_` signature
+    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_search_alarm_neon_t_` signature
 
     // Two two-byte pairs anchored at their second byte; lead from `previous`, gated by `vmaxvq_u8`.
-    uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_bytes_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
 
     uint8x16_t any_danger_u8x16 = vdupq_n_u8(0);
     for (sz_size_t register_index = 0; register_index != 2; ++register_index) {
@@ -827,21 +767,6 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_armenian_alarm_u8x16x2_neon
         any_danger_u8x16 = vorrq_u8(any_danger_u8x16, danger_u8x16);
     }
     return vmaxvq_u8(any_danger_u8x16);
-}
-
-/**
- *  @brief Armenian uncased search for needles with safe slices up to 16 bytes.
- *  @sa sz_utf8_uncased_rune_safe_armenian_k
- */
-STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_armenian_neon_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,                  //
-    sz_cptr_t needle, sz_size_t needle_length,                      //
-    sz_utf8_uncased_needle_t const *needle_metadata,                //
-    sz_size_t *match_length) {
-    return sz_utf8_uncased_search_scripted_neon_( //
-        sz_utf8_uncased_search_armenian_fold_u8x16x2_neon_,
-        sz_utf8_uncased_search_armenian_alarm_u8x16x2_neon_, //
-        haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 }
 
 #pragma endregion Armenian Uncased Find
@@ -873,7 +798,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_armenian_neon_( //
  */
 STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_greek_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
     uint8x16x2_t result_u8x16x2 = sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_(text_u8x16x2);
-    uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_bytes_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
 
     uint8x16x4_t const ce_deltas_lut_u8x16x4 = vld1q_u8_x4(sz_utf8_uncased_greek_ce_deltas_lut_);
     uint8x16x4_t const ce_promotes_lut_u8x16x4 = vld1q_u8_x4(sz_utf8_uncased_greek_ce_promotes_lut_);
@@ -911,8 +836,8 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_greek_fold_u8x16x2_neon
     }
 
     // Propagate the lead rewrites back from the second-byte flags across the internal boundary
-    uint8x16x2_t promote_lead_u8x16x2 = sz_utf8_uncased_next_bytes_u8x16x2_neon_(promote_seconds_u8x16x2);
-    uint8x16x2_t micro_lead_u8x16x2 = sz_utf8_uncased_next_bytes_u8x16x2_neon_(micro_seconds_u8x16x2);
+    uint8x16x2_t promote_lead_u8x16x2 = sz_utf8_uncased_next_u8x16x2_neon_(promote_seconds_u8x16x2);
+    uint8x16x2_t micro_lead_u8x16x2 = sz_utf8_uncased_next_u8x16x2_neon_(micro_seconds_u8x16x2);
     for (sz_size_t register_index = 0; register_index != 2; ++register_index) {
         uint8x16_t offsets_u8x16 = partial_offsets_u8x16x2.val[register_index];
         offsets_u8x16 = vorrq_u8(offsets_u8x16, vandq_u8(promote_lead_u8x16x2.val[register_index], vdupq_n_u8(0x01)));
@@ -939,11 +864,11 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_greek_fold_u8x16x2_neon
  */
 STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_greek_alarm_u8x16x2_neon_(uint8x16x2_t text_u8x16x2,
                                                                                sz_u32_t load_mask) {
-    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_alarm_u8x16x2_t_` signature
+    sz_unused_(load_mask); // Present for the shared `sz_utf8_uncased_search_alarm_neon_t_` signature
 
     // Pair danger anchored at the second byte (lead from `previous`); the polytonic & archaic leads
     // E1/CD are blanket hazards flagged at their own lane. One `vmaxvq_u8` gates the danger branch.
-    uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_bytes_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
 
     uint8x16_t any_danger_u8x16 = vdupq_n_u8(0);
     for (sz_size_t register_index = 0; register_index != 2; ++register_index) {
@@ -977,21 +902,6 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_greek_alarm_u8x16x2_neon_(u
     return vmaxvq_u8(any_danger_u8x16);
 }
 
-/**
- *  @brief Greek uncased search for needles with safe slices up to 16 bytes.
- *  @sa sz_utf8_uncased_rune_safe_greek_k
- */
-STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_greek_neon_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,               //
-    sz_cptr_t needle, sz_size_t needle_length,                   //
-    sz_utf8_uncased_needle_t const *needle_metadata,             //
-    sz_size_t *match_length) {
-    return sz_utf8_uncased_search_scripted_neon_( //
-        sz_utf8_uncased_search_greek_fold_u8x16x2_neon_,
-        sz_utf8_uncased_search_greek_alarm_u8x16x2_neon_, //
-        haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
-}
-
 #pragma endregion Greek Uncased Find
 
 #pragma region Vietnamese Uncased Find
@@ -1017,8 +927,8 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_greek_neon_( //
  */
 STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_vietnamese_fold_u8x16x2_neon_(uint8x16x2_t text_u8x16x2) {
     uint8x16x2_t result_u8x16x2 = sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_(text_u8x16x2);
-    uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_bytes_u8x16x2_neon_(text_u8x16x2);
-    uint8x16x2_t previous2_bytes_u8x16x2 = sz_utf8_uncased_previous_bytes_u8x16x2_neon_(previous_bytes_u8x16x2);
+    uint8x16x2_t previous_bytes_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t previous2_bytes_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(previous_bytes_u8x16x2);
 
     for (sz_size_t register_index = 0; register_index != 2; ++register_index) {
         uint8x16_t text_u8x16 = text_u8x16x2.val[register_index];
@@ -1031,16 +941,16 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_vietnamese_fold_u8x16x2
         uint8x16_t is_after_c6_u8x16 = vceqq_u8(previous_bytes_u8x16, vdupq_n_u8(0xC6));
 
         // 1. Latin-1 Supplement: C3 80-9E → +0x20, except '×' (C3 97)
-        uint8x16_t is_c3_target_u8x16 = vandq_u8(
-            is_after_c3_u8x16, vbicq_u8(sz_utf8_uncased_in_byte_range_u8x16_neon_(text_u8x16, 0x80, 0x1F),
-                                        vceqq_u8(text_u8x16, vdupq_n_u8(0x97))));
+        uint8x16_t is_c3_target_u8x16 = vandq_u8(is_after_c3_u8x16,
+                                                 vbicq_u8(sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0x80, 0x1F),
+                                                          vceqq_u8(text_u8x16, vdupq_n_u8(0x97))));
 
         // 2. Latin Extended-A: +1 on even seconds, except the inverted sub-ranges C4 B9-BE and
         //    C5 00-88 (the unsigned `≤ 88` bound mirrors the reference) which fold odd
         uint8x16_t is_odd_u8x16 = vceqq_u8(vandq_u8(text_u8x16, vdupq_n_u8(0x01)), vdupq_n_u8(0x01));
         uint8x16_t is_inverted_u8x16 = vorrq_u8(
-            vandq_u8(is_after_c4_u8x16, sz_utf8_uncased_in_byte_range_u8x16_neon_(text_u8x16, 0xB9, 0x06)),
-            vandq_u8(is_after_c5_u8x16, sz_utf8_uncased_in_byte_range_u8x16_neon_(text_u8x16, 0x00, 0x89)));
+            vandq_u8(is_after_c4_u8x16, sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0xB9, 0x06)),
+            vandq_u8(is_after_c5_u8x16, sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0x00, 0x89)));
         uint8x16_t is_extended_even_u8x16 = vbicq_u8(
             vbicq_u8(vorrq_u8(is_after_c4_u8x16, is_after_c5_u8x16), is_inverted_u8x16), is_odd_u8x16);
         uint8x16_t fold_extended_u8x16 = vorrq_u8(is_extended_even_u8x16, vandq_u8(is_inverted_u8x16, is_odd_u8x16));
@@ -1053,10 +963,9 @@ STRINGZILLA_OUTLINED uint8x16x2_t sz_utf8_uncased_search_vietnamese_fold_u8x16x2
         //    except the expanding E1 BA 96-9F block
         uint8x16_t is_after_e1_pair_u8x16 = vandq_u8(
             vceqq_u8(previous2_bytes_u8x16, vdupq_n_u8(0xE1)),
-            sz_utf8_uncased_in_byte_range_u8x16_neon_(previous_bytes_u8x16, 0xB8, 0x04));
-        uint8x16_t is_excluded_third_u8x16 = vandq_u8(
-            vceqq_u8(previous_bytes_u8x16, vdupq_n_u8(0xBA)),
-            sz_utf8_uncased_in_byte_range_u8x16_neon_(text_u8x16, 0x96, 0x0A));
+            sz_utf8_uncased_in_range_u8x16_neon_(previous_bytes_u8x16, 0xB8, 0x04));
+        uint8x16_t is_excluded_third_u8x16 = vandq_u8(vceqq_u8(previous_bytes_u8x16, vdupq_n_u8(0xBA)),
+                                                      sz_utf8_uncased_in_range_u8x16_neon_(text_u8x16, 0x96, 0x0A));
         uint8x16_t fold_e1_u8x16 = vbicq_u8(vbicq_u8(is_after_e1_pair_u8x16, is_excluded_third_u8x16), is_odd_u8x16);
 
         // Disjoint positions merge into one offset vector and a single add
@@ -1095,8 +1004,8 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_vietnamese_alarm_u8x16x2_ne
     // All hazards anchored at their second byte: lead from `previous`, the E1 BA expanding third
     // byte from `next`. The dense-E1 early exit is unnecessary now that the per-value movemasks are
     // gone - the whole alarm is a handful of `vceqq`/`vand` ops gated by one `vmaxvq_u8`.
-    uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_bytes_u8x16x2_neon_(text_u8x16x2);
-    uint8x16x2_t next_u8x16x2 = sz_utf8_uncased_next_bytes_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t next_u8x16x2 = sz_utf8_uncased_next_u8x16x2_neon_(text_u8x16x2);
 
     uint8x16_t any_danger_u8x16 = vdupq_n_u8(0);
     for (sz_size_t register_index = 0; register_index != 2; ++register_index) {
@@ -1106,7 +1015,7 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_vietnamese_alarm_u8x16x2_ne
 
         uint8x16_t danger_u8x16 = vandq_u8( // E1 BA 96-9F (expanding third byte)
             vandq_u8(vceqq_u8(text_u8x16, vdupq_n_u8(0xBA)), vceqq_u8(previous_u8x16, vdupq_n_u8(0xE1))),
-            sz_utf8_uncased_in_byte_range_u8x16_neon_(next_u8x16, 0x96, 0x0A));
+            sz_utf8_uncased_in_range_u8x16_neon_(next_u8x16, 0x96, 0x0A));
         danger_u8x16 = vorrq_u8( // Sharp S (C3 9F)
             danger_u8x16, vandq_u8(vceqq_u8(text_u8x16, vdupq_n_u8(0x9F)), vceqq_u8(previous_u8x16, vdupq_n_u8(0xC3))));
         danger_u8x16 = vorrq_u8( // Long S (C5 BF)
@@ -1118,21 +1027,6 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_vietnamese_alarm_u8x16x2_ne
         any_danger_u8x16 = vorrq_u8(any_danger_u8x16, danger_u8x16);
     }
     return vmaxvq_u8(any_danger_u8x16);
-}
-
-/**
- *  @brief Vietnamese uncased search for needles with safe slices up to 16 bytes.
- *  @sa sz_utf8_uncased_rune_safe_vietnamese_k
- */
-STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_vietnamese_neon_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,                    //
-    sz_cptr_t needle, sz_size_t needle_length,                        //
-    sz_utf8_uncased_needle_t const *needle_metadata,                  //
-    sz_size_t *match_length) {
-    return sz_utf8_uncased_search_scripted_neon_( //
-        sz_utf8_uncased_search_vietnamese_fold_u8x16x2_neon_,
-        sz_utf8_uncased_search_vietnamese_alarm_u8x16x2_neon_, //
-        haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 }
 
 #pragma endregion Vietnamese Uncased Find
@@ -1161,8 +1055,8 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_georgian_alarm_u8x16x2_neon
 
     // E1 B2 = Mtavruli; E1 82 refines on the A0-E5 third (next) byte for Asomtavruli; E2 B4 =
     // Nuskhuri. Anchored at the second byte (lead from `previous`), gated by one `vmaxvq_u8`.
-    uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_bytes_u8x16x2_neon_(text_u8x16x2);
-    uint8x16x2_t next_u8x16x2 = sz_utf8_uncased_next_bytes_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t previous_u8x16x2 = sz_utf8_uncased_previous_u8x16x2_neon_(text_u8x16x2);
+    uint8x16x2_t next_u8x16x2 = sz_utf8_uncased_next_u8x16x2_neon_(text_u8x16x2);
 
     uint8x16_t any_danger_u8x16 = vdupq_n_u8(0);
     for (sz_size_t register_index = 0; register_index != 2; ++register_index) {
@@ -1175,30 +1069,12 @@ STRINGZILLA_OUTLINED sz_u32_t sz_utf8_uncased_search_georgian_alarm_u8x16x2_neon
             vceqq_u8(text_u8x16, vdupq_n_u8(0xB2)), is_after_e1_u8x16);
         danger_u8x16 = vorrq_u8( // Asomtavruli (E1 82 A0-E5)
             danger_u8x16, vandq_u8(vandq_u8(vceqq_u8(text_u8x16, vdupq_n_u8(0x82)), is_after_e1_u8x16),
-                                   sz_utf8_uncased_in_byte_range_u8x16_neon_(next_u8x16, 0xA0, 0x46)));
+                                   sz_utf8_uncased_in_range_u8x16_neon_(next_u8x16, 0xA0, 0x46)));
         danger_u8x16 = vorrq_u8( // Nuskhuri (E2 B4)
             danger_u8x16, vandq_u8(vceqq_u8(text_u8x16, vdupq_n_u8(0xB4)), vceqq_u8(previous_u8x16, vdupq_n_u8(0xE2))));
         any_danger_u8x16 = vorrq_u8(any_danger_u8x16, danger_u8x16);
     }
     return vmaxvq_u8(any_danger_u8x16);
-}
-
-/**
- *  @brief Georgian uncased search for needles with safe slices up to 16 bytes.
- *  @sa sz_utf8_uncased_rune_safe_georgian_k
- *
- *  The fastest non-ASCII kernel: Mkhedruli is caseless, so the fold callback is just the
- *  ASCII fold for mixed Latin text and the alarm only watches for the historical scripts.
- */
-STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_georgian_neon_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,                  //
-    sz_cptr_t needle, sz_size_t needle_length,                      //
-    sz_utf8_uncased_needle_t const *needle_metadata,                //
-    sz_size_t *match_length) {
-    return sz_utf8_uncased_search_scripted_neon_( //
-        sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_,
-        sz_utf8_uncased_search_georgian_alarm_u8x16x2_neon_, //
-        haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 }
 
 #pragma endregion Georgian Uncased Find
@@ -1217,11 +1093,11 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_find_cased_neon_(sz_cptr_t str, sz_size_t l
 
         // 1. ASCII letter check (zeros beyond the string are fine - not letters)
         sz_u32_t is_upper_mask = sz_utf8_uncased_movemask_u8x16x2_neon_(
-            sz_utf8_uncased_in_byte_range_u8x16_neon_(low_u8x16, 'A', 26),
-            sz_utf8_uncased_in_byte_range_u8x16_neon_(high_u8x16, 'A', 26));
+            sz_utf8_uncased_in_range_u8x16_neon_(low_u8x16, 'A', 26),
+            sz_utf8_uncased_in_range_u8x16_neon_(high_u8x16, 'A', 26));
         sz_u32_t is_lower_mask = sz_utf8_uncased_movemask_u8x16x2_neon_(
-            sz_utf8_uncased_in_byte_range_u8x16_neon_(low_u8x16, 'a', 26),
-            sz_utf8_uncased_in_byte_range_u8x16_neon_(high_u8x16, 'a', 26));
+            sz_utf8_uncased_in_range_u8x16_neon_(low_u8x16, 'a', 26),
+            sz_utf8_uncased_in_range_u8x16_neon_(high_u8x16, 'a', 26));
         if (is_upper_mask | is_lower_mask) return sz_utf8_find_cased_serial_(text_cursor, length);
 
         // 2. Check for non-ASCII in lead positions
@@ -1267,8 +1143,8 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_find_cased_neon_(sz_cptr_t str, sz_size_t l
             // D0-D1: Cyrillic, D4-D6: Armenian (D6 needed for small letters U+0580+)
             if (is_two_mask) {
                 sz_u32_t is_bicameral_mask = sz_utf8_uncased_movemask_u8x16x2_neon_(
-                    sz_utf8_uncased_in_byte_range_u8x16_neon_(low_u8x16, 0xC3, 0x14),
-                    sz_utf8_uncased_in_byte_range_u8x16_neon_(high_u8x16, 0xC3, 0x14));
+                    sz_utf8_uncased_in_range_u8x16_neon_(low_u8x16, 0xC3, 0x14),
+                    sz_utf8_uncased_in_range_u8x16_neon_(high_u8x16, 0xC3, 0x14));
 
                 // Special case: C2 B5 = U+00B5 MICRO SIGN folds to Greek mu (U+03BC)
                 sz_u32_t is_c2_mask = sz_utf8_uncased_movemask_u8x16x2_neon_(vceqq_u8(low_u8x16, vdupq_n_u8(0xC2)),
@@ -1303,28 +1179,26 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_find_cased_neon_(sz_cptr_t str, sz_size_t l
                 sz_u32_t is_e2_mask = sz_utf8_uncased_movemask_u8x16x2_neon_(vceqq_u8(low_u8x16, vdupq_n_u8(0xE2)),
                                                                              vceqq_u8(high_u8x16, vdupq_n_u8(0xE2))) &
                                       is_three_mask;
-                if (is_e2_mask) {
-                    sz_u32_t e2_second_safe_mask = sz_utf8_uncased_movemask_u8x16x2_neon_(
-                        sz_utf8_uncased_in_byte_range_u8x16_neon_(low_u8x16, 0x80, 0x04),
-                        sz_utf8_uncased_in_byte_range_u8x16_neon_(high_u8x16, 0x80, 0x04));
-                    if ((is_e2_mask << 1) & ~e2_second_safe_mask)
-                        return sz_utf8_find_cased_serial_(text_cursor, length);
-                }
+                int const is_cased_e2 = is_e2_mask &&
+                                        ((is_e2_mask << 1) &
+                                         ~sz_utf8_uncased_movemask_u8x16x2_neon_(
+                                             sz_utf8_uncased_in_range_u8x16_neon_(low_u8x16, 0x80, 0x04),
+                                             sz_utf8_uncased_in_range_u8x16_neon_(high_u8x16, 0x80, 0x04)));
+                if (is_cased_e2) return sz_utf8_find_cased_serial_(text_cursor, length);
 
                 // EA: Bicameral second bytes 99-9F, AC-AE
                 sz_u32_t is_ea_mask = sz_utf8_uncased_movemask_u8x16x2_neon_(vceqq_u8(low_u8x16, vdupq_n_u8(0xEA)),
                                                                              vceqq_u8(high_u8x16, vdupq_n_u8(0xEA))) &
                                       is_three_mask;
-                if (is_ea_mask) {
-                    sz_u32_t is_99_range_mask = sz_utf8_uncased_movemask_u8x16x2_neon_(
-                        sz_utf8_uncased_in_byte_range_u8x16_neon_(low_u8x16, 0x99, 0x07),
-                        sz_utf8_uncased_in_byte_range_u8x16_neon_(high_u8x16, 0x99, 0x07));
-                    sz_u32_t is_ac_range_mask = sz_utf8_uncased_movemask_u8x16x2_neon_(
-                        sz_utf8_uncased_in_byte_range_u8x16_neon_(low_u8x16, 0xAC, 0x03),
-                        sz_utf8_uncased_in_byte_range_u8x16_neon_(high_u8x16, 0xAC, 0x03));
-                    if ((is_ea_mask << 1) & (is_99_range_mask | is_ac_range_mask))
-                        return sz_utf8_find_cased_serial_(text_cursor, length);
-                }
+                int const is_cased_ea = is_ea_mask &&
+                                        ((is_ea_mask << 1) &
+                                         (sz_utf8_uncased_movemask_u8x16x2_neon_(
+                                              sz_utf8_uncased_in_range_u8x16_neon_(low_u8x16, 0x99, 0x07),
+                                              sz_utf8_uncased_in_range_u8x16_neon_(high_u8x16, 0x99, 0x07)) |
+                                          sz_utf8_uncased_movemask_u8x16x2_neon_(
+                                              sz_utf8_uncased_in_range_u8x16_neon_(low_u8x16, 0xAC, 0x03),
+                                              sz_utf8_uncased_in_range_u8x16_neon_(high_u8x16, 0xAC, 0x03))));
+                if (is_cased_ea) return sz_utf8_find_cased_serial_(text_cursor, length);
             }
         }
 
@@ -1359,36 +1233,47 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_neon_( //
             return sz_utf8_uncased_search_ascii_3probe_neon_( //
                 haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
         else
-            return sz_utf8_uncased_search_ascii_4probe_neon_( //
+            return sz_utf8_uncased_search_scripted_neon_(                          //
+                sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_, STRINGZILLA_NULL, //
                 haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
     }
 
     if (needle_metadata->script == sz_utf8_uncased_rune_safe_western_europe_k)
-        return sz_utf8_uncased_search_western_europe_neon_( //
+        return sz_utf8_uncased_search_scripted_neon_( //
+            sz_utf8_uncased_search_western_europe_fold_u8x16x2_neon_,
+            sz_utf8_uncased_search_western_europe_alarm_u8x16x2_neon_, //
             haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 
     if (needle_metadata->script == sz_utf8_uncased_rune_safe_central_europe_k)
-        return sz_utf8_uncased_search_central_europe_neon_( //
+        return sz_utf8_uncased_search_scripted_neon_( //
+            sz_utf8_uncased_search_central_europe_fold_u8x16x2_neon_,
+            sz_utf8_uncased_search_central_europe_alarm_u8x16x2_neon_, //
             haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 
     if (needle_metadata->script == sz_utf8_uncased_rune_safe_cyrillic_k)
-        return sz_utf8_uncased_search_cyrillic_neon_( //
+        return sz_utf8_uncased_search_scripted_neon_(                                                                //
+            sz_utf8_uncased_search_cyrillic_fold_u8x16x2_neon_, sz_utf8_uncased_search_cyrillic_alarm_u8x16x2_neon_, //
             haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 
     if (needle_metadata->script == sz_utf8_uncased_rune_safe_greek_k)
-        return sz_utf8_uncased_search_greek_neon_( //
+        return sz_utf8_uncased_search_scripted_neon_(                                                          //
+            sz_utf8_uncased_search_greek_fold_u8x16x2_neon_, sz_utf8_uncased_search_greek_alarm_u8x16x2_neon_, //
             haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 
     if (needle_metadata->script == sz_utf8_uncased_rune_safe_armenian_k)
-        return sz_utf8_uncased_search_armenian_neon_( //
+        return sz_utf8_uncased_search_scripted_neon_(                                                                //
+            sz_utf8_uncased_search_armenian_fold_u8x16x2_neon_, sz_utf8_uncased_search_armenian_alarm_u8x16x2_neon_, //
             haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 
     if (needle_metadata->script == sz_utf8_uncased_rune_safe_vietnamese_k)
-        return sz_utf8_uncased_search_vietnamese_neon_( //
+        return sz_utf8_uncased_search_scripted_neon_( //
+            sz_utf8_uncased_search_vietnamese_fold_u8x16x2_neon_,
+            sz_utf8_uncased_search_vietnamese_alarm_u8x16x2_neon_, //
             haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 
     if (needle_metadata->script == sz_utf8_uncased_rune_safe_georgian_k)
-        return sz_utf8_uncased_search_georgian_neon_( //
+        return sz_utf8_uncased_search_scripted_neon_(                                                             //
+            sz_utf8_uncased_search_ascii_fold_u8x16x2_neon_, sz_utf8_uncased_search_georgian_alarm_u8x16x2_neon_, //
             haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 
     // No suitable SIMD path found (needle has complex Unicode), fall back to serial

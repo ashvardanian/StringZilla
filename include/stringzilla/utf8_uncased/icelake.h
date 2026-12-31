@@ -44,7 +44,7 @@ extern "C" {
  *  @param[in] text_u8x64 The text ZMM register.
  *  @return The folded ZMM register.
  */
-STRINGZILLA_INLINE __m512i sz_utf8_uncased_search_ascii_fold_zmm_icelake_(__m512i text_u8x64) {
+STRINGZILLA_INLINE __m512i sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(__m512i text_u8x64) {
     __m512i const a_upper_u8x64 = _mm512_set1_epi8('A');
     __m512i const range26_u8x64 = _mm512_set1_epi8(26);
     __m512i const x_20_u8x64 = _mm512_set1_epi8(0x20);
@@ -89,10 +89,10 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_3probe_icelake_( //
     // Main loop
     while (haystack_ptr + 64 + offset_last <= haystack_end) {
         // 3 parallel loads from different offsets - all hit L1 cache
-        haystack_first_vec.zmm = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(_mm512_loadu_si512(haystack_ptr));
-        haystack_second_vec.zmm = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(
+        haystack_first_vec.zmm = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(_mm512_loadu_si512(haystack_ptr));
+        haystack_second_vec.zmm = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(
             _mm512_loadu_si512(haystack_ptr + offset_second));
-        haystack_last_vec.zmm = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(
+        haystack_last_vec.zmm = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(
             _mm512_loadu_si512(haystack_ptr + offset_last));
 
         // XOR for difference detection - 0 where probe matches
@@ -135,11 +135,11 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_3probe_icelake_( //
         __mmask64 load_second_m64 = (remaining > offset_second) ? sz_u64_mask_until_(remaining - offset_second) : 0;
         __mmask64 load_last_m64 = (remaining > offset_last) ? sz_u64_mask_until_(remaining - offset_last) : 0;
 
-        haystack_first_vec.zmm = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(
+        haystack_first_vec.zmm = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(
             _mm512_maskz_loadu_epi8(load_first_m64, haystack_ptr));
-        haystack_second_vec.zmm = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(
+        haystack_second_vec.zmm = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(
             _mm512_maskz_loadu_epi8(load_second_m64, haystack_ptr + offset_second));
-        haystack_last_vec.zmm = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(
+        haystack_last_vec.zmm = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(
             _mm512_maskz_loadu_epi8(load_last_m64, haystack_ptr + offset_last));
 
         __m512i diff_first_u8x64 = _mm512_xor_si512(haystack_first_vec.zmm, probe_first_vec.zmm);
@@ -210,12 +210,12 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_4probe_icelake_( //
     // Main loop
     while (haystack_ptr + 64 + offset_last <= haystack_end) {
         // 4 parallel loads from different offsets - all hit L1 cache
-        haystack_first_vec.zmm = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(_mm512_loadu_si512(haystack_ptr));
-        haystack_second_vec.zmm = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(
+        haystack_first_vec.zmm = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(_mm512_loadu_si512(haystack_ptr));
+        haystack_second_vec.zmm = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(
             _mm512_loadu_si512(haystack_ptr + offset_second));
-        haystack_third_vec.zmm = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(
+        haystack_third_vec.zmm = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(
             _mm512_loadu_si512(haystack_ptr + offset_third));
-        haystack_last_vec.zmm = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(
+        haystack_last_vec.zmm = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(
             _mm512_loadu_si512(haystack_ptr + offset_last));
 
         // XOR for difference detection - 0 where probe matches
@@ -239,7 +239,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_4probe_icelake_( //
             // Verify full window - probes don't cover all positions
             haystack_candidate_vec.xmm = _mm_maskz_loadu_epi8(folded_window_m16, haystack_candidate_ptr);
             haystack_candidate_vec.xmm = _mm512_castsi512_si128(
-                sz_utf8_uncased_search_ascii_fold_zmm_icelake_(_mm512_castsi128_si512(haystack_candidate_vec.xmm)));
+                sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(_mm512_castsi128_si512(haystack_candidate_vec.xmm)));
 
             __mmask16 window_mismatch_m16 = _mm_mask_cmpneq_epi8_mask(folded_window_m16, haystack_candidate_vec.xmm,
                                                                       needle_window_vec.xmm);
@@ -269,13 +269,13 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_4probe_icelake_( //
         __mmask64 load_third_m64 = (remaining > offset_third) ? sz_u64_mask_until_(remaining - offset_third) : 0;
         __mmask64 load_last_m64 = (remaining > offset_last) ? sz_u64_mask_until_(remaining - offset_last) : 0;
 
-        haystack_first_vec.zmm = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(
+        haystack_first_vec.zmm = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(
             _mm512_maskz_loadu_epi8(load_first_m64, haystack_ptr));
-        haystack_second_vec.zmm = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(
+        haystack_second_vec.zmm = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(
             _mm512_maskz_loadu_epi8(load_second_m64, haystack_ptr + offset_second));
-        haystack_third_vec.zmm = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(
+        haystack_third_vec.zmm = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(
             _mm512_maskz_loadu_epi8(load_third_m64, haystack_ptr + offset_third));
-        haystack_last_vec.zmm = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(
+        haystack_last_vec.zmm = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(
             _mm512_maskz_loadu_epi8(load_last_m64, haystack_ptr + offset_last));
 
         __m512i diff_first_u8x64 = _mm512_xor_si512(haystack_first_vec.zmm, probe_first_vec.zmm);
@@ -295,7 +295,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_4probe_icelake_( //
             // Verify full window
             haystack_candidate_vec.xmm = _mm_maskz_loadu_epi8(folded_window_m16, haystack_candidate_ptr);
             haystack_candidate_vec.xmm = _mm512_castsi512_si128(
-                sz_utf8_uncased_search_ascii_fold_zmm_icelake_(_mm512_castsi128_si512(haystack_candidate_vec.xmm)));
+                sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(_mm512_castsi128_si512(haystack_candidate_vec.xmm)));
 
             __mmask16 window_mismatch_m16 = _mm_mask_cmpneq_epi8_mask(folded_window_m16, haystack_candidate_vec.xmm,
                                                                       needle_window_vec.xmm);
@@ -321,13 +321,13 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_4probe_icelake_( //
 #pragma region Scripted Uncased Find
 
 /** Folds one ZMM register of haystack text using script-specific rules. */
-typedef __m512i (*sz_utf8_uncased_fold_zmm_t_)(__m512i text_u8x64);
+typedef __m512i (*sz_utf8_uncased_search_fold_icelake_t_)(__m512i text_u8x64);
 
 /**
  *  @brief Flags positions of "danger" characters that fold to a different byte width.
  *  @param[in] load_m64 Bitmask of the bytes loaded from the haystack, for tail-safe range checks.
  */
-typedef __mmask64 (*sz_utf8_uncased_alarm_zmm_t_)(__m512i text_u8x64, __mmask64 load_m64);
+typedef __mmask64 (*sz_utf8_uncased_search_alarm_icelake_t_)(__m512i text_u8x64, __mmask64 load_m64);
 
 /**
  *  @brief Shared scan loop behind all script-specific uncased searches.
@@ -336,9 +336,8 @@ typedef __mmask64 (*sz_utf8_uncased_alarm_zmm_t_)(__m512i text_u8x64, __mmask64 
  *  When found, verifies the head (backwards) and tail (forwards) using codepoint-by-codepoint
  *  comparison to handle variable-width folding correctly.
  *
- *  Every per-script kernel is a thin wrapper passing its own @p fold and @p alarm callbacks.
- *  The driver is force-inlined into each wrapper, so the callbacks resolve to direct calls
- *  with no indirect branches in the emitted code.
+ *  The driver is force-inlined at each call, so the script's own @p fold and @p alarm callbacks
+ *  resolve to direct calls with no indirect branches in the emitted code.
  *
  *  @param[in] fold Script-specific ZMM case-folding callback.
  *  @param[in] alarm Script-specific danger detection callback, or @c NULL if the script has no
@@ -352,8 +351,8 @@ typedef __mmask64 (*sz_utf8_uncased_alarm_zmm_t_)(__m512i text_u8x64, __mmask64 
  *  @return Pointer to match start or @c STRINGZILLA_NULL_CHAR if not found.
  */
 STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_icelake_( //
-    sz_utf8_uncased_fold_zmm_t_ fold,                                  //
-    sz_utf8_uncased_alarm_zmm_t_ alarm,                                //
+    sz_utf8_uncased_search_fold_icelake_t_ fold,                       //
+    sz_utf8_uncased_search_alarm_icelake_t_ alarm,                     //
     sz_cptr_t haystack, sz_size_t haystack_length,                     //
     sz_cptr_t needle, sz_size_t needle_length,                         //
     sz_utf8_uncased_needle_t const *needle_metadata,                   //
@@ -489,9 +488,9 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_icelake_( //
  *  @param[in] text_u8x64 The text ZMM register.
  *  @return The folded ZMM register.
  */
-STRINGZILLA_INLINE __m512i sz_utf8_uncased_search_western_europe_fold_naively_zmm_icelake_(__m512i text_u8x64) {
+STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_western_europe_fold_u8x64_icelake_(__m512i text_u8x64) {
     // Start with ASCII folded
-    __m512i result_u8x64 = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(text_u8x64);
+    __m512i result_u8x64 = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(text_u8x64);
 
     // Constants for Latin folding
     __m512i const x_20_u8x64 = _mm512_set1_epi8(0x20);
@@ -534,114 +533,32 @@ STRINGZILLA_INLINE __m512i sz_utf8_uncased_search_western_europe_fold_naively_zm
 }
 
 /**
- *  @brief Fold a ZMM register using Western European case-folding rules.
- *  @sa sz_utf8_uncased_rune_safe_western_europe_k
- *
- *  @param[in] text_u8x64 The text ZMM register.
- *  @return The folded ZMM register.
- */
-STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_western_europe_fold_efficiently_zmm_icelake_(__m512i text_u8x64) {
-    // No cheaper instruction selection has been found for this fold yet: the naive
-    // version already folds Latin-1 with a single masked range check and a blend.
-    return sz_utf8_uncased_search_western_europe_fold_naively_zmm_icelake_(text_u8x64);
-}
-
-/**
- *  @brief Naive alarm function for Western Europe danger zone detection.
+ *  @brief Alarm function for Western Europe danger zone detection.
  *
  *  Detects positions where danger characters occur that require special handling:
- *  - E1 BA 9E: 'ẞ' (U+1E9E, E1 BA 9E) → "ss" (U+0073 U+0073, 73 73) (3 bytes → 2 bytes)
- *  - E2 84 AA: 'K' (U+212A, E2 84 AA) → 'k' (U+006B, 6B) (3 bytes → 1 byte)
- *  - E2 84 AB: 'Å' (U+212B, E2 84 AB) → 'å' (U+00E5, C3 A5) (3 bytes → 2 bytes)
- *  - EF AC 80-86: Ligatures:
- *    - 'ﬀ' (U+FB00, EF AC 80) → "ff" (U+0066 U+0066, 66 66)
- *    - 'ﬁ' (U+FB01, EF AC 81) → "fi" (U+0066 U+0069, 66 69)
- *    - 'ﬂ' (U+FB02, EF AC 82) → "fl" (U+0066 U+006C, 66 6C)
- *    - 'ﬃ' (U+FB03, EF AC 83) → "ffi" (U+0066 U+0066 U+0069, 66 66 69)
- *    - 'ﬄ' (U+FB04, EF AC 84) → "ffl" (U+0066 U+0066 U+006C, 66 66 6C)
- *    - 'ﬅ' (U+FB05, EF AC 85) → "st" (U+0073 U+0074, 73 74)
- *    - 'ﬆ' (U+FB06, EF AC 86) → "st" (U+0073 U+0074, 73 74)
- *  - C5 BF: 'ſ' (U+017F, C5 BF) → 's' (U+0073, 73) (2 bytes → 1 byte)
- *  - C3 9F: 'ß' (U+00DF, C3 9F) → "ss" (U+0073 U+0073, 73 73) (2 bytes → 2 bytes, 1 rune → 2 runes)
  *
- *  Uses 12 CMPEQ operations (5 lead + 7 second byte checks).
+ *  - E1 BA 96-9E: 'ẖ'-'ẞ' all expand to ASCII-led sequences when folded
+ *  - E2 84 AA/AB: 'K' (U+212A) → 'k' and 'Å' (U+212B) → 'å' (3 bytes → 1-2 bytes)
+ *  - EF AC 80-86: Latin ligatures 'ﬀ'-'ﬆ' → ASCII pairs/triples
+ *  - C5 BF: 'ſ' (U+017F) → 's' (2 bytes → 1 byte)
+ *  - C5 B8: 'Ÿ' (U+0178) → 'ÿ' (C3 BF), crosses lead bytes
+ *  - C3 9F: 'ß' (U+00DF) → "ss" (1 rune → 2 runes)
  *
- *  @param[in] text_u8x64 The haystack ZMM register.
- *  @return Bitmask of positions where danger characters are detected.
+ *  Each of them starts with a 2-byte (lead, second) pair with a unique second byte, so the pair
+ *  test inverts: one VPERMB maps each second byte to the lead that would make it dangerous
+ *  (sentinel 0x00 otherwise), another VPERMB materializes the previous byte in-register, and a
+ *  single VPCMPEQB matches them up. Two qualifiers make it exact: the second byte must be a
+ *  continuation, as its low-6-bit VPERMB index aliases ASCII and lead bytes, and the previous byte
+ *  must be ≥ C0, which kills the sentinel matching a 0x00 byte and the zeroed lane 0. The
+ *  third-byte refinements, as E1 BA only expands for thirds 96-9E and E2 84 only for AA/AB, sit
+ *  behind a @c pair branch, so the hot path is 5 port-5 ops instead of 13 compares.
+ *
+ *  The rest of E1 BA covers Vietnamese letters that fold in place - flagging them blanket-style
+ *  would send dense Vietnamese text into the serial danger-zone scanner on every chunk.
  */
-STRINGZILLA_INLINE __mmask64 sz_utf8_uncased_search_western_europe_alarm_naively_zmm_icelake_(__m512i text_u8x64) {
-    // Lead byte constants
-    __m512i const x_e1_u8x64 = _mm512_set1_epi8((char)0xE1);
-    __m512i const x_e2_u8x64 = _mm512_set1_epi8((char)0xE2);
-    __m512i const x_ef_u8x64 = _mm512_set1_epi8((char)0xEF);
-    __m512i const x_c5_u8x64 = _mm512_set1_epi8((char)0xC5);
-    __m512i const x_c3_u8x64 = _mm512_set1_epi8((char)0xC3);
-
-    // Second/third byte constants
-    __m512i const x_ba_u8x64 = _mm512_set1_epi8((char)0xBA);
-    __m512i const x_84_u8x64 = _mm512_set1_epi8((char)0x84);
-    __m512i const x_ac_u8x64 = _mm512_set1_epi8((char)0xAC);
-    __m512i const x_bf_u8x64 = _mm512_set1_epi8((char)0xBF);
-    __m512i const x_9f_u8x64 = _mm512_set1_epi8((char)0x9F);
-    __m512i const x_aa_u8x64 = _mm512_set1_epi8((char)0xAA);
-    __m512i const x_ab_u8x64 = _mm512_set1_epi8((char)0xAB);
-
-    // Lead bytes (5 CMPEQ)
-    __mmask64 is_e1_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_e1_u8x64);
-    __mmask64 is_e2_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_e2_u8x64);
-    __mmask64 is_ef_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_ef_u8x64);
-    __mmask64 is_c5_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_c5_u8x64);
-    __mmask64 is_c3_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_c3_u8x64);
-
-    // Second/third bytes (7 CMPEQ)
-    __mmask64 is_ba_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_ba_u8x64);
-    __mmask64 is_84_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_84_u8x64);
-    __mmask64 is_ac_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_ac_u8x64);
-    __mmask64 is_bf_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_bf_u8x64);
-    __mmask64 is_9f_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_9f_u8x64);
-    __mmask64 is_aa_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_aa_u8x64);
-    __mmask64 is_ab_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_ab_u8x64);
-    __mmask64 is_b8_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, _mm512_set1_epi8((char)0xB8));
-
-    // E1 BA is dangerous only when the third byte is 96-9E ('ẖ'-'ẞ': all expand to ASCII-led
-    // sequences when folded). The rest of E1 BA covers Vietnamese 'Ạ'-'ỿ'-class letters that
-    // fold in place - flagging them blanket-style sent dense Vietnamese text into the serial
-    // danger-zone scanner on every chunk. The third-byte refinement is branched-over since
-    // most non-Vietnamese text has no E1 BA pairs at all.
-    __mmask64 is_e1_ba_danger_m64 = (is_e1_m64 << 1) & is_ba_m64;
-    if (is_e1_ba_danger_m64) {
-        __mmask64 is_expanding_third_m64 = _mm512_cmplt_epu8_mask(
-            _mm512_sub_epi8(text_u8x64, _mm512_set1_epi8((char)0x96)), _mm512_set1_epi8(0x09));
-        is_e1_ba_danger_m64 &= is_expanding_third_m64 >> 1;
-    }
-
-    // Danger mask construction (checking third bytes for E1 BA and E2 84 to avoid false positives)
-    return is_e1_ba_danger_m64 |                                             // Capital Sharp S & co (E1 BA 96-9E)
-           ((is_e2_m64 << 1) & is_84_m64 & ((is_aa_m64 | is_ab_m64) >> 1)) | // Kelvin/Angstrom (E2 84 AA/AB)
-           ((is_ef_m64 << 1) & is_ac_m64) |                                  // Ligatures (EF AC xx)
-           ((is_c5_m64 << 1) & is_bf_m64) |                                  // Long S (C5 BF)
-           ((is_c5_m64 << 1) & is_b8_m64) |                                  // 'Ÿ' (C5 B8) → 'ÿ' (C3 BF)
-           ((is_c3_m64 << 1) & is_9f_m64);                                   // Sharp S (C3 9F)
-}
-
-/**
- *  @brief Optimized alarm function for Western Europe danger zone detection.
- *
- *  Every Western European danger sequence starts with a 2-byte (lead, second) pair with a unique
- *  second byte, so the pair test inverts: one VPERMB maps each second byte to the lead that would
- *  make it dangerous (sentinel 0x00 otherwise), another VPERMB materializes the previous byte
- *  in-register, and a single VPCMPEQB matches them up. Two qualifiers make it exact: the second
- *  byte must be a continuation, as its low-6-bit VPERMB index aliases ASCII and lead bytes, and the
- *  previous byte must be ≥ C0, which kills the sentinel matching a 0x00 byte and the zeroed lane 0.
- *  The third-byte refinements, as E1 BA only expands for thirds 96-9E and E2 84 only for AA/AB, sit
- *  behind a @c pair branch, so the hot path is 5 port-5 ops instead of the naive 12 CMPEQs.
- *
- *  @param[in] text_u8x64 The text ZMM register to scan for danger bytes.
- *  @return Bitmask of positions where danger characters are detected.
- */
-STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_western_europe_alarm_efficiently_zmm_icelake_(
-    __m512i text_u8x64, __mmask64 load_m64) {
-    sz_unused_(load_m64); // Present for the shared `sz_utf8_uncased_alarm_zmm_t_` signature
+STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_western_europe_alarm_u8x64_icelake_(__m512i text_u8x64,
+                                                                                          __mmask64 load_m64) {
+    sz_unused_(load_m64); // Present for the shared `sz_utf8_uncased_search_alarm_icelake_t_` signature
 
     // Index vector for materializing the previous byte: lane i takes byte i-1, lane 0 is zeroed
     __m512i const previous_byte_indices_u8x64 = _mm512_set_epi8( //
@@ -686,36 +603,7 @@ STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_western_europe_alarm_effic
         danger_m64 = (pair_m64 & ~(is_ba_m64 | is_84_m64)) | ba_pair_m64 | kelvin_pair_m64;
     }
 
-    sz_assert_(danger_m64 == sz_utf8_uncased_search_western_europe_alarm_naively_zmm_icelake_(text_u8x64) &&
-               "Efficient Western European alarm must match naive implementation");
     return danger_m64;
-}
-
-/**
- *  @brief Western European uncased search for needles with safe slices up to 16 bytes.
- *  @sa sz_utf8_uncased_rune_safe_western_europe_k
- *
- *  Scans the entire haystack from byte 0, looking for the folded window pattern. When found,
- *  verifies the head (backwards) and tail (forwards) using codepoint-by-codepoint comparison to
- *  handle variable-width folding correctly, e.g. 'ß' (U+00DF, C3 9F) → "ss" (U+0073 U+0073, 73 73).
- *
- *  @param[in] haystack Pointer to the haystack string.
- *  @param[in] haystack_length Length of the haystack in bytes.
- *  @param[in] needle Pointer to the full needle string.
- *  @param[in] needle_length Length of the full needle in bytes.
- *  @param[in] needle_metadata Pre-folded window content with probe positions.
- *  @param[out] match_length Haystack bytes consumed by the match.
- *  @return Pointer to match start or @c STRINGZILLA_NULL_CHAR if not found.
- */
-STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_western_europe_icelake_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,                           //
-    sz_cptr_t needle, sz_size_t needle_length,                               //
-    sz_utf8_uncased_needle_t const *needle_metadata,                         //
-    sz_size_t *match_length) {
-    return sz_utf8_uncased_search_scripted_icelake_( //
-        sz_utf8_uncased_search_western_europe_fold_efficiently_zmm_icelake_,
-        sz_utf8_uncased_search_western_europe_alarm_efficiently_zmm_icelake_, //
-        haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 }
 
 #pragma endregion Western European Uncased Find
@@ -729,109 +617,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_western_europe_icelake_( //
  *  @param[in] text_u8x64 The text ZMM register.
  *  @return The folded ZMM register.
  */
-STRINGZILLA_INLINE __m512i sz_utf8_uncased_search_central_europe_fold_naively_zmm_icelake_(__m512i text_u8x64) {
-    // Start with ASCII folded
-    __m512i result_u8x64 = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(text_u8x64);
-
-    // Constants for Latin folding
-    __m512i const x_20_u8x64 = _mm512_set1_epi8((char)0x20); // 32
-    __m512i const x_01_u8x64 = _mm512_set1_epi8((char)0x01); // 1
-
-    // Constants for Latin-1 Supplement (C3 lead byte)
-    // Range C3 80-9E (Uppercases), excluding C3 97 (×) and C3 9F (ß - not folded here)
-    __m512i const x_c3_u8x64 = _mm512_set1_epi8((char)0xC3);
-    __m512i const x_80_u8x64 = _mm512_set1_epi8((char)0x80);
-    __m512i const x_9e_u8x64 = _mm512_set1_epi8((char)0x9E);
-    __m512i const x_97_u8x64 = _mm512_set1_epi8((char)0x97);
-
-    // Constants for Latin Extended-A (C4, C5 lead bytes)
-    __m512i const x_c4_u8x64 = _mm512_set1_epi8((char)0xC4);
-    __m512i const x_c5_u8x64 = _mm512_set1_epi8((char)0xC5);
-
-    // 1. Latin-1 Supplement: C3 80-9E → +0x20
-    //    We check for C3 lead, then check if 2nd byte is in [80, 9E] and != 97
-    __mmask64 is_c3_m64 = _mm512_cmpeq_epi8_mask(result_u8x64, x_c3_u8x64);
-    __mmask64 is_after_c3_m64 = is_c3_m64 << 1;
-
-    __mmask64 is_latin1_range_m64 = _mm512_mask_cmpge_epu8_mask(is_after_c3_m64, result_u8x64, x_80_u8x64);
-    is_latin1_range_m64 &= _mm512_mask_cmple_epu8_mask(is_after_c3_m64, result_u8x64, x_9e_u8x64);
-    __mmask64 is_97_m64 = _mm512_mask_cmpeq_epi8_mask(is_after_c3_m64, result_u8x64, x_97_u8x64);
-
-    __mmask64 fold_latin1_m64 = is_latin1_range_m64 & ~is_97_m64;
-    result_u8x64 = _mm512_mask_add_epi8(result_u8x64, fold_latin1_m64, result_u8x64, x_20_u8x64);
-
-    // 2. Latin Extended-A: C4xx / C5xx case folding
-    //    The uppercase/lowercase parity pattern varies within Latin Extended-A:
-    //    - C4 80-B7 (U+0100-U+0137): uppercase = even second bytes
-    //    - C4 B9-BD (U+0139-U+013D): uppercase = odd (Ĺ,Ļ,Ľ → +1); 'ĸ' (C4 B8) is caseless,
-    //      'ľ' (C4 BE) is lowercase, and 'Ŀ' (C4 BF) folds across leads to 'ŀ' (C5 80),
-    //      so it is routed through the alarm instead
-    //    - C5 81-87 (U+0141-U+0147): uppercase = odd (Ł,Ń,Ņ,Ň → +1)
-    //    - C5 8A-B6 (U+014A-U+0176): uppercase = even (Ŋ-Ŷ → +1)
-    //    - C5 B9-BD (U+0179-U+017D): uppercase = odd (Ź,Ż,Ž → +1)
-    //    Not folded (handled elsewhere or excluded):
-    //    - 'ŀ' (U+0140, C5 80)
-    //    - 'ň' (U+0148, C5 88)
-    //    - 'ŉ' (U+0149, C5 89) → "ʼn" (U+02BC U+006E, CA BC 6E)
-    //    - 'ŷ' (U+0177, C5 B7)
-    //    - 'Ÿ' (U+0178, C5 B8) → 'ÿ' (U+00FF, C3 BF)
-    //    - 'ž' (U+017E, C5 BE)
-    //    - 'ſ' (U+017F, C5 BF) → 's' (U+0073, 73)
-    __mmask64 is_c4_m64 = _mm512_cmpeq_epi8_mask(result_u8x64, x_c4_u8x64);
-    __mmask64 is_c5_m64 = _mm512_cmpeq_epi8_mask(result_u8x64, x_c5_u8x64);
-    __mmask64 is_after_c4_m64 = is_c4_m64 << 1;
-    __mmask64 is_after_c5_m64 = is_c5_m64 << 1;
-
-    __mmask64 is_even_m64 = _mm512_testn_epi8_mask(result_u8x64, x_01_u8x64); // (val & 1) == 0
-    __mmask64 is_odd_m64 = ~is_even_m64;
-
-    // C5 sub-range detection for second bytes
-    __m512i const x_81_u8x64 = _mm512_set1_epi8((char)0x81);
-    __m512i const x_87_u8x64 = _mm512_set1_epi8((char)0x87);
-    __m512i const x_8a_u8x64 = _mm512_set1_epi8((char)0x8A);
-    __m512i const x_b6_u8x64 = _mm512_set1_epi8((char)0xB6);
-    __m512i const x_b9_u8x64 = _mm512_set1_epi8((char)0xB9);
-    __m512i const x_bd_u8x64 = _mm512_set1_epi8((char)0xBD);
-    __m512i const x_b7_u8x64 = _mm512_set1_epi8((char)0xB7);
-
-    // C4 80-B7: even = uppercase
-    __mmask64 is_c4_80_b7_m64 = _mm512_mask_cmpge_epu8_mask(is_after_c4_m64, result_u8x64, x_80_u8x64);
-    is_c4_80_b7_m64 &= _mm512_mask_cmple_epu8_mask(is_after_c4_m64, result_u8x64, x_b7_u8x64);
-
-    // C4 B9-BD: odd = uppercase (Ĺ,Ļ,Ľ)
-    __mmask64 is_c4_b9_bd_m64 = _mm512_mask_cmpge_epu8_mask(is_after_c4_m64, result_u8x64, x_b9_u8x64);
-    is_c4_b9_bd_m64 &= _mm512_mask_cmple_epu8_mask(is_after_c4_m64, result_u8x64, x_bd_u8x64);
-
-    // C5 81-87: odd = uppercase (Ł,Ń,Ņ,Ň)
-    __mmask64 is_c5_81_87_m64 = _mm512_mask_cmpge_epu8_mask(is_after_c5_m64, result_u8x64, x_81_u8x64);
-    is_c5_81_87_m64 &= _mm512_mask_cmple_epu8_mask(is_after_c5_m64, result_u8x64, x_87_u8x64);
-
-    // C5 8A-B6: even = uppercase (Ŋ-Ŷ)
-    __mmask64 is_c5_8a_b6_m64 = _mm512_mask_cmpge_epu8_mask(is_after_c5_m64, result_u8x64, x_8a_u8x64);
-    is_c5_8a_b6_m64 &= _mm512_mask_cmple_epu8_mask(is_after_c5_m64, result_u8x64, x_b6_u8x64);
-
-    // C5 B9-BD: odd = uppercase (Ź,Ż,Ž)
-    __mmask64 is_c5_b9_bd_m64 = _mm512_mask_cmpge_epu8_mask(is_after_c5_m64, result_u8x64, x_b9_u8x64);
-    is_c5_b9_bd_m64 &= _mm512_mask_cmple_epu8_mask(is_after_c5_m64, result_u8x64, x_bd_u8x64);
-
-    // Fold: C4 80-B7 even, C4 B9-BD odd, C5 81-87 odd, C5 8A-B6 even, C5 B9-BD odd
-    __mmask64 fold_latext_m64 = (is_c4_80_b7_m64 & is_even_m64) | (is_c4_b9_bd_m64 & is_odd_m64) |
-                                (is_c5_81_87_m64 & is_odd_m64) | (is_c5_8a_b6_m64 & is_even_m64) |
-                                (is_c5_b9_bd_m64 & is_odd_m64);
-
-    result_u8x64 = _mm512_mask_add_epi8(result_u8x64, fold_latext_m64, result_u8x64, x_01_u8x64);
-
-    return result_u8x64;
-}
-
-/**
- *  @brief Fold a ZMM register using Central European case-folding rules.
- *  @sa sz_utf8_uncased_rune_safe_central_europe_k
- *
- *  @param[in] text_u8x64 The text ZMM register.
- *  @return The folded ZMM register.
- */
-STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_central_europe_fold_efficiently_zmm_icelake_(__m512i text_u8x64) {
+STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_central_europe_fold_u8x64_icelake_(__m512i text_u8x64) {
     // Inline ASCII fold (avoiding function call overhead)
     __m512i const a_upper_u8x64 = _mm512_set1_epi8('A');
     __m512i const range26_u8x64 = _mm512_set1_epi8(26);
@@ -908,92 +694,28 @@ STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_central_europe_fold_efficien
                                                      0xFE);
     result_u8x64 = _mm512_add_epi8(result_u8x64, offset_u8x64);
 
-    sz_assert_(_mm512_cmpeq_epi8_mask(sz_utf8_uncased_search_central_europe_fold_naively_zmm_icelake_(text_u8x64),
-                                      result_u8x64) == (__mmask64)-1 &&
-               "Efficient Central European fold does not match naive implementation");
     return result_u8x64;
 }
 
 /**
- *  @brief Naive alarm function for Central Europe danger zone detection.
+ *  @brief Alarm function for Central Europe danger zone detection.
  *
  *  Detects positions where danger characters occur that require special handling:
- *  - E2 84 AA: 'K' (U+212A, E2 84 AA) → 'k' (U+006B, 6B) (3 bytes → 1 byte)
- *  - C3 9F: 'ß' (U+00DF, C3 9F) → "ss" (U+0073 U+0073, 73 73) (2 bytes → 2 bytes, 1 rune → 2 runes)
- *  - C4 B0: 'İ' (U+0130, C4 B0) → "i̇" (U+0069 U+0307, 69 CC 87) (2 bytes → 3 bytes)
- *  - C5 BF: 'ſ' (U+017F, C5 BF) → 's' (U+0073, 73) (2 bytes → 1 byte)
- *  - EF AC 80-86: Ligatures:
- *    - 'ﬀ' (U+FB00, EF AC 80) → "ff" (U+0066 U+0066, 66 66)
- *    - 'ﬁ' (U+FB01, EF AC 81) → "fi" (U+0066 U+0069, 66 69)
- *    - 'ﬂ' (U+FB02, EF AC 82) → "fl" (U+0066 U+006C, 66 6C)
- *    - 'ﬃ' (U+FB03, EF AC 83) → "ffi" (U+0066 U+0066 U+0069, 66 66 69)
- *    - 'ﬄ' (U+FB04, EF AC 84) → "ffl" (U+0066 U+0066 U+006C, 66 66 6C)
- *    - 'ﬅ' (U+FB05, EF AC 85) → "st" (U+0073 U+0074, 73 74)
- *    - 'ﬆ' (U+FB06, EF AC 86) → "st" (U+0073 U+0074, 73 74)
+ *  - E2 84: 'K' Kelvin sign (E2 84 AA, 3 bytes → 1 byte)
+ *  - C3 9F: 'ß' (U+00DF) → "ss" (1 rune → 2 runes)
+ *  - C4 B0: 'İ' (U+0130) → "i̇" (2 bytes → 3 bytes)
+ *  - C4 BF: 'Ŀ' (U+013F) → 'ŀ' (C5 80), crosses lead bytes
+ *  - C5 BF: 'ſ' (U+017F) → 's' (2 bytes → 1 byte)
+ *  - C5 B8: 'Ÿ' (U+0178) → 'ÿ' (C3 BF), crosses lead bytes
+ *  - EF AC 80-86: Latin ligatures 'ﬀ'-'ﬆ' → ASCII pairs/triples
  *
- *  Uses 10 CMPEQ operations (5 lead + 5 second byte checks).
- *
- *  @param[in] text_u8x64 The haystack ZMM register.
- *  @return Bitmask of positions where danger characters are detected.
+ *  The pair test inverts as in @ref sz_utf8_uncased_search_western_europe_alarm_u8x64_icelake_,
+ *  which takes 5 port-5 ops instead of 11 compares - and far fewer mask-register ops, which Clang
+ *  would otherwise pile onto the same ports.
  */
-STRINGZILLA_INLINE __mmask64 sz_utf8_uncased_search_central_europe_alarm_naively_zmm_icelake_(__m512i text_u8x64) {
-    // Lead byte constants
-    __m512i const x_e2_u8x64 = _mm512_set1_epi8((char)0xE2); // for Kelvin sign
-    __m512i const x_c3_u8x64 = _mm512_set1_epi8((char)0xC3); // for Sharp S
-    __m512i const x_c4_u8x64 = _mm512_set1_epi8((char)0xC4); // for Dotted I
-    __m512i const x_c5_u8x64 = _mm512_set1_epi8((char)0xC5); // for Long S
-    __m512i const x_ef_u8x64 = _mm512_set1_epi8((char)0xEF); // for ligatures
-
-    // Second byte constants
-    __m512i const x_84_u8x64 = _mm512_set1_epi8((char)0x84); // 2nd byte of Kelvin
-    __m512i const x_9f_u8x64 = _mm512_set1_epi8((char)0x9F); // 2nd byte of Sharp S
-    __m512i const x_b0_u8x64 = _mm512_set1_epi8((char)0xB0); // 2nd byte of Dotted I
-    __m512i const x_bf_u8x64 = _mm512_set1_epi8((char)0xBF); // 2nd byte of Long S
-    __m512i const x_ac_u8x64 = _mm512_set1_epi8((char)0xAC); // 2nd byte of ligatures
-
-    // Lead bytes (5 CMPEQ)
-    __mmask64 is_e2_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_e2_u8x64);
-    __mmask64 is_c3_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_c3_u8x64);
-    __mmask64 is_c4_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_c4_u8x64);
-    __mmask64 is_c5_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_c5_u8x64);
-    __mmask64 is_ef_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_ef_u8x64);
-
-    // Second bytes (5 CMPEQ)
-    __mmask64 is_84_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_84_u8x64);
-    __mmask64 is_9f_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_9f_u8x64);
-    __mmask64 is_b0_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_b0_u8x64);
-    __mmask64 is_bf_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_bf_u8x64);
-    __mmask64 is_ac_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_ac_u8x64);
-    __mmask64 is_b8_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, _mm512_set1_epi8((char)0xB8));
-
-    // Danger mask construction
-    return ((is_e2_m64 << 1) & is_84_m64) | // Kelvin (E2 84 AA)
-           ((is_c3_m64 << 1) & is_9f_m64) | // Sharp S (C3 9F)
-           ((is_c4_m64 << 1) & is_b0_m64) | // Dotted I (C4 B0)
-           ((is_c4_m64 << 1) & is_bf_m64) | // 'Ŀ' (C4 BF) → 'ŀ' (C5 80), crosses lead bytes
-           ((is_c5_m64 << 1) & is_bf_m64) | // Long S (C5 BF)
-           ((is_c5_m64 << 1) & is_b8_m64) | // 'Ÿ' (C5 B8) → 'ÿ' (C3 BF)
-           ((is_ef_m64 << 1) & is_ac_m64);  // Ligatures (EF AC xx)
-}
-
-/**
- *  @brief Optimized alarm function for Central Europe danger zone detection.
- *
- *  Every Central European danger character is a 2-byte (lead, second) pair with a unique second
- *  byte, so the pair test inverts naturally: one VPERMB maps each second byte to the lead that
- *  would make it dangerous (sentinel 0x00 otherwise), another VPERMB materializes the previous
- *  byte in-register, and a single VPCMPEQB matches them up. Two qualifiers make it exact:
- *  the second byte must be a continuation (its low-6-bit VPERMB index aliases ASCII and lead
- *  bytes), and the previous byte must be ≥ C0 (kills the sentinel matching a 0x00 byte and the
- *  zeroed lane 0). That is 5 port-5 ops instead of the naive 10 CMPEQs - and far fewer
- *  mask-register ops, which Clang would otherwise pile onto the same ports.
- *
- *  @param[in] text_u8x64 The haystack ZMM register.
- *  @return Bitmask of positions where danger characters are detected.
- */
-STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_central_europe_alarm_efficiently_zmm_icelake_(
-    __m512i text_u8x64, __mmask64 load_m64) {
-    sz_unused_(load_m64); // Present for the shared `sz_utf8_uncased_alarm_zmm_t_` signature
+STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_central_europe_alarm_u8x64_icelake_(__m512i text_u8x64,
+                                                                                          __mmask64 load_m64) {
+    sz_unused_(load_m64); // Present for the shared `sz_utf8_uncased_search_alarm_icelake_t_` signature
 
     // Index vector for materializing the previous byte: lane i takes byte i-1, lane 0 is zeroed
     __m512i const previous_byte_indices_u8x64 = _mm512_set_epi8( //
@@ -1028,93 +750,12 @@ STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_central_europe_alarm_effic
     __mmask64 is_bf_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, _mm512_set1_epi8((char)0xBF));
     danger_m64 |= (is_c4_m64 << 1) & is_bf_m64;
 
-    sz_assert_(danger_m64 == sz_utf8_uncased_search_central_europe_alarm_naively_zmm_icelake_(text_u8x64) &&
-               "Efficient Central European alarm must match naive implementation");
     return danger_m64;
-}
-
-/**
- *  @brief Central European uncased search for needles with safe slices up to 16 bytes.
- *  @sa sz_utf8_uncased_rune_safe_central_europe_k
- *
- *  @param[in] haystack Pointer to the haystack string.
- *  @param[in] haystack_length Length of the haystack in bytes.
- *  @param[in] needle Pointer to the full needle string.
- *  @param[in] needle_length Length of the full needle in bytes.
- *  @param[in] needle_metadata Safe window metadata.
- *  @param[out] match_length Haystack bytes consumed by the match.
- *  @return Pointer to match start or @c STRINGZILLA_NULL_CHAR if not found.
- */
-STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_central_europe_icelake_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,                           //
-    sz_cptr_t needle, sz_size_t needle_length,                               //
-    sz_utf8_uncased_needle_t const *needle_metadata,                         //
-    sz_size_t *match_length) {
-    return sz_utf8_uncased_search_scripted_icelake_( //
-        sz_utf8_uncased_search_central_europe_fold_efficiently_zmm_icelake_,
-        sz_utf8_uncased_search_central_europe_alarm_efficiently_zmm_icelake_, //
-        haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 }
 
 #pragma endregion Central European Uncased Find
 
 #pragma region Cyrillic Uncased Find
-
-/**
- *  @brief Fold a ZMM register using Cyrillic case-folding rules.
- *  @sa sz_utf8_uncased_rune_safe_cyrillic_k
- *
- *  Handles Basic Cyrillic (D0/D1) and Extended Cyrillic (D2/D3) ranges.
- *
- *  @param[in] text_u8x64 The text ZMM register.
- *  @return The folded ZMM register.
- */
-STRINGZILLA_INLINE __m512i sz_utf8_uncased_search_cyrillic_fold_naively_zmm_icelake_(__m512i text_u8x64) {
-    // Start with ASCII folded
-    __m512i result_u8x64 = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(text_u8x64);
-
-    // Constants for Basic Cyrillic Folding (D0/D1 only)
-    // Note: Extended Cyrillic (D2/D3) is BANNED - needles with D2/D3 use serial fallback
-    __m512i const x_10_u8x64 = _mm512_set1_epi8((char)0x10); // +16 for Extensions (D0 80-8F → D1 90-9F)
-    __m512i const x_20_u8x64 = _mm512_set1_epi8((char)0x20); // +/-32 for basic block shifts
-
-    // Lead Bytes:
-    __m512i const x_d0_u8x64 = _mm512_set1_epi8((char)0xD0); // Basic Cyrillic upper (U+0400-U+043F)
-    __m512i const x_d1_u8x64 = _mm512_set1_epi8((char)0xD1); // Basic Cyrillic lower (U+0440-U+047F)
-
-    // Range Boundary Constants:
-    __m512i const x_80_u8x64 = _mm512_set1_epi8((char)0x80);    // Base offset (0x80)
-    __m512i const x_90_u8x64 = _mm512_set1_epi8((char)0x90);    // D0: 'А' start
-    __m512i const x_a0_u8x64 = _mm512_set1_epi8((char)0xA0);    // D0: 'Р' start
-    __m512i const x_len16_u8x64 = _mm512_set1_epi8((char)0x10); // 16: D0 block length
-
-    // Basic Cyrillic (D0/D1 lead bytes) - U+0400 to U+047F
-    // Three sub-ranges need folding:
-    //   - Extensions:  D0 80-8F ('Ѐ'-'Џ') → D1 90-9F ('ѐ'-'џ') : lead D0→D1, second +0x10
-    //   - Basic A-Pe:  D0 90-9F ('А'-'П') → D0 B0-BF ('а'-'п') : lead unchanged, second +0x20
-    //   - Basic Er-Ya: D0 A0-AF ('Р'-'Я') → D1 80-8F ('р'-'я') : lead D0→D1, second -0x20
-    __mmask64 is_lead_d0_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_d0_u8x64);
-    __mmask64 is_after_d0_m64 = is_lead_d0_m64 << 1;
-
-    // Detect each uppercase sub-range (second bytes following D0)
-    __mmask64 is_ext_range_m64 = _mm512_mask_cmplt_epu8_mask( // D0 80-8F: Extensions 'Ѐ'-'Џ'
-        is_after_d0_m64, _mm512_sub_epi8(text_u8x64, x_80_u8x64), x_len16_u8x64);
-    __mmask64 is_basic1_range_m64 = _mm512_mask_cmplt_epu8_mask( // D0 90-9F: Basic 'А'-'П'
-        is_after_d0_m64, _mm512_sub_epi8(text_u8x64, x_90_u8x64), x_len16_u8x64);
-    __mmask64 is_basic2_range_m64 = _mm512_mask_cmplt_epu8_mask( // D0 A0-AF: Basic 'Р'-'Я'
-        is_after_d0_m64, _mm512_sub_epi8(text_u8x64, x_a0_u8x64), x_len16_u8x64);
-
-    // Change lead byte D0 → D1 for Extensions and Er-Ya (their lowercase lives in D1)
-    __mmask64 change_lead_m64 = (is_ext_range_m64 >> 1) | (is_basic2_range_m64 >> 1);
-    result_u8x64 = _mm512_mask_mov_epi8(result_u8x64, change_lead_m64, x_d1_u8x64);
-
-    // Apply second-byte transformations
-    result_u8x64 = _mm512_mask_add_epi8(result_u8x64, is_ext_range_m64, result_u8x64, x_10_u8x64);    // +0x10
-    result_u8x64 = _mm512_mask_add_epi8(result_u8x64, is_basic1_range_m64, result_u8x64, x_20_u8x64); // +0x20
-    result_u8x64 = _mm512_mask_sub_epi8(result_u8x64, is_basic2_range_m64, result_u8x64, x_20_u8x64); // -0x20
-
-    return result_u8x64;
-}
 
 /**
  *  @brief Fold a ZMM register using Cyrillic case-folding rules.
@@ -1128,9 +769,9 @@ STRINGZILLA_INLINE __m512i sz_utf8_uncased_search_cyrillic_fold_naively_zmm_icel
  *  @param[in] text_u8x64 The text ZMM register.
  *  @return The folded ZMM register.
  */
-STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_cyrillic_fold_efficiently_zmm_icelake_(__m512i text_u8x64) {
+STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_cyrillic_fold_u8x64_icelake_(__m512i text_u8x64) {
     // Start with ASCII folded
-    __m512i result_u8x64 = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(text_u8x64);
+    __m512i result_u8x64 = sz_utf8_uncased_search_ascii_fold_u8x64_icelake_(text_u8x64);
 
     // Constants for Basic Cyrillic Folding (D0/D1 only)
     // Note: Extended Cyrillic (D2/D3) is BANNED - needles with D2/D3 use serial fallback
@@ -1181,45 +822,21 @@ STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_cyrillic_fold_efficiently_zm
     __mmask64 change_lead_m64 = ((is_8x_m64 | is_ax_m64) >> 1) & is_d0_m64;
     result_u8x64 = _mm512_mask_mov_epi8(result_u8x64, change_lead_m64, x_d1_u8x64);
 
-    sz_assert_(_mm512_cmpeq_epi8_mask(sz_utf8_uncased_search_cyrillic_fold_naively_zmm_icelake_(text_u8x64),
-                                      result_u8x64) == (__mmask64)-1 &&
-               "Efficient Cyrillic fold does not match naive implementation");
     return result_u8x64;
 }
 
 /**
- *  @brief Naive alarm function for Cyrillic danger zone detection.
+ *  @brief Alarm function for Cyrillic danger zone detection.
  *
- *  Basic Cyrillic itself never changes byte width when folded, and Extended Cyrillic needles
- *  (D2/D3 leads) are banned at needle-analysis time. The one haystack-side hazard is Cyrillic
- *  Extended-C: 'ᲀ'-'ᲈ' (U+1C80-1C88, E1 B2 80-88) fold into basic 2-byte Cyrillic letters
- *  ('в', 'д', 'о', 'с', 'т', 'ъ', 'ѣ'), so a 3-byte haystack character can match a 2-byte
- *  needle character and must go through the serial danger-zone scanner.
- *
- *  @param[in] text_u8x64 The haystack ZMM register.
- *  @return Bitmask of positions where danger characters are detected.
+ *  Basic Cyrillic itself never changes byte width when folded, and Extended Cyrillic needles (D2/D3
+ *  leads) are banned at needle-analysis time. The one haystack-side hazard is Cyrillic Extended-C:
+ *  'ᲀ'-'ᲈ' (U+1C80-1C88, E1 B2 80-88) fold into basic 2-byte Cyrillic letters ('в', 'д', 'о', 'с',
+ *  'т', 'ъ', 'ѣ'), so a 3-byte haystack character can match a 2-byte needle character and must go
+ *  through the serial danger-zone scanner. The E1 B2 pair is absent from nearly all real Cyrillic
+ *  text, so the third-byte refinement hides behind a branch and the hot path is two compares.
  */
-STRINGZILLA_INLINE __mmask64 sz_utf8_uncased_search_cyrillic_alarm_naively_zmm_icelake_(__m512i text_u8x64) {
-    __mmask64 is_e1_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, _mm512_set1_epi8((char)0xE1));
-    __mmask64 is_b2_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, _mm512_set1_epi8((char)0xB2));
-    __mmask64 is_folding_third_m64 = _mm512_cmplt_epu8_mask(_mm512_sub_epi8(text_u8x64, _mm512_set1_epi8((char)0x80)),
-                                                            _mm512_set1_epi8(0x09));
-    return (is_e1_m64 << 1) & is_b2_m64 & (is_folding_third_m64 >> 1);
-}
-
-/**
- *  @brief Optimized alarm function for Cyrillic danger zone detection.
- *  @sa sz_utf8_uncased_search_cyrillic_alarm_naively_zmm_icelake_
- *
- *  The E1 B2 pair is absent from virtually all real Cyrillic text, so the third-byte
- *  refinement hides behind a branch and the hot path is two compares.
- *
- *  @param[in] text_u8x64 The haystack ZMM register.
- *  @param[in] load_m64 Present for the shared @ref sz_utf8_uncased_alarm_zmm_t_ signature.
- *  @return Bitmask of positions where danger characters are detected.
- */
-STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_cyrillic_alarm_efficiently_zmm_icelake_(__m512i text_u8x64,
-                                                                                              __mmask64 load_m64) {
+STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_cyrillic_alarm_u8x64_icelake_(__m512i text_u8x64,
+                                                                                    __mmask64 load_m64) {
     sz_unused_(load_m64);
     __mmask64 is_e1_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, _mm512_set1_epi8((char)0xE1));
     __mmask64 is_b2_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, _mm512_set1_epi8((char)0xB2));
@@ -1229,100 +846,12 @@ STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_cyrillic_alarm_efficiently
             _mm512_sub_epi8(text_u8x64, _mm512_set1_epi8((char)0x80)), _mm512_set1_epi8(0x09));
         danger_m64 &= is_folding_third_m64 >> 1;
     }
-    sz_assert_(danger_m64 == sz_utf8_uncased_search_cyrillic_alarm_naively_zmm_icelake_(text_u8x64) &&
-               "Efficient Cyrillic alarm must match naive implementation");
     return danger_m64;
-}
-
-/**
- *  @brief Cyrillic uncased search for needles with safe slices up to 16 bytes.
- *  @sa sz_utf8_uncased_rune_safe_cyrillic_k
- *
- *  @param[in] haystack Pointer to the haystack string.
- *  @param[in] haystack_length Length of the haystack in bytes.
- *  @param[in] needle Pointer to the full needle string.
- *  @param[in] needle_length Length of the full needle in bytes.
- *  @param[in] needle_metadata Safe window metadata.
- *  @param[out] match_length Haystack bytes consumed by the match.
- *  @return Pointer to match start or @c STRINGZILLA_NULL_CHAR if not found.
- */
-STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_cyrillic_icelake_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,                     //
-    sz_cptr_t needle, sz_size_t needle_length,                         //
-    sz_utf8_uncased_needle_t const *needle_metadata,                   //
-    sz_size_t *match_length) {
-    return sz_utf8_uncased_search_scripted_icelake_( //
-        sz_utf8_uncased_search_cyrillic_fold_efficiently_zmm_icelake_,
-        sz_utf8_uncased_search_cyrillic_alarm_efficiently_zmm_icelake_, //
-        haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 }
 
 #pragma endregion Cyrillic Uncased Find
 
 #pragma region Armenian Uncased Find
-
-/**
- *  @brief Fold a ZMM register using Armenian case-folding rules.
- *  @sa sz_utf8_uncased_rune_safe_armenian_k
- *
- *  @param[in] text_u8x64 The text ZMM register.
- *  @return The folded ZMM register.
- */
-STRINGZILLA_INLINE __m512i sz_utf8_uncased_search_armenian_fold_naively_zmm_icelake_(__m512i text_u8x64) {
-    // Start with ASCII folded
-    __m512i result_u8x64 = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(text_u8x64);
-
-    // Constants for Armenian folding
-    // Lead bytes:
-    __m512i const x_d4_u8x64 = _mm512_set1_epi8((char)0xD4);
-    __m512i const x_d5_u8x64 = _mm512_set1_epi8((char)0xD5);
-    __m512i const x_d6_u8x64 = _mm512_set1_epi8((char)0xD6);
-
-    // Range offsets:
-    __m512i const x_b1_u8x64 = _mm512_set1_epi8((char)0xB1);
-    __m512i const x_96_u8x64 = _mm512_set1_epi8((char)0x96);
-
-    // Transformation deltas:
-    __m512i const x_30_u8x64 = _mm512_set1_epi8((char)0x30); // 48
-    __m512i const x_10_u8x64 = _mm512_set1_epi8((char)0x10); // 16
-
-    // Identify Lead Bytes
-    __mmask64 is_d4_m64 = _mm512_cmpeq_epi8_mask(result_u8x64, x_d4_u8x64);
-    __mmask64 is_d5_m64 = _mm512_cmpeq_epi8_mask(result_u8x64, x_d5_u8x64);
-    __mmask64 is_after_d4_m64 = is_d4_m64 << 1;
-    __mmask64 is_after_d5_m64 = is_d5_m64 << 1;
-
-    // 1. D4 ranges (Uppercase D4 B1-BF → Lowercase D5 A1-AF)
-    // 'Ա' (D4 B1) ... 'Ձ' (D4 BF) → 'ա' (D5 A1) ... 'ձ' (D5 AF)
-    // Lead D4 → D5, Second B1-BF → A1-AF (-0x10)
-    __mmask64 is_d4_upper_m64 = _mm512_mask_cmpge_epu8_mask(is_after_d4_m64, result_u8x64, x_b1_u8x64);
-    // Upper bound implied by 0xFF (mask covers all B1-BF if we just check >= B1)
-
-    // Apply D4 transformations
-    result_u8x64 = _mm512_mask_mov_epi8(result_u8x64, is_d4_upper_m64 >> 1, x_d5_u8x64);          // Lead D4 → D5
-    result_u8x64 = _mm512_mask_sub_epi8(result_u8x64, is_d4_upper_m64, result_u8x64, x_10_u8x64); // Second -0x10
-
-    // 2. D5 ranges (Uppercase D5 80-96 → Lowercase D5 B0-BF / D6 80-86)
-    // Group 2a: D5 80-8F ('Ղ'-'Տ') → D5 B0-BF ('ղ'-'տ')
-    // Offset +0x30
-    __mmask64 is_d5_upper_subset1_m64 = _mm512_mask_cmple_epu8_mask(is_after_d5_m64, result_u8x64,
-                                                                    _mm512_set1_epi8((char)0x8F));
-    is_d5_upper_subset1_m64 &= _mm512_mask_cmpge_epu8_mask(is_after_d5_m64, result_u8x64, _mm512_set1_epi8((char)0x80));
-
-    result_u8x64 = _mm512_mask_add_epi8(result_u8x64, is_d5_upper_subset1_m64, result_u8x64, x_30_u8x64); // +0x30
-
-    // Group 2b: D5 90-96 ('Ր'-'Ֆ') → D6 80-86 ('ր'-'ֆ')
-    // Lead D5 → D6, Second 90-96 → 80-86 (-0x10)
-    __mmask64 is_d5_upper_subset2_m64 = _mm512_mask_cmpge_epu8_mask(is_after_d5_m64, result_u8x64,
-                                                                    _mm512_set1_epi8((char)0x90));
-    is_d5_upper_subset2_m64 &= _mm512_mask_cmple_epu8_mask(is_after_d5_m64, result_u8x64, x_96_u8x64);
-
-    result_u8x64 = _mm512_mask_mov_epi8(result_u8x64, is_d5_upper_subset2_m64 >> 1, x_d6_u8x64); // Lead D5 → D6
-    result_u8x64 = _mm512_mask_sub_epi8(result_u8x64, is_d5_upper_subset2_m64, result_u8x64,
-                                        x_10_u8x64); // Second -0x10
-
-    return result_u8x64;
-}
 
 /**
  *  @brief Fold a ZMM register using Armenian case-folding rules.
@@ -1336,7 +865,7 @@ STRINGZILLA_INLINE __m512i sz_utf8_uncased_search_armenian_fold_naively_zmm_icel
  *  @param[in] text_u8x64 The text ZMM register.
  *  @return The folded ZMM register.
  */
-STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_armenian_fold_efficiently_zmm_icelake_(__m512i text_u8x64) {
+STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_armenian_fold_u8x64_icelake_(__m512i text_u8x64) {
     // Inline ASCII fold (avoiding function call overhead)
     __m512i const a_upper_u8x64 = _mm512_set1_epi8('A');
     __m512i const range26_u8x64 = _mm512_set1_epi8(26);
@@ -1394,25 +923,20 @@ STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_armenian_fold_efficiently_zm
     // Single add applies all offsets simultaneously
     result_u8x64 = _mm512_add_epi8(result_u8x64, offset_u8x64);
 
-    sz_assert_(_mm512_cmpeq_epi8_mask(sz_utf8_uncased_search_armenian_fold_naively_zmm_icelake_(text_u8x64),
-                                      result_u8x64) == (__mmask64)-1 &&
-               "Efficient Armenian fold must match naive implementation");
     return result_u8x64;
 }
 
 /**
- *  @brief Naive alarm function for Armenian danger zone detection.
+ *  @brief Alarm function for Armenian danger zone detection.
  *
  *  Detects positions where danger characters occur that require special handling:
- *  - D6 87: 'և' (U+0587, D6 87) → "եւ" (U+0565 U+0582, D5 A5 D6 82) (2 bytes → 4 bytes)
- *  - EF AC 93-97: Armenian ligatures 'ﬓ'..'ﬗ' (U+FB13-U+FB17, EF AC 93-97) → 2 codepoints (4 bytes)
- *
- *  Uses 4 CMPEQ operations (2 lead + 2 second byte checks).
- *
- *  @param[in] text_u8x64 The haystack ZMM register.
- *  @return Bitmask of positions where danger characters are detected.
+ *  - D6 87: 'և' (U+0587) → "եւ" (D5 A5 D6 82), the Ech-Yiwn ligature (2 bytes → 4 bytes)
+ *  - EF AC 93-97: presentation-form ligatures 'ﬓ'-'ﬗ' (U+FB13-U+FB17) → 2 codepoints each
  */
-STRINGZILLA_INLINE __mmask64 sz_utf8_uncased_search_armenian_alarm_naively_zmm_icelake_(__m512i text_u8x64) {
+STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_armenian_alarm_u8x64_icelake_(__m512i text_u8x64,
+                                                                                    __mmask64 load_m64) {
+    sz_unused_(load_m64); // Present for the shared `sz_utf8_uncased_search_alarm_icelake_t_` signature
+
     // Lead byte constants
     __m512i const x_d6_u8x64 = _mm512_set1_epi8((char)0xD6); // for Ech-Yiwn
     __m512i const x_ef_u8x64 = _mm512_set1_epi8((char)0xEF); // for ligatures
@@ -1435,173 +959,9 @@ STRINGZILLA_INLINE __mmask64 sz_utf8_uncased_search_armenian_alarm_naively_zmm_i
     return ech_yiwn_m64 | ef_ac_m64;
 }
 
-/**
- *  @brief Optimized alarm function for Armenian danger zone detection.
- *
- *  Currently delegates to the naive implementation.
- *  Armenian has only 4 CMPEQ ops, so optimization overhead may not be worthwhile.
- *
- *  @param[in] text_u8x64 The haystack ZMM register.
- *  @return Bitmask of positions where danger characters are detected.
- */
-STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_armenian_alarm_efficiently_zmm_icelake_(__m512i text_u8x64,
-                                                                                              __mmask64 load_m64) {
-    sz_unused_(load_m64); // Present for the shared `sz_utf8_uncased_alarm_zmm_t_` signature
-
-    // Only 4 CMPEQ operations - optimization overhead likely not worth it
-    return sz_utf8_uncased_search_armenian_alarm_naively_zmm_icelake_(text_u8x64);
-}
-
-/**
- *  @brief Armenian uncased search for needles with safe slices up to 16 bytes.
- *  @sa sz_utf8_uncased_rune_safe_armenian_k
- *
- *  @param[in] haystack Pointer to the haystack string.
- *  @param[in] haystack_length Length of the haystack in bytes.
- *  @param[in] needle Pointer to the full needle string.
- *  @param[in] needle_length Length of the full needle in bytes.
- *  @param[in] needle_metadata Pre-folded window content with probe positions.
- *  @param[out] match_length Haystack bytes consumed by the match.
- *  @return Pointer to match start or @c STRINGZILLA_NULL_CHAR if not found.
- */
-STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_armenian_icelake_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,                     //
-    sz_cptr_t needle, sz_size_t needle_length,                         //
-    sz_utf8_uncased_needle_t const *needle_metadata,                   //
-    sz_size_t *match_length) {
-    return sz_utf8_uncased_search_scripted_icelake_( //
-        sz_utf8_uncased_search_armenian_fold_efficiently_zmm_icelake_,
-        sz_utf8_uncased_search_armenian_alarm_efficiently_zmm_icelake_, //
-        haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
-}
-
 #pragma endregion Armenian Uncased Find
 
 #pragma region Greek Uncased Find
-
-/**
- *  @brief Fold a ZMM register using Greek case-folding rules.
- *  @sa sz_utf8_uncased_rune_safe_greek_k
- *
- *  @param[in] text_u8x64 The text ZMM register.
- *  @return The folded ZMM register.
- */
-STRINGZILLA_INLINE __m512i sz_utf8_uncased_search_greek_fold_naively_zmm_icelake_(__m512i text_u8x64) {
-    // Start with ASCII folded
-    __m512i result_u8x64 = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(text_u8x64);
-
-    // Constants for Greek folding
-    // Lead bytes:
-    __m512i const x_ce_u8x64 = _mm512_set1_epi8((char)0xCE);
-    __m512i const x_cf_u8x64 = _mm512_set1_epi8((char)0xCF);
-    // 'µ' (U+00B5, C2 B5) → 'μ' (U+03BC, CE BC) in-place.
-    __m512i const x_c2_u8x64 = _mm512_set1_epi8((char)0xC2);
-    __m512i const x_b5_u8x64 = _mm512_set1_epi8((char)0xB5);
-    __m512i const x_bc_u8x64 = _mm512_set1_epi8((char)0xBC);
-
-    // Ranges for CE lead byte:
-    // CE 86-8F (Accented Upper): 'Ά' (86) ... 'Ώ' (8F)
-    // CE 91-9F (Basic Upper 1):  'Α' (91) ... 'Ο' (9F)
-    // CE A0-A9 (Basic Upper 2):  'Π' (A0) ... 'Ω' (A9)
-    // CE AA-AB (Dialytika Upper): 'Ϊ' (AA) ... 'Ϋ' (AB)
-    __m512i const x_86_u8x64 = _mm512_set1_epi8((char)0x86);
-    __m512i const x_8f_u8x64 = _mm512_set1_epi8((char)0x8F);
-    __m512i const x_91_u8x64 = _mm512_set1_epi8((char)0x91);
-    __m512i const x_9f_u8x64 = _mm512_set1_epi8((char)0x9F);
-    __m512i const x_a0_u8x64 = _mm512_set1_epi8((char)0xA0);
-    __m512i const x_a9_u8x64 = _mm512_set1_epi8((char)0xA9);
-    __m512i const x_aa_u8x64 = _mm512_set1_epi8((char)0xAA);
-    __m512i const x_ab_u8x64 = _mm512_set1_epi8((char)0xAB);
-
-    // Specific characters:
-    // 'ς' (U+03C2, CF 82) → 'σ' (U+03C3, CF 83)
-    __m512i const x_82_u8x64 = _mm512_set1_epi8((char)0x82);
-    __m512i const x_83_u8x64 = _mm512_set1_epi8((char)0x83);
-
-    // Offsets:
-    __m512i const x_20_u8x64 = _mm512_set1_epi8((char)0x20); // +32 (0x20)
-    __m512i const x_e0_u8x64 = _mm512_set1_epi8((char)0xE0); // -32 (0xE0)
-    __m512i const x_01_u8x64 = _mm512_set1_epi8((char)0x01); // +1 (0x01)
-
-    // Identify Lead Bytes
-    __mmask64 is_ce_m64 = _mm512_cmpeq_epi8_mask(result_u8x64, x_ce_u8x64);
-    __mmask64 is_cf_m64 = _mm512_cmpeq_epi8_mask(result_u8x64, x_cf_u8x64);
-    __mmask64 is_after_ce_m64 = is_ce_m64 << 1;
-    __mmask64 is_after_cf_m64 = is_cf_m64 << 1;
-
-    // 1. CE ranges (Uppercase → Lowercase)
-    // Basic Greek Upper (Range 1): CE 91-9F ('Α'-'Ο') → CE B1-BF ('α'-'ο') (Add 0x20)
-    __mmask64 is_basic1_m64 = _mm512_mask_cmpge_epu8_mask(is_after_ce_m64, result_u8x64, x_91_u8x64);
-    is_basic1_m64 &= _mm512_mask_cmple_epu8_mask(is_after_ce_m64, result_u8x64, x_9f_u8x64);
-
-    // Basic Greek Upper (Range 2): CE A0-A9 ('Π'-'Ω') → CF 80-89 ('π'-'ω') (Change lead CE->CF, subtract 0x20 from
-    // 2nd)
-    __mmask64 is_basic2_m64 = _mm512_mask_cmpge_epu8_mask(is_after_ce_m64, result_u8x64, x_a0_u8x64);
-    is_basic2_m64 &= _mm512_mask_cmple_epu8_mask(is_after_ce_m64, result_u8x64, x_a9_u8x64);
-
-    // Accented Greek Upper: CE 86-8F ('Ά'-'Ώ') → Lowercase
-    // Most map nicely: CE 8x → CE Ax (+20) or CE 8x → CF 8x (Lead change, 2nd same)
-    __mmask64 is_accented_m64 = _mm512_mask_cmpge_epu8_mask(is_after_ce_m64, result_u8x64, x_86_u8x64);
-    is_accented_m64 &= _mm512_mask_cmple_epu8_mask(is_after_ce_m64, result_u8x64, x_8f_u8x64);
-
-    // Sub-masks for specific transformations within the accented block
-    __mmask64 is_86_m64 = is_accented_m64 & _mm512_cmpeq_epi8_mask(result_u8x64, x_86_u8x64);
-
-    __mmask64 is_88_8a_m64 = is_accented_m64 & _mm512_cmpge_epu8_mask(result_u8x64, _mm512_set1_epi8((char)0x88));
-    is_88_8a_m64 &= _mm512_cmple_epu8_mask(result_u8x64, _mm512_set1_epi8((char)0x8A));
-
-    __mmask64 is_8c_m64 = is_accented_m64 & _mm512_cmpeq_epi8_mask(result_u8x64, _mm512_set1_epi8((char)0x8C));
-
-    __mmask64 is_8e_8f_m64 = is_accented_m64 & _mm512_cmpge_epu8_mask(result_u8x64, _mm512_set1_epi8((char)0x8E));
-
-    // Dialytika Greek Upper: CE AA-AB ('Ϊ', 'Ϋ') → CF 8A-8B (Lead CE->CF, 2nd -0x20)
-    __mmask64 is_dialytika_m64 = _mm512_mask_cmpge_epu8_mask(is_after_ce_m64, result_u8x64, x_aa_u8x64);
-    is_dialytika_m64 &= _mm512_mask_cmple_epu8_mask(is_after_ce_m64, result_u8x64, x_ab_u8x64);
-
-    // 2. CF ranges (Final Sigma)
-    // 'ς' (U+03C2, CF 82) → 'σ' (U+03C3, CF 83)
-    __mmask64 is_final_sigma_m64 = _mm512_mask_cmpeq_epi8_mask(is_after_cf_m64, result_u8x64, x_82_u8x64);
-
-    // Apply transformations using masked operations
-    // Apply Basic Greek Upper (Range 1)
-    result_u8x64 = _mm512_mask_add_epi8(result_u8x64, is_basic1_m64, result_u8x64, x_20_u8x64);
-
-    // Apply Basic Greek Upper (Range 2)
-    result_u8x64 = _mm512_mask_mov_epi8(result_u8x64, is_basic2_m64 >> 1, x_cf_u8x64); // Lead CE → CF
-    result_u8x64 = _mm512_mask_add_epi8(result_u8x64, is_basic2_m64, result_u8x64,
-                                        x_e0_u8x64); // 2nd -0x20 (using add E0)
-
-    // Apply Accented Greek Upper
-    // 1. Additions for Same-Block Mappings (CE → CE)
-    // 'Ά' → +0x26
-    result_u8x64 = _mm512_mask_add_epi8(result_u8x64, is_86_m64, result_u8x64, _mm512_set1_epi8(0x26));
-    // 'Έ', 'Ή', 'Ί' → +0x25
-    result_u8x64 = _mm512_mask_add_epi8(result_u8x64, is_88_8a_m64, result_u8x64, _mm512_set1_epi8(0x25));
-
-    // 2. Lead Byte Changes (CE → CF)
-    // 'Ό' (8C), 'Ύ' (8E), 'Ώ' (8F)
-    __mmask64 change_lead_m64 = (is_8c_m64 >> 1) | (is_8e_8f_m64 >> 1);
-    result_u8x64 = _mm512_mask_mov_epi8(result_u8x64, change_lead_m64, x_cf_u8x64);
-
-    // 3. Second Byte Changes for CF targets
-    // 'Ύ', 'Ώ' → -1
-    result_u8x64 = _mm512_mask_sub_epi8(result_u8x64, is_8e_8f_m64, result_u8x64, x_01_u8x64);
-
-    // Apply Dialytika Greek Upper
-    result_u8x64 = _mm512_mask_mov_epi8(result_u8x64, is_dialytika_m64 >> 1, x_cf_u8x64);
-    result_u8x64 = _mm512_mask_add_epi8(result_u8x64, is_dialytika_m64, result_u8x64, x_e0_u8x64); // -0x20
-
-    // Apply Final Sigma
-    result_u8x64 = _mm512_mask_mov_epi8(result_u8x64, is_final_sigma_m64, x_83_u8x64);
-
-    // Apply Micro Sign folding: 'µ' (U+00B5, C2 B5) → 'μ' (U+03BC, CE BC)
-    __mmask64 is_c2_m64 = _mm512_cmpeq_epi8_mask(result_u8x64, x_c2_u8x64);
-    __mmask64 is_micro_second_m64 = (is_c2_m64 << 1) & _mm512_cmpeq_epi8_mask(result_u8x64, x_b5_u8x64);
-    result_u8x64 = _mm512_mask_mov_epi8(result_u8x64, is_micro_second_m64 >> 1, x_ce_u8x64); // Lead C2 → CE
-    result_u8x64 = _mm512_mask_mov_epi8(result_u8x64, is_micro_second_m64, x_bc_u8x64);      // Second B5 → BC
-
-    return result_u8x64;
-}
 
 /**
  *  @brief Fold a ZMM register using Greek case-folding rules.
@@ -1618,7 +978,7 @@ STRINGZILLA_INLINE __m512i sz_utf8_uncased_search_greek_fold_naively_zmm_icelake
  *  @param[in] text_u8x64 The text ZMM register.
  *  @return The folded ZMM register.
  */
-STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_greek_fold_efficiently_zmm_icelake_(__m512i text_u8x64) {
+STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_greek_fold_u8x64_icelake_(__m512i text_u8x64) {
     // Inline ASCII fold (avoiding function call overhead)
     __m512i const a_upper_u8x64 = _mm512_set1_epi8('A');
     __m512i const range26_u8x64 = _mm512_set1_epi8(26);
@@ -1691,80 +1051,25 @@ STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_greek_fold_efficiently_zmm_i
     result_u8x64 = _mm512_mask_mov_epi8(result_u8x64, is_micro_second_m64 >> 1, x_ce_u8x64);
     result_u8x64 = _mm512_mask_mov_epi8(result_u8x64, is_micro_second_m64, _mm512_set1_epi8((char)0xBC));
 
-    sz_assert_(_mm512_cmpeq_epi8_mask(sz_utf8_uncased_search_greek_fold_naively_zmm_icelake_(text_u8x64),
-                                      result_u8x64) == (__mmask64)-1 &&
-               "Efficient Greek fold must match naive implementation");
     return result_u8x64;
 }
 
 /**
- *  @brief Detect danger zone positions in a ZMM register for Greek text.
+ *  @brief Alarm function for Greek danger zone detection.
  *
- *  Danger characters are those that expand during case folding or have alternative representations:
- *  - CE 90: 'ΐ' (U+0390) expands to 3 codepoints
- *  - CE B0: 'ΰ' (U+03B0) expands to 3 codepoints
- *  - CF 90,91,95,96: Greek symbols 'ϐ', 'ϑ', 'ϕ', 'ϖ'
- *  - CF B0,B1,B5: Greek symbols 'ϰ', 'ϱ', 'ϵ'
- *  - E2 84: Ohm sign 'Ω' prefix
- *  - E1: Polytonic Greek / Extensions
- *  - CD: Combining Diacritical Marks
- *
- *  @param[in] text_u8x64 The haystack ZMM register.
- *  @return Bitmask of positions where danger characters are detected.
+ *  Detects positions where danger characters occur that require special handling:
+ *  - CE 90 / CE B0: 'ΐ', 'ΰ' expand to 3 codepoints when folded
+ *  - CF 90, 91, 95, 96: Greek symbols 'ϐ', 'ϑ', 'ϕ', 'ϖ' fold to basic letters
+ *  - CF B0, B1, B4, B5: 'ϰ', 'ϱ', 'ϴ', 'ϵ' fold to basic letters ('ϴ' → CE B8 'θ')
+ *  - E2 84: Ohm sign 'Ω' (U+2126) prefix (3 bytes → 2 bytes)
+ *  - E1 (blanket): polytonic Greek Extended, with single-, double-, and triple-expanding folds
+ *  - CD (blanket): archaic letters and combining marks adjacent to the Greek block
  */
-STRINGZILLA_INLINE __mmask64 sz_utf8_uncased_search_greek_alarm_naively_zmm_icelake_(__m512i text_u8x64) {
-    // All constants local to function
-    __m512i const x_ce_u8x64 = _mm512_set1_epi8((char)0xCE);
-    __m512i const x_cf_u8x64 = _mm512_set1_epi8((char)0xCF);
-    __m512i const x_e2_u8x64 = _mm512_set1_epi8((char)0xE2);
-    __m512i const x_e1_u8x64 = _mm512_set1_epi8((char)0xE1);
-    __m512i const x_cd_u8x64 = _mm512_set1_epi8((char)0xCD);
-    __m512i const x_90_u8x64 = _mm512_set1_epi8((char)0x90);
-    __m512i const x_b0_u8x64 = _mm512_set1_epi8((char)0xB0);
-    __m512i const x_91_u8x64 = _mm512_set1_epi8((char)0x91);
-    __m512i const x_95_u8x64 = _mm512_set1_epi8((char)0x95);
-    __m512i const x_96_u8x64 = _mm512_set1_epi8((char)0x96);
-    __m512i const x_b1_u8x64 = _mm512_set1_epi8((char)0xB1);
-    __m512i const x_b5_u8x64 = _mm512_set1_epi8((char)0xB5);
-    __m512i const x_84_u8x64 = _mm512_set1_epi8((char)0x84);
+STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_greek_alarm_u8x64_icelake_(__m512i text_u8x64,
+                                                                                 __mmask64 load_m64) {
+    sz_unused_(load_m64); // Present for the shared `sz_utf8_uncased_search_alarm_icelake_t_` signature
 
-    // Lead bytes (5 CMPEQ)
-    __mmask64 is_ce_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_ce_u8x64);
-    __mmask64 is_cf_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_cf_u8x64);
-    __mmask64 is_e2_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_e2_u8x64);
-    __mmask64 is_e1_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_e1_u8x64);
-    __mmask64 is_cd_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_cd_u8x64);
-
-    // Second bytes (8 CMPEQ)
-    __mmask64 is_90_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_90_u8x64);
-    __mmask64 is_b0_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_b0_u8x64);
-    __mmask64 is_9x_m64 = is_90_m64 | _mm512_cmpeq_epi8_mask(text_u8x64, x_91_u8x64) | //
-                          _mm512_cmpeq_epi8_mask(text_u8x64, x_95_u8x64) |
-                          _mm512_cmpeq_epi8_mask(text_u8x64, x_96_u8x64);
-    __mmask64 is_bx_m64 = is_b0_m64 | _mm512_cmpeq_epi8_mask(text_u8x64, x_b1_u8x64) |
-                          _mm512_cmpeq_epi8_mask(text_u8x64, x_b5_u8x64) |
-                          _mm512_cmpeq_epi8_mask(text_u8x64, _mm512_set1_epi8((char)0xB4)); // 'ϴ' → 'θ' (CE B8)
-    __mmask64 is_84_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_84_u8x64);
-
-    // Danger mask construction
-    __mmask64 ce_danger_m64 = (is_ce_m64 << 1) & (is_90_m64 | is_b0_m64);
-    __mmask64 cf_danger_m64 = (is_cf_m64 << 1) & (is_9x_m64 | is_bx_m64);
-    __mmask64 e2_danger_m64 = (is_e2_m64 << 1) & is_84_m64;
-    return ce_danger_m64 | cf_danger_m64 | e2_danger_m64 | is_e1_m64 | is_cd_m64;
-}
-
-/**
- *  @brief Optimized danger zone detection for Greek text using bit-folded second-byte compares.
- *  @sa sz_utf8_uncased_search_greek_alarm_naively_zmm_icelake_
- *
- *  @param[in] text_u8x64 The haystack ZMM register.
- *  @return Bitmask of positions where danger characters are detected.
- */
-STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_greek_alarm_efficiently_zmm_icelake_(__m512i text_u8x64,
-                                                                                           __mmask64 load_m64) {
-    sz_unused_(load_m64); // Present for the shared `sz_utf8_uncased_alarm_zmm_t_` signature
-
-    // The naive reference burns 13 CMPEQs - all bound to port 5. The danger second bytes pair up
+    // A compare per byte value would take 13 port-5 ops. The danger second bytes pair up
     // across the 9x and Bx columns (90/B0, 91/B1, 95/B5), so clearing bit 5 with one VPANDD (a
     // port-0-capable op) lets a single compare cover each pair; only 96 stays an exact match,
     // since B6 ('϶') is safe and must not alias onto it. The CE/CF leads differ only in bit 0,
@@ -1807,32 +1112,7 @@ STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_greek_alarm_efficiently_zm
                            ((is_cf_m64 << 1) & (is_91_or_b1_m64 | is_95_or_b5_m64 | is_96_m64 | is_b4_m64)) |
                            ((is_e2_m64 << 1) & is_84_m64) | is_cd_m64 | is_e1_m64;
 
-    sz_assert_(danger_m64 == sz_utf8_uncased_search_greek_alarm_naively_zmm_icelake_(text_u8x64) &&
-               "Efficient Greek alarm must match naive implementation");
     return danger_m64;
-}
-
-/**
- *  @brief Greek uncased search for needles with safe slices up to 16 bytes.
- *  @sa sz_utf8_uncased_rune_safe_greek_k
- *
- *  @param[in] haystack Pointer to the haystack string.
- *  @param[in] haystack_length Length of the haystack in bytes.
- *  @param[in] needle Pointer to the full needle string.
- *  @param[in] needle_length Length of the full needle in bytes.
- *  @param[in] needle_metadata Pre-folded window content with probe positions.
- *  @param[out] match_length Haystack bytes consumed by the match.
- *  @return Pointer to match start or @c STRINGZILLA_NULL_CHAR if not found.
- */
-STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_greek_icelake_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,                  //
-    sz_cptr_t needle, sz_size_t needle_length,                      //
-    sz_utf8_uncased_needle_t const *needle_metadata,                //
-    sz_size_t *match_length) {
-    return sz_utf8_uncased_search_scripted_icelake_( //
-        sz_utf8_uncased_search_greek_fold_efficiently_zmm_icelake_,
-        sz_utf8_uncased_search_greek_alarm_efficiently_zmm_icelake_, //
-        haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 }
 
 #pragma endregion Greek Uncased Find
@@ -1846,117 +1126,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_greek_icelake_( //
  *  @param[in] text_u8x64 The text ZMM register.
  *  @return The folded ZMM register.
  */
-STRINGZILLA_INLINE __m512i sz_utf8_uncased_search_vietnamese_fold_naively_zmm_icelake_(__m512i text_u8x64) {
-    // Start with ASCII folded
-    __m512i result_u8x64 = sz_utf8_uncased_search_ascii_fold_zmm_icelake_(text_u8x64);
-
-    // Constants
-    __m512i const x_c3_u8x64 = _mm512_set1_epi8((char)0xC3);
-    __m512i const x_c4_u8x64 = _mm512_set1_epi8((char)0xC4);
-    __m512i const x_c5_u8x64 = _mm512_set1_epi8((char)0xC5);
-    __m512i const x_c6_u8x64 = _mm512_set1_epi8((char)0xC6);
-    __m512i const x_e1_u8x64 = _mm512_set1_epi8((char)0xE1);
-
-    __m512i const x_b8_u8x64 = _mm512_set1_epi8((char)0xB8);
-    __m512i const x_bb_u8x64 = _mm512_set1_epi8((char)0xBB);
-    __m512i const x_ba_u8x64 = _mm512_set1_epi8((char)0xBA);
-    __m512i const x_96_u8x64 = _mm512_set1_epi8((char)0x96);
-    __m512i const x_9f_u8x64 = _mm512_set1_epi8((char)0x9F);
-
-    __m512i const x_01_u8x64 = _mm512_set1_epi8((char)0x01);
-    __m512i const x_20_u8x64 = _mm512_set1_epi8((char)0x20);
-
-    // Masks for lead bytes
-    __mmask64 is_c3_m64 = _mm512_cmpeq_epi8_mask(result_u8x64, x_c3_u8x64);
-    __mmask64 is_c4_m64 = _mm512_cmpeq_epi8_mask(result_u8x64, x_c4_u8x64);
-    __mmask64 is_c5_m64 = _mm512_cmpeq_epi8_mask(result_u8x64, x_c5_u8x64);
-    __mmask64 is_c6_m64 = _mm512_cmpeq_epi8_mask(result_u8x64, x_c6_u8x64);
-    __mmask64 is_e1_m64 = _mm512_cmpeq_epi8_mask(result_u8x64, x_e1_u8x64);
-
-    __mmask64 is_after_c3_m64 = is_c3_m64 << 1;
-    __mmask64 is_after_c4_m64 = is_c4_m64 << 1;
-    __mmask64 is_after_c5_m64 = is_c5_m64 << 1;
-    __mmask64 is_after_c6_m64 = is_c6_m64 << 1;
-
-    // 1. Latin-1 Supplement (C3): Upper 80-96, 98-9E → +0x20
-    // Same as Western/Central
-    __mmask64 is_c3_target_m64 = _mm512_mask_cmple_epu8_mask(is_after_c3_m64, result_u8x64,
-                                                             _mm512_set1_epi8((char)0x9E)); // <= 9E
-    // Exclude multiplication sign 0xD7/0x97 if needed?
-    // Western kernel excludes 0x97 (x) and 0xDF (ss).
-    // Here we check <= 9E. 0x97 is usually Multiply, but standard folding keeps it?
-    // Central kernel: excludes 97.
-    is_c3_target_m64 &= ~_mm512_cmpeq_epi8_mask(result_u8x64, _mm512_set1_epi8((char)0x97)); // Exclude ×
-    is_c3_target_m64 &= _mm512_mask_cmpge_epu8_mask(is_after_c3_m64, result_u8x64, _mm512_set1_epi8((char)0x80));
-
-    result_u8x64 = _mm512_mask_add_epi8(result_u8x64, is_c3_target_m64, result_u8x64, x_20_u8x64);
-
-    // 2. Latin Extended-A (C4/C5): Even → Odd (+1) for most characters:
-    // Standard pattern (U+0100-U+0138, U+014A-U+017F): Even=uppercase, Odd=lowercase
-    // Inverted pattern (U+0139-U+0148): Odd=uppercase, Even=lowercase
-    //   - After C4: B9,BB,BD,BF are uppercase (odd), BA,BC,BE are lowercase (even)
-    //   - After C5: 81,83,85,87 are uppercase (odd), 80,82,84,86,88 are lowercase (even)
-    // Note: 'Ŀ' (U+013F, C4 BF) → 'ŀ' (U+0140, C5 80) crosses lead bytes, handled specially by safety profile
-    __mmask64 is_c4_c5_target_m64 = is_after_c4_m64 | is_after_c5_m64;
-    __mmask64 is_even_m64 = _mm512_cmpeq_epi8_mask(_mm512_and_si512(result_u8x64, x_01_u8x64), _mm512_setzero_si512());
-    __mmask64 is_odd_m64 = ~is_even_m64;
-
-    // Identify the inverted range where Even=lowercase (should not be transformed +1)
-    // After C4: B9-BE (U+0139-U+013E: Ĺ-ľ inverted pattern)
-    // Note: BF (Ŀ U+013F) excluded - its lowercase ŀ (U+0140) is C5 80 (different lead byte)
-    __mmask64 is_c4_inverted_range_m64 = is_after_c4_m64 &
-                                         _mm512_cmpge_epu8_mask(result_u8x64, _mm512_set1_epi8((char)0xB9)) &
-                                         _mm512_cmple_epu8_mask(result_u8x64, _mm512_set1_epi8((char)0xBE));
-    // After C5: 80-88 (even bytes 80, 82, 84, 86, 88 are lowercase)
-    __mmask64 is_c5_inverted_range_m64 = is_after_c5_m64 &
-                                         _mm512_cmple_epu8_mask(result_u8x64, _mm512_set1_epi8((char)0x88));
-    __mmask64 is_inverted_range_m64 = is_c4_inverted_range_m64 | is_c5_inverted_range_m64;
-
-    // Standard range: apply +1 to even bytes (uppercase → lowercase)
-    result_u8x64 = _mm512_mask_add_epi8(result_u8x64, is_c4_c5_target_m64 & is_even_m64 & ~is_inverted_range_m64,
-                                        result_u8x64, x_01_u8x64);
-    // Inverted range: apply +1 to odd bytes (uppercase → lowercase)
-    result_u8x64 = _mm512_mask_add_epi8(result_u8x64, is_inverted_range_m64 & is_odd_m64, result_u8x64, x_01_u8x64);
-
-    // 3. Latin Extended-B (C6): Specific Vietnamese chars
-    // 'Ơ' (U+01A0, C6 A0) → 'ơ' (U+01A1, C6 A1) (even → odd)
-    // 'Ư' (U+01AF, C6 AF) → 'ư' (U+01B0, C6 B0) (odd → even)
-    __mmask64 is_c6_A0_m64 = is_after_c6_m64 & _mm512_cmpeq_epi8_mask(result_u8x64, _mm512_set1_epi8((char)0xA0));
-    __mmask64 is_c6_AF_m64 = is_after_c6_m64 & _mm512_cmpeq_epi8_mask(result_u8x64, _mm512_set1_epi8((char)0xAF));
-
-    result_u8x64 = _mm512_mask_add_epi8(result_u8x64, is_c6_A0_m64 | is_c6_AF_m64, result_u8x64, x_01_u8x64);
-
-    // 4. Latin Extended Additional (E1 B8-BB): Even → Odd (+1) for Uppercase
-    // E1 lead → Second is B8..BB → Third is Even
-    // Exception: 1E 96-9F (Second=BA, Third=96-9F)
-    __mmask64 is_e1_second_m64 = is_e1_m64 << 1;
-    __mmask64 is_valid_second_m64 = _mm512_mask_cmpge_epu8_mask(is_e1_second_m64, result_u8x64, x_b8_u8x64);
-    is_valid_second_m64 &= _mm512_mask_cmple_epu8_mask(is_e1_second_m64, result_u8x64, x_bb_u8x64);
-
-    __mmask64 is_e1_third_m64 = is_valid_second_m64 << 1;
-
-    // Check exclusion: Second == BA && Third in 96-9F
-    __mmask64 is_ba_second_m64 = is_e1_second_m64 & _mm512_cmpeq_epi8_mask(result_u8x64, x_ba_u8x64);
-    __mmask64 is_excluded_third_m64 = (is_ba_second_m64 << 1) &
-                                      _mm512_mask_cmpge_epu8_mask(is_e1_third_m64, result_u8x64, x_96_u8x64) &
-                                      _mm512_mask_cmple_epu8_mask(is_e1_third_m64, result_u8x64, x_9f_u8x64);
-
-    // Apply +1 to Even bytes in valid third positions, excluding the danger range
-    __mmask64 is_e1_target_m64 = is_e1_third_m64 & is_even_m64 & ~is_excluded_third_m64;
-
-    result_u8x64 = _mm512_mask_add_epi8(result_u8x64, is_e1_target_m64, result_u8x64, x_01_u8x64);
-
-    return result_u8x64;
-}
-
-/**
- *  @brief Fold a ZMM register using Vietnamese case-folding rules.
- *  @sa sz_utf8_uncased_rune_safe_vietnamese_k
- *
- *  @param[in] text_u8x64 The text ZMM register.
- *  @return The folded ZMM register.
- */
-STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_vietnamese_fold_efficiently_zmm_icelake_(__m512i text_u8x64) {
+STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_vietnamese_fold_u8x64_icelake_(__m512i text_u8x64) {
     // Inline ASCII fold (avoiding function call overhead)
     __m512i const a_upper_u8x64 = _mm512_set1_epi8('A');
     __m512i const range26_u8x64 = _mm512_set1_epi8(26);
@@ -1966,7 +1136,7 @@ STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_vietnamese_fold_efficiently_
     __m512i result_u8x64 = _mm512_mask_add_epi8(text_u8x64, is_upper_m64, text_u8x64, x_20_u8x64);
 
     // Vietnamese folds across five lead contexts (C3/C4/C5/C6/E1), and every context's rule is a
-    // function of the continuation byte alone. The naive version spends ~13 compare-to-mask ops
+    // function of the continuation byte alone. Range checks would spend ~13 compare-to-mask ops
     // (all port 5) plus their subtracts on those rules; here a single VPERMB lookup, indexed by
     // the byte's low 6 bits and qualified by `is_continuation_m64` (low-6-bit indices alias
     // ASCII and lead bytes onto the same table slots), packs one flag bit per context rule:
@@ -1980,7 +1150,7 @@ STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_vietnamese_fold_efficiently_
     // The flags are extracted with masked VPTESTMB ops (which, unlike compares, are not bound to
     // port 5), and the broadcast bit constants 0x01/0x04/0x20/0x40 are shared with other uses, so
     // the live-constant count stays low enough that GCC stops re-materializing broadcasts inside
-    // the scan loop - the main reason the naive version measures ~2.5x slower under GCC.
+    // the scan loop.
     __m512i const fold_flags_lut_u8x64 = _mm512_set_epi8(
         // Indices 0x3F-0x30 (second bytes BF-B0)
         0x00, 0x02, 0x01, 0x02, 0x05, 0x0E, 0x05, 0x07, 0x00, 0x03, 0x00, 0x03, 0x00, 0x03, 0x00, 0x03,
@@ -2024,10 +1194,8 @@ STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_vietnamese_fold_efficiently_
                                                        fold_flags_u8x64, x_20_u8x64);
 
     // 2. Latin Extended-A (C4/C5): +1 with context-specific parity, straight from the LUT.
-    //    The naive reference also reaches non-continuation bytes after malformed C4/C5 leads
-    //    (its parity rule has no range bound, and the C5 inverted range is `byte <= 88`), so
-    //    those positions replicate its behavior with plain mask logic: C4 folds even bytes,
-    //    C5 folds odd ASCII (<= 88 inverted rule) and even non-ASCII bytes.
+    //    After malformed C4/C5 leads the parity rule also reaches non-continuation bytes: C4
+    //    folds even bytes, C5 folds odd ASCII and even non-ASCII bytes.
     __mmask64 fold_c4_m64 = _mm512_mask_test_epi8_mask(is_after_c4_m64 & is_continuation_m64, //
                                                        fold_flags_u8x64, x_01_u8x64);
     __mmask64 fold_c5_m64 = _mm512_mask_test_epi8_mask(is_after_c5_m64 & is_continuation_m64, //
@@ -2055,98 +1223,28 @@ STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_vietnamese_fold_efficiently_
     offset_u8x64 = _mm512_mask_mov_epi8(offset_u8x64, fold_plus_one_m64, x_01_u8x64);
     result_u8x64 = _mm512_add_epi8(result_u8x64, offset_u8x64);
 
-    sz_assert_(_mm512_cmpeq_epi8_mask(sz_utf8_uncased_search_vietnamese_fold_naively_zmm_icelake_(text_u8x64),
-                                      result_u8x64) == (__mmask64)-1 &&
-               "Efficient Vietnamese fold must match naive implementation");
     return result_u8x64;
 }
 
 /**
- *  @brief Naive alarm function for Vietnamese danger zone detection.
+ *  @brief Alarm function for Vietnamese danger zone detection.
  *
  *  Detects positions where danger characters occur that require special handling:
- *  - E1 BA 96-9F: Latin Extensions like 'ẞ' (U+1E9E, E1 BA 9E) → "ss" (U+0073 U+0073, 73 73)
- *  - C3 9F: 'ß' (U+00DF, C3 9F) → "ss" (U+0073 U+0073, 73 73)
- *  - C5 BF: 'ſ' (U+017F, C5 BF) → 's' (U+0073, 73)
- *  - EF AC 80-86: Ligatures:
- *    - 'ﬀ' (U+FB00, EF AC 80) → "ff" (U+0066 U+0066, 66 66)
- *    - 'ﬁ' (U+FB01, EF AC 81) → "fi" (U+0066 U+0069, 66 69)
- *    - 'ﬂ' (U+FB02, EF AC 82) → "fl" (U+0066 U+006C, 66 6C)
- *    - 'ﬃ' (U+FB03, EF AC 83) → "ffi" (U+0066 U+0066 U+0069, 66 66 69)
- *    - 'ﬄ' (U+FB04, EF AC 84) → "ffl" (U+0066 U+0066 U+006C, 66 66 6C)
- *    - 'ﬅ' (U+FB05, EF AC 85) → "st" (U+0073 U+0074, 73 74)
- *    - 'ﬆ' (U+FB06, EF AC 86) → "st" (U+0073 U+0074, 73 74)
- *  - E2 84 AA: 'K' (U+212A, E2 84 AA) → 'k' (U+006B, 6B)
  *
- *  Uses ~11 CMPEQ + 2 range operations.
- *  Note: Returns danger positions shifted to the start of multi-byte sequences.
+ *  - E1 BA 96-9F: 'ẖ'-'ẟ' expand to ASCII-led sequences when folded ('ẞ' → "ss")
+ *  - C3 9F: 'ß' (U+00DF) → "ss" (1 rune → 2 runes)
+ *  - C5 BF: 'ſ' (U+017F) → 's' (2 bytes → 1 byte)
+ *  - EF AC 80-86: Latin ligatures 'ﬀ'-'ﬆ' → ASCII pairs/triples
+ *  - E2 84 AA: 'K' Kelvin sign (3 bytes → 1 byte)
+ *
+ *  The consecutive E1/E2 leads take one CMPLT on port 5 and one VPTESTNMB on port 0.
  *
  *  @param[in] text_u8x64 The haystack ZMM register.
  *  @param[in] load_m64 Mask of valid bytes in the ZMM register.
  *  @return Bitmask of positions where danger characters are detected (at sequence start).
  */
-STRINGZILLA_INLINE __mmask64 sz_utf8_uncased_search_vietnamese_alarm_naively_zmm_icelake_(__m512i text_u8x64,
-                                                                                          __mmask64 load_m64) {
-    // Lead byte constants
-    __m512i const x_e1_u8x64 = _mm512_set1_epi8((char)0xE1);
-    __m512i const x_c3_u8x64 = _mm512_set1_epi8((char)0xC3);
-    __m512i const x_c5_u8x64 = _mm512_set1_epi8((char)0xC5);
-    __m512i const x_ef_u8x64 = _mm512_set1_epi8((char)0xEF);
-    __m512i const x_e2_u8x64 = _mm512_set1_epi8((char)0xE2);
-
-    // Second byte constants
-    __m512i const x_ba_u8x64 = _mm512_set1_epi8((char)0xBA);
-    __m512i const x_9f_u8x64 = _mm512_set1_epi8((char)0x9F);
-    __m512i const x_bf_u8x64 = _mm512_set1_epi8((char)0xBF);
-    __m512i const x_ac_u8x64 = _mm512_set1_epi8((char)0xAC);
-    __m512i const x_84_u8x64 = _mm512_set1_epi8((char)0x84);
-    __m512i const x_96_u8x64 = _mm512_set1_epi8((char)0x96);
-
-    // Lead bytes (5 CMPEQ)
-    __mmask64 is_e1_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_e1_u8x64);
-    __mmask64 is_c3_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_c3_u8x64);
-    __mmask64 is_c5_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_c5_u8x64);
-    __mmask64 is_ef_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_ef_u8x64);
-    __mmask64 is_e2_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, x_e2_u8x64);
-
-    // Early exit if no lead bytes
-    if (!(is_e1_m64 | is_c3_m64 | is_c5_m64 | is_ef_m64 | is_e2_m64)) return 0;
-
-    // Check for Latin Extended Additional exclusions (E1 BA 96-9F)
-    __mmask64 ba_second_m64 = (is_e1_m64 << 1) & _mm512_cmpeq_epi8_mask(text_u8x64, x_ba_u8x64);
-    __mmask64 bad_third_m64 = (ba_second_m64 << 1) & _mm512_mask_cmpge_epu8_mask(load_m64, text_u8x64, x_96_u8x64) &
-                              _mm512_mask_cmple_epu8_mask(load_m64, text_u8x64, x_9f_u8x64);
-
-    // Check for Sharp S (C3 9F)
-    __mmask64 sharp_s_m64 = (is_c3_m64 << 1) & _mm512_cmpeq_epi8_mask(text_u8x64, x_9f_u8x64);
-
-    // Check for Long S (C5 BF)
-    __mmask64 long_s_m64 = (is_c5_m64 << 1) & _mm512_cmpeq_epi8_mask(text_u8x64, x_bf_u8x64);
-
-    // Check for Ligatures (EF AC)
-    __mmask64 ligature_m64 = (is_ef_m64 << 1) & _mm512_cmpeq_epi8_mask(text_u8x64, x_ac_u8x64);
-
-    // Check for Kelvin (E2 84)
-    __mmask64 kelvin_m64 = (is_e2_m64 << 1) & _mm512_cmpeq_epi8_mask(text_u8x64, x_84_u8x64);
-
-    // Shift back to sequence start positions
-    return (bad_third_m64 >> 2) | (sharp_s_m64 >> 1) | (long_s_m64 >> 1) | (ligature_m64 >> 1) | (kelvin_m64 >> 1);
-}
-
-/**
- *  @brief Optimized alarm function for Vietnamese danger zone detection.
- *
- *  Reduces port 5 pressure from ~12 to ~11 operations by:
- *  - E1/E2 consecutive: 2 CMPEQ → 1 CMPLT + 1 VPTESTNMB (p0)
- *
- *  Port summary: 11 p5 ops + 1 p0 op (vs 12 p5 originally)
- *
- *  @param[in] text_u8x64 The haystack ZMM register.
- *  @param[in] load_m64 Mask of valid bytes in the ZMM register.
- *  @return Bitmask of positions where danger characters are detected (at sequence start).
- */
-STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_vietnamese_alarm_efficiently_zmm_icelake_(__m512i text_u8x64,
-                                                                                                __mmask64 load_m64) {
+STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_vietnamese_alarm_u8x64_icelake_(__m512i text_u8x64,
+                                                                                      __mmask64 load_m64) {
     // Range constants
     __m512i const x_e1_u8x64 = _mm512_set1_epi8((char)0xE1);
     __m512i const x_c3_u8x64 = _mm512_set1_epi8((char)0xC3);
@@ -2195,32 +1293,7 @@ STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_vietnamese_alarm_efficient
     __mmask64 danger_m64 = (bad_third_m64 >> 2) | (sharp_s_m64 >> 1) | (long_s_m64 >> 1) | (ligature_m64 >> 1) |
                            (kelvin_m64 >> 1);
 
-    sz_assert_(danger_m64 == sz_utf8_uncased_search_vietnamese_alarm_naively_zmm_icelake_(text_u8x64, load_m64) &&
-               "Efficient Vietnamese alarm must match naive implementation");
     return danger_m64;
-}
-
-/**
- *  @brief Vietnamese uncased search for needles with safe slices up to 16 bytes.
- *  @sa sz_utf8_uncased_rune_safe_vietnamese_k
- *
- *  @param[in] haystack Pointer to the haystack string.
- *  @param[in] haystack_length Length of the haystack in bytes.
- *  @param[in] needle Pointer to the full needle string.
- *  @param[in] needle_length Length of the full needle in bytes.
- *  @param[in] needle_metadata Pre-folded window content with probe positions.
- *  @param[out] match_length Haystack bytes consumed by the match.
- *  @return Pointer to match start or @c STRINGZILLA_NULL_CHAR if not found.
- */
-STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_vietnamese_icelake_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,                       //
-    sz_cptr_t needle, sz_size_t needle_length,                           //
-    sz_utf8_uncased_needle_t const *needle_metadata,                     //
-    sz_size_t *match_length) {
-    return sz_utf8_uncased_search_scripted_icelake_( //
-        sz_utf8_uncased_search_vietnamese_fold_efficiently_zmm_icelake_,
-        sz_utf8_uncased_search_vietnamese_alarm_efficiently_zmm_icelake_, //
-        haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 }
 
 #pragma endregion Vietnamese Uncased Find
@@ -2228,64 +1301,21 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_vietnamese_icelake_( //
 #pragma region Georgian Uncased Find
 
 /**
- *  @brief Detect danger zones in Georgian text (Mtavruli, Asomtavruli, Nuskhuri).
- *  @sa sz_utf8_uncased_rune_safe_georgian_k
+ *  @brief Alarm function for Georgian danger zone detection.
  *
- *  Georgian Mkhedruli is caseless, so we only need to detect non-Mkhedruli Georgian scripts
- *  that require special handling via serial fallback:
- *  - Mtavruli (E1 B2 xx): Modern uppercase, folds to Mkhedruli
- *  - Asomtavruli (E1 82 A0-E5): Historical uppercase, folds to Nuskhuri
- *  - Nuskhuri (E2 B4 xx): Ecclesiastical script
+ *  Georgian Mkhedruli (E1 83 xx and the tail of E1 82) is caseless, so the haystack-side hazards
+ *  are the other Georgian scripts, which all fold across blocks:
  *
- *  All Georgian scripts use 3-byte UTF-8, so no length changes during folding.
+ *  - E1 B2 xx: Mtavruli uppercase, folds to Mkhedruli
+ *  - E1 82 A0-E5: Asomtavruli historical uppercase, folds to Nuskhuri
+ *  - E2 B4 xx: Nuskhuri, target of Asomtavruli folds
+ *
+ *  The pair test inverts as in @ref sz_utf8_uncased_search_western_europe_alarm_u8x64_icelake_, and
+ *  the Asomtavruli third-byte range check sits behind a @c pair branch.
  */
-STRINGZILLA_INLINE __mmask64 sz_utf8_uncased_search_georgian_alarm_zmm_icelake_(__m512i text_u8x64,
-                                                                                __mmask64 load_m64) {
-    sz_unused_(load_m64); // Present for the shared `sz_utf8_uncased_alarm_zmm_t_` signature
-
-    // Lead byte detection
-    __mmask64 is_e1_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, _mm512_set1_epi8((char)0xE1));
-    __mmask64 is_e2_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, _mm512_set1_epi8((char)0xE2));
-
-    // Second byte detection
-    __mmask64 is_b2_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, _mm512_set1_epi8((char)0xB2)); // Mtavruli
-    __mmask64 is_82_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, _mm512_set1_epi8((char)0x82)); // Asomtavruli
-    __mmask64 is_b4_m64 = _mm512_cmpeq_epi8_mask(text_u8x64, _mm512_set1_epi8((char)0xB4)); // Nuskhuri
-
-    // E1 B2 xx = Mtavruli (folds to Mkhedruli)
-    __mmask64 mtavruli_m64 = (is_e1_m64 << 1) & is_b2_m64;
-
-    // E1 82 [A0-E5] = Asomtavruli (folds to Nuskhuri)
-    // Third byte range check: (byte - 0xA0) < 0x46 covers A0-E5
-    __mmask64 after_e1_82_m64 = (is_e1_m64 << 1) & is_82_m64;
-    __m512i offset_a0_u8x64 = _mm512_add_epi8(text_u8x64, _mm512_set1_epi8(0x60)); // -0xA0 = +0x60
-    __mmask64 in_a0_e5_m64 = _mm512_cmplt_epu8_mask(offset_a0_u8x64, _mm512_set1_epi8(0x46));
-    __mmask64 asomtavruli_m64 = (after_e1_82_m64 << 1) & in_a0_e5_m64;
-
-    // E2 B4 xx = Nuskhuri
-    __mmask64 nuskhuri_m64 = (is_e2_m64 << 1) & is_b4_m64;
-
-    // Shift back to sequence start positions
-    return (mtavruli_m64 >> 1) | (asomtavruli_m64 >> 2) | (nuskhuri_m64 >> 1);
-}
-
-/**
- *  @brief Optimized alarm function for Georgian danger zone detection.
- *  @sa sz_utf8_uncased_search_georgian_alarm_zmm_icelake_
- *
- *  Every Georgian danger sequence starts with a 2-byte (lead, second) pair with a unique second
- *  byte, so the pair test inverts: one VPERMB maps each second byte to the lead that would make it
- *  dangerous (sentinel 0x00 otherwise), another VPERMB materializes the previous byte in-register,
- *  and a single VPCMPEQB matches them up. Two qualifiers make it exact: the second byte must be a
- *  continuation, as its low-6-bit VPERMB index aliases ASCII and lead bytes, and the previous byte
- *  must be ≥ C0, which kills the sentinel matching a 0x00 byte and the zeroed lane 0. The
- *  Asomtavruli third-byte range check sits behind a @c pair branch, keeping the hot path at 5
- *  port-5 ops. The reference @ref sz_utf8_uncased_search_georgian_alarm_zmm_icelake_ keeps its name
- *  unsuffixed because the probe harness references it directly.
- */
-STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_georgian_alarm_efficiently_zmm_icelake_(__m512i text_u8x64,
-                                                                                              __mmask64 load_m64) {
-    sz_unused_(load_m64); // Present for the shared `sz_utf8_uncased_alarm_zmm_t_` signature
+STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_georgian_alarm_u8x64_icelake_(__m512i text_u8x64,
+                                                                                    __mmask64 load_m64) {
+    sz_unused_(load_m64); // Present for the shared `sz_utf8_uncased_search_alarm_icelake_t_` signature
 
     // Index vector for materializing the previous byte: lane i takes byte i-1, lane 0 is zeroed
     __m512i const previous_byte_indices_u8x64 = _mm512_set_epi8( //
@@ -2325,8 +1355,6 @@ STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_georgian_alarm_efficiently
         danger_m64 = ((pair_m64 & ~is_82_m64) >> 1) | (asomtavruli_pair_m64 >> 1);
     }
 
-    sz_assert_(danger_m64 == sz_utf8_uncased_search_georgian_alarm_zmm_icelake_(text_u8x64, load_m64) &&
-               "Efficient Georgian alarm must match the reference implementation");
     return danger_m64;
 }
 
@@ -2337,37 +1365,11 @@ STRINGZILLA_OUTLINED __mmask64 sz_utf8_uncased_search_georgian_alarm_efficiently
  *  Georgian Mkhedruli is caseless, so Georgian characters pass through unchanged.
  *  Only ASCII uppercase letters need folding for mixed Latin text.
  */
-STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_georgian_fold_zmm_icelake_(__m512i text_u8x64) {
+STRINGZILLA_OUTLINED __m512i sz_utf8_uncased_search_georgian_fold_u8x64_icelake_(__m512i text_u8x64) {
     // ASCII A-Z range check: (byte - 'A') <= 25
     __m512i offset_a_u8x64 = _mm512_sub_epi8(text_u8x64, _mm512_set1_epi8('A'));
     __mmask64 is_upper_m64 = _mm512_cmple_epu8_mask(offset_a_u8x64, _mm512_set1_epi8(25));
     return _mm512_mask_add_epi8(text_u8x64, is_upper_m64, text_u8x64, _mm512_set1_epi8(0x20));
-}
-
-/**
- *  @brief Georgian uncased search for needles with safe slices up to 16 bytes.
- *  @sa sz_utf8_uncased_rune_safe_georgian_k
- *
- *  This is the fastest non-ASCII kernel because Mkhedruli is caseless - no Georgian
- *  folding needed in the hot path. Only ASCII A-Z folding for mixed text.
- *
- *  @param[in] haystack Pointer to the haystack string.
- *  @param[in] haystack_length Length of the haystack in bytes.
- *  @param[in] needle Pointer to the full needle string.
- *  @param[in] needle_length Length of the full needle in bytes.
- *  @param[in] needle_metadata Pre-folded window content with probe positions.
- *  @param[out] match_length Haystack bytes consumed by the match.
- *  @return Pointer to match start or @c STRINGZILLA_NULL_CHAR if not found.
- */
-STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_georgian_icelake_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,                     //
-    sz_cptr_t needle, sz_size_t needle_length,                         //
-    sz_utf8_uncased_needle_t const *needle_metadata,                   //
-    sz_size_t *match_length) {
-    return sz_utf8_uncased_search_scripted_icelake_( //
-        sz_utf8_uncased_search_georgian_fold_zmm_icelake_,
-        sz_utf8_uncased_search_georgian_alarm_efficiently_zmm_icelake_, //
-        haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 }
 
 #pragma endregion Georgian Uncased Find
@@ -2526,31 +1528,44 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_icelake_( //
     }
 
     if (needle_metadata->script == sz_utf8_uncased_rune_safe_western_europe_k)
-        return sz_utf8_uncased_search_western_europe_icelake_( //
+        return sz_utf8_uncased_search_scripted_icelake_( //
+            sz_utf8_uncased_search_western_europe_fold_u8x64_icelake_,
+            sz_utf8_uncased_search_western_europe_alarm_u8x64_icelake_, //
             haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 
     if (needle_metadata->script == sz_utf8_uncased_rune_safe_central_europe_k)
-        return sz_utf8_uncased_search_central_europe_icelake_( //
+        return sz_utf8_uncased_search_scripted_icelake_( //
+            sz_utf8_uncased_search_central_europe_fold_u8x64_icelake_,
+            sz_utf8_uncased_search_central_europe_alarm_u8x64_icelake_, //
             haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 
     if (needle_metadata->script == sz_utf8_uncased_rune_safe_greek_k)
-        return sz_utf8_uncased_search_greek_icelake_( //
+        return sz_utf8_uncased_search_scripted_icelake_(                                                         //
+            sz_utf8_uncased_search_greek_fold_u8x64_icelake_, sz_utf8_uncased_search_greek_alarm_u8x64_icelake_, //
             haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 
     if (needle_metadata->script == sz_utf8_uncased_rune_safe_armenian_k)
-        return sz_utf8_uncased_search_armenian_icelake_( //
+        return sz_utf8_uncased_search_scripted_icelake_( //
+            sz_utf8_uncased_search_armenian_fold_u8x64_icelake_,
+            sz_utf8_uncased_search_armenian_alarm_u8x64_icelake_, //
             haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 
     if (needle_metadata->script == sz_utf8_uncased_rune_safe_vietnamese_k)
-        return sz_utf8_uncased_search_vietnamese_icelake_( //
+        return sz_utf8_uncased_search_scripted_icelake_( //
+            sz_utf8_uncased_search_vietnamese_fold_u8x64_icelake_,
+            sz_utf8_uncased_search_vietnamese_alarm_u8x64_icelake_, //
             haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 
     if (needle_metadata->script == sz_utf8_uncased_rune_safe_cyrillic_k)
-        return sz_utf8_uncased_search_cyrillic_icelake_( //
+        return sz_utf8_uncased_search_scripted_icelake_( //
+            sz_utf8_uncased_search_cyrillic_fold_u8x64_icelake_,
+            sz_utf8_uncased_search_cyrillic_alarm_u8x64_icelake_, //
             haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 
     if (needle_metadata->script == sz_utf8_uncased_rune_safe_georgian_k)
-        return sz_utf8_uncased_search_georgian_icelake_( //
+        return sz_utf8_uncased_search_scripted_icelake_( //
+            sz_utf8_uncased_search_georgian_fold_u8x64_icelake_,
+            sz_utf8_uncased_search_georgian_alarm_u8x64_icelake_, //
             haystack, haystack_length, needle, needle_length, needle_metadata, match_length);
 
     // No suitable SIMD path found (needle has complex Unicode), fall back to serial
