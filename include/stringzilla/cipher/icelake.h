@@ -578,8 +578,7 @@ STRINGZILLA_INLINE sz_bool_t sz_aes256_tag_equal_icelake_(sz_u8_t const *first, 
 /** Prepares the payload both directions share: counter block, tag mask and empty carries. */
 STRINGZILLA_INLINE void sz_aes256_gcm_begin_icelake_(sz_aes256_gcm_state_t *state, sz_aes256_gcm_key_t const *key,
                                                      sz_u8_t const nonce[sz_at_least_(12)]) {
-    sz_u128_vec_t initial_vec;
-    sz_size_t byte_index;
+    __m128i initial_u8x16;
 
     state->key = *key;
     _mm_mask_storeu_epi8(state->accumulator, (__mmask16)0xFFFFu, _mm_setzero_si128());
@@ -588,11 +587,10 @@ STRINGZILLA_INLINE void sz_aes256_gcm_begin_icelake_(sz_aes256_gcm_state_t *stat
 
     //  With a twelve-byte nonce the initial counter block is the nonce followed by a one, and the value
     //  encrypted under it masks the finished hash. Data blocks start one past it.
-    for (byte_index = 0; byte_index != 12; ++byte_index) initial_vec.u8s[byte_index] = nonce[byte_index];
-    initial_vec.u8s[12] = 0, initial_vec.u8s[13] = 0, initial_vec.u8s[14] = 0, initial_vec.u8s[15] = 1;
+    initial_u8x16 = _mm_mask_loadu_epi8(_mm_set_epi32(0x01000000, 0, 0, 0), (__mmask16)0x0FFFu, nonce);
     _mm_mask_storeu_epi8(state->tag_mask, (__mmask16)0xFFFFu,
-                         sz_aes256_block_encrypt_icelake_(&state->key.block, initial_vec.xmm));
-    _mm_mask_storeu_epi8(state->counter, (__mmask16)0xFFFFu, initial_vec.xmm);
+                         sz_aes256_block_encrypt_icelake_(&state->key.block, initial_u8x16));
+    _mm_mask_storeu_epi8(state->counter, (__mmask16)0xFFFFu, initial_u8x16);
 
     state->associated_length = 0;
     state->text_length = 0;
@@ -639,9 +637,13 @@ STRINGZILLA_INLINE void sz_aes256_gcm_associate_icelake_(sz_aes256_gcm_state_t *
         state->associated_length += blocks * STRINGZILLA_AES_BLOCK_LENGTH;
     }
 
-    for (; consumed != length; ++consumed) {
-        state->partial[state->buffered++] = input_bytes[consumed];
-        ++state->associated_length;
+    if (consumed != length) {
+        // One lane, as hashing reads it whole and would stall on byte stores
+        __mmask16 const tail_m16 = sz_u16_mask_until_(length - consumed);
+        _mm_mask_storeu_epi8(state->partial, (__mmask16)0xFFFFu,
+                             _mm_maskz_loadu_epi8(tail_m16, input_bytes + consumed));
+        state->buffered = (sz_u8_t)(length - consumed);
+        state->associated_length += length - consumed;
     }
     _mm_mask_storeu_epi8(state->accumulator, (__mmask16)0xFFFFu, _mm_shuffle_epi8(accumulator_u8x16, reverse_u8x16));
 }

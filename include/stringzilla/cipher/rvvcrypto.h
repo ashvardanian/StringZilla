@@ -524,8 +524,9 @@ STRINGZILLA_INLINE void sz_aes256_gcm_associate_rvvcrypto_(sz_aes256_gcm_state_t
         else {
             sz_size_t const wanted_bytes = STRINGZILLA_AES_BLOCK_LENGTH - state->buffered;
             sz_size_t const taken_bytes = length - consumed < wanted_bytes ? length - consumed : wanted_bytes;
-            for (sz_size_t byte_index = 0; byte_index != taken_bytes; ++byte_index)
-                state->partial[state->buffered + byte_index] = input_bytes[consumed + byte_index];
+            // One store, as hashing reads the block whole and would stall on byte stores
+            __riscv_vse8_v_u8m1(state->partial + state->buffered,
+                                __riscv_vle8_v_u8m1(input_bytes + consumed, taken_bytes), taken_bytes);
             state->buffered = (sz_u8_t)(state->buffered + taken_bytes);
             consumed += taken_bytes;
             state->associated_length += taken_bytes;

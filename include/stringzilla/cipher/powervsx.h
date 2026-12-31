@@ -767,7 +767,11 @@ STRINGZILLA_INLINE void sz_aes256_gcm_associate_powervsx_(sz_aes256_gcm_state_t 
     for (; consumed + STRINGZILLA_AES_BLOCK_LENGTH <= length; consumed += STRINGZILLA_AES_BLOCK_LENGTH)
         accumulator_u8x16 = sz_ghash_absorb_powervsx_(
             accumulator_u8x16, sz_aes256_block_load_powervsx_(input_bytes + consumed), subkey_u8x16);
-    for (; consumed != length; ++consumed) state->partial[state->buffered++] = input_bytes[consumed];
+    if (consumed != length) {
+        // One lane, as hashing reads it whole and would stall on byte stores
+        vec_xst(vec_xl_len((unsigned char *)input_bytes + consumed, length - consumed), 0, state->partial);
+        state->buffered = (sz_u8_t)(length - consumed);
+    }
 
     sz_aes256_block_store_powervsx_(accumulator_u8x16, state->accumulator);
 }

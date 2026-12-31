@@ -17,6 +17,7 @@
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_NEONAES_
 
+#include "stringzilla/compare/neon.h"  // `sz_load_short_neon_`
 #include "stringzilla/cipher/serial.h" // `sz_aes256_gcm_decrypting_k`, `sz_aes256_gcm_direction_t`
 
 #if defined(__cplusplus)
@@ -633,7 +634,11 @@ STRINGZILLA_INLINE void sz_aes256_gcm_associate_neonaes_(sz_aes256_gcm_state_t *
     for (; consumed + STRINGZILLA_AES_BLOCK_LENGTH <= length; consumed += STRINGZILLA_AES_BLOCK_LENGTH)
         accumulator_u8x16 = sz_ghash_absorb_neonaes_(accumulator_u8x16, sz_ghash_load_neonaes_(input_bytes + consumed),
                                                      subkey_u8x16);
-    for (; consumed != length; ++consumed) state->partial[state->buffered++] = input_bytes[consumed];
+    if (consumed != length) {
+        // One lane, as hashing reads it whole and would stall on byte stores
+        vst1q_u8(state->partial, sz_load_short_neon_((sz_cptr_t)input_bytes + consumed, length - consumed));
+        state->buffered = (sz_u8_t)(length - consumed);
+    }
 
     sz_ghash_store_neonaes_(accumulator_u8x16, state->accumulator);
 }

@@ -18,7 +18,8 @@
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_WESTMERE_
 
-#include "stringzilla/cipher/serial.h" // `sz_aes256_gcm_decrypting_k`, `sz_aes256_gcm_direction_t`
+#include "stringzilla/compare/westmere.h" // `sz_load_short_westmere_`
+#include "stringzilla/cipher/serial.h"    // `sz_aes256_gcm_decrypting_k`, `sz_aes256_gcm_direction_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -478,7 +479,12 @@ STRINGZILLA_INLINE void sz_aes256_gcm_associate_westmere_(sz_aes256_gcm_state_t 
     for (; consumed + STRINGZILLA_AES_BLOCK_LENGTH <= length; consumed += STRINGZILLA_AES_BLOCK_LENGTH)
         accumulator_u8x16 = sz_ghash_absorb_westmere_(accumulator_u8x16,
                                                       sz_ghash_load_westmere_(input_bytes + consumed), subkey_u8x16);
-    for (; consumed != length; ++consumed) state->partial[state->buffered++] = input_bytes[consumed];
+    if (consumed != length) {
+        // One lane, as hashing reads it whole and would stall on byte stores
+        _mm_storeu_si128((__m128i *)state->partial,
+                         sz_load_short_westmere_((sz_cptr_t)input_bytes + consumed, length - consumed));
+        state->buffered = (sz_u8_t)(length - consumed);
+    }
 
     sz_ghash_store_westmere_(accumulator_u8x16, state->accumulator);
 }
@@ -501,23 +507,23 @@ STRINGZILLA_INLINE void sz_aes256_gcm_associate_westmere_(sz_aes256_gcm_state_t 
 STRINGZILLA_INLINE __m128i sz_aes256_gcm_spend_westmere_(sz_aes256_gcm_state_t *state, sz_u8_t const *input,
                                                          sz_u8_t *output, sz_size_t count, __m128i accumulator_u8x16,
                                                          __m128i subkey_u8x16, sz_aes256_gcm_direction_t direction) {
+    sz_size_t const resumed_offset = state->keystream_used;
     sz_size_t byte_index;
 
     // Scalar: SSE has no masked load or store, so a partial run cannot move without a
     // round trip through memory. Ice Lake, SVE2, RVV and Power do it a run at a time.
     for (byte_index = 0; byte_index != count; ++byte_index) {
         sz_u8_t const plaintext_byte = input[byte_index];
-        sz_u8_t const transformed = (sz_u8_t)(plaintext_byte ^ state->keystream[state->keystream_used]);
-        sz_u8_t const ciphertext_byte = direction == sz_aes256_gcm_decrypting_k ? plaintext_byte : transformed;
+        sz_u8_t const transformed = (sz_u8_t)(plaintext_byte ^ state->keystream[resumed_offset + byte_index]);
         output[byte_index] = transformed;
-        state->partial[state->buffered] = ciphertext_byte;
-        ++state->buffered;
-        ++state->keystream_used;
-        if (state->buffered == STRINGZILLA_AES_BLOCK_LENGTH) {
-            accumulator_u8x16 = sz_ghash_absorb_westmere_(accumulator_u8x16, sz_ghash_load_westmere_(state->partial),
-                                                          subkey_u8x16);
-            state->buffered = 0;
-        }
+        state->partial[resumed_offset + byte_index] = direction == sz_aes256_gcm_decrypting_k ? plaintext_byte
+                                                                                              : transformed;
+    }
+    state->keystream_used = state->buffered = (sz_u8_t)(resumed_offset + count);
+    if (state->buffered == STRINGZILLA_AES_BLOCK_LENGTH) {
+        accumulator_u8x16 = sz_ghash_absorb_westmere_(accumulator_u8x16, sz_ghash_load_westmere_(state->partial),
+                                                      subkey_u8x16);
+        state->buffered = 0;
     }
     return accumulator_u8x16;
 }
@@ -602,15 +608,21 @@ STRINGZILLA_INLINE void sz_aes256_gcm_transform_westmere_(sz_aes256_gcm_state_t 
     }
 
     if (produced != length) {
+        sz_size_t const tail_length = length - produced;
+        __m128i const original_u8x16 = sz_load_short_westmere_((sz_cptr_t)input_bytes + produced, tail_length);
         __m128i counter_u8x16, keystream_u8x16;
+        sz_u128_vec_t transformed_vec;
         block_index += 1;
         counter_u8x16 = sz_aes256_counter_block_westmere_(counter_vec.xmm, block_index);
         keystream_u8x16 = sz_aes256_block_encrypt_westmere_(&state->key.block, counter_u8x16);
+        transformed_vec.xmm = _mm_xor_si128(original_u8x16, keystream_u8x16);
+        for (sz_size_t byte_index = 0; byte_index != tail_length; ++byte_index)
+            output_bytes[produced + byte_index] = transformed_vec.u8s[byte_index];
+        // One lane, as byte stores would stall the hash, which masks off the bytes past the tail
+        _mm_storeu_si128((__m128i *)state->partial,
+                         _mm_blendv_epi8(transformed_vec.xmm, original_u8x16, cipher_mask_u8x16));
         _mm_storeu_si128((__m128i *)state->keystream, keystream_u8x16);
-        state->keystream_used = 0;
-        accumulator_u8x16 = sz_aes256_gcm_spend_westmere_(state, input_bytes + produced, output_bytes + produced,
-                                                          length - produced, accumulator_u8x16, subkey_u8x16,
-                                                          direction);
+        state->keystream_used = state->buffered = (sz_u8_t)tail_length;
     }
 
     state->text_length += length;

@@ -502,18 +502,16 @@ STRINGZILLA_INLINE void sz_aes256_gcm_state_scrub_sve2aes_(sz_aes256_gcm_state_t
 STRINGZILLA_INLINE void sz_aes256_gcm_begin_sve2aes_(sz_aes256_gcm_state_t *state, sz_aes256_gcm_key_t const *key,
                                                      sz_u8_t const nonce[sz_at_least_(12)]) {
     svbool_t const first_b8x = svptrue_pat_b8(SV_VL16);
-    sz_u128_vec_t initial_vec;
-    sz_size_t byte_index;
+    svuint8_t nonce_u8x, initial_u8x;
 
     state->key = *key;
 
     //  With a twelve-byte nonce the initial counter block is the nonce followed by a one, and the value
     //  encrypted under it masks the finished hash. Data blocks start one past it.
-    for (byte_index = 0; byte_index != 12; ++byte_index) initial_vec.u8s[byte_index] = nonce[byte_index];
-    initial_vec.u8s[12] = 0, initial_vec.u8s[13] = 0, initial_vec.u8s[14] = 0, initial_vec.u8s[15] = 1;
-    svst1_u8(first_b8x, state->tag_mask,
-             sz_aes256_blocks_encrypt_sve2aes_(&state->key.block, svld1rq_u8(svptrue_b8(), &initial_vec.u8s[0])));
-    svst1_u8(first_b8x, state->counter, svld1_u8(first_b8x, &initial_vec.u8s[0]));
+    nonce_u8x = svld1_u8(svwhilelt_b8_u32(0, 12), nonce);
+    initial_u8x = svorr_u8_x(first_b8x, nonce_u8x, svdupq_n_u8(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1));
+    svst1_u8(first_b8x, state->counter, initial_u8x);
+    svst1_u8(first_b8x, state->tag_mask, sz_aes256_blocks_encrypt_sve2aes_(&state->key.block, initial_u8x));
     svst1_u8(first_b8x, state->accumulator, svdup_n_u8(0));
     svst1_u8(first_b8x, state->partial, svdup_n_u8(0));
     svst1_u8(first_b8x, state->keystream, svdup_n_u8(0));
@@ -570,7 +568,12 @@ STRINGZILLA_INLINE void sz_aes256_gcm_associate_sve2aes_(sz_aes256_gcm_state_t *
             lane_count);
         consumed += pass_blocks * STRINGZILLA_AES_BLOCK_LENGTH;
     }
-    for (; consumed != length; ++consumed) state->partial[state->buffered++] = input_bytes[consumed];
+    if (consumed != length) {
+        // One lane, as hashing reads it whole and would stall on byte stores
+        svbool_t const tail_b8x = svwhilelt_b8_u64((sz_u64_t)consumed, (sz_u64_t)length);
+        svst1_u8(svptrue_pat_b8(SV_VL16), state->partial, svld1_u8(tail_b8x, input_bytes + consumed));
+        state->buffered = (sz_u8_t)(length - consumed);
+    }
 
     sz_ghash_store_sve2aes_(accumulator_u8x, state->accumulator);
 }
