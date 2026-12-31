@@ -4150,7 +4150,8 @@ STRINGZILLA_INLINE void sz_regex_walk_scratch_(
     walk->skip_cost = 0, walk->skip_spanned = 0, walk->rfind_live = rfind_live, walk->find_escape = find_escape;
     walk->find_prefixes = find_prefixes, walk->fill_looks = fill_looks;
     memset(walk->edges, 0, (windows + 1) * stride * sizeof(sz_u64_t));
-    memset(walk->seen, 0, priming);
+    // Even an empty masked store is slow on AVX-512 machines when nothing wrote to its page yet.
+    if (priming) memset(walk->seen, 0, priming);
     walk->bounds[0] = 0, walk->bounds[windows] = length;
     for (sz_size_t window = 1; window < windows; ++window)
         walk->bounds[window] = sz_regex_boundary_(haystack, length, window * window_bytes);

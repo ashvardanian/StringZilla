@@ -2806,6 +2806,20 @@ inline void check_regex_device_unit_(auto const &backend) {
         backend, {"$5", "7%", "AB", "Ab Cd", "Ab Cd ", "Ab C", seams, "abc", "c", ""},
         {"(?<=\\$)[0-9]+", "[0-9]+(?=%)", "[A-Z][a-z]+(?= [A-Z][a-z]+)", "(?<![A-Za-z])[A-Z]{2,}(?![a-z])"});
     check_regex_against_serial_(backend, {"abc", "c", "bc", "ab", seams}, {"(?<=ab)c", "(?<!ab)c", "b(?=c\\s)"});
+
+    // Literal prefixes mark the starts even where the start-finding DFA passes its budget, as this
+    // gap has it, with "error" in the first chunk of 64 slots and "disk" in the second.
+    check_regex_against_serial_(backend, {std::string(60, 'x') + " error on disk"},
+                                {"(?:error|warning).{0,40}(?:disk|memory|timeout)"});
+
+    // More PikeVM end walks outlive their chunk than the records hold, so the rest wait for another
+    // pass. Seven lookarounds pass both budgets, and every letter starts a walk to the line's end.
+    check_regex_against_serial_(backend, {std::string(2000, 'a') + "z"},
+                                {"(?!0)(?!1)(?!2)(?!3)(?!4)(?!5)(?!6)[a-z]*z"});
+
+    // A vocabulary without lookarounds has no table of where assertions hold, so "$" never holds
+    // before "c". The last pattern matches nothing here and leaves the end walks to the PikeVM.
+    check_regex_against_serial_(backend, {repeat("abc", 20)}, {"ab$c", "ab", "[qr]*q[qr]{22}z"});
 }
 
 /** Random vocabularies over corpora of short haystacks among long ones, and a corpus past a segment

@@ -358,7 +358,7 @@ inline sz_regex_round_metal_t sz_regex_round_metal_(device uchar *scratch,
     round.undecided = sz_reach_metal_<sz_regex_undecided_metal_t>(scratch, host, arguments.undecided);
     round.affines = sz_reach_metal_<sz_regex_affine_metal_t>(scratch, host, arguments.affines);
     round.affines_next = sz_reach_metal_<sz_regex_affine_metal_t>(scratch, host, arguments.affines_next);
-    round.looks = sz_reach_metal_<uint>(scratch, host, arguments.looks);
+    round.looks = arguments.lookarounds_count ? sz_reach_metal_<uint>(scratch, host, arguments.looks) : nullptr;
     round.checkpoints = sz_reach_metal_<sz_regex_checkpoint_metal_t>(scratch, host, arguments.checkpoints);
     round.results = sz_reach_metal_<sz_regex_result_metal_t>(scratch, host, arguments.results);
     round.links = sz_reach_metal_<sz_regex_result_metal_t>(scratch, host, arguments.links);
@@ -597,10 +597,12 @@ inline uint sz_regex_byte_kind_metal_(uchar byte) { return byte == '\n' ? 1 : sz
 /** The boundary kind of a folded rune, as @c sz_regex_rune_kind_ reads it. */
 inline uint sz_regex_rune_kind_metal_(uint rune) { return rune < 0x80 ? sz_regex_byte_kind_metal_(uchar(rune)) : 3; }
 
-/** The lookarounds holding at @p slot of @p table, none outside the window the record names. */
+/** The lookarounds holding at @p slot of @p table, none outside the window the record names or
+ *  without a table. */
 inline uint sz_regex_looks_at_metal_(device uint const *table, constant sz_regex_arguments_metal_t &arguments,
                                      ulong slot) {
-    return slot >= arguments.looks_begin && slot < arguments.looks_end ? table[slot & arguments.looks_mask] : 0;
+    return table && slot >= arguments.looks_begin && slot < arguments.looks_end ? table[slot & arguments.looks_mask]
+                                                                                : 0;
 }
 
 /** The haystacks' tape, and the offset its slots count from. */
@@ -4648,11 +4650,10 @@ kernel void sz_regex_ends_pike_intern_metal_kernel_(device uchar *scratch [[buff
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
     if (!sz_regex_round_live_metal_(round)) return;
     sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
-    ulong const count = min(
-        ulong(atomic_load_explicit(round.counters + sz_regex_ends_pike_parked_counter_metal_k, memory_order_relaxed)),
-        arguments.ends_pike_records);
-    ulong const leaders = arguments.ends_pike_leaders;
-    if (position == 0) parked.header[0] = count;
+    ulong const tried = atomic_load_explicit(round.counters + sz_regex_ends_pike_parked_counter_metal_k,
+                                             memory_order_relaxed);
+    ulong const count = min(tried, arguments.ends_pike_records), leaders = arguments.ends_pike_leaders;
+    if (position == 0) parked.header[0] = count, parked.header[1] = tried - count;
     for (ulong index = position; index < count; index += threads) {
         device ulong *record = parked.records + index * parked.record_words;
         ulong const states = record[1] >> 32;
@@ -4839,6 +4840,10 @@ kernel void sz_regex_ends_pike_settle_metal_kernel_(device uchar *scratch [[buff
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
     if (!sz_regex_round_live_metal_(round)) return;
     sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
+    // The walks past the records' room wait too, and the host cleared their count.
+    if (position == 0)
+        atomic_fetch_add_explicit(round.counters + sz_regex_ends_pike_parked_counter_metal_k, uint(parked.header[1]),
+                                  memory_order_relaxed);
     for (ulong index = position; index < parked.header[0]; index += threads) {
         device ulong const *record = parked.records + index * parked.record_words;
         ulong const item = uint(record[0]), offset = record[0] >> 32;

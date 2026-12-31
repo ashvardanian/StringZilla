@@ -1135,15 +1135,15 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *e
         if (status == sz_success_k)
             status = sz_regex_clear_metal_(arguments, arguments->counters, arena.tile_sums - arena.counters, buffers,
                                            call);
-        if (status == sz_success_k && !engine->reverse_rows) {
+        if (status == sz_success_k && engine->prefixes)
+            status = sz_regex_launch_strided_metal_("sz_regex_mark_prefixes_metal_kernel_", arena.chunks, arguments,
+                                                    buffers, call);
+        else if (status == sz_success_k && !engine->reverse_rows) {
             arguments->walks_count = positions_walks, arguments->walk_bytes = arena.positions_bytes;
             status = sz_regex_launch_metal_(
                 folded ? "sz_regex_mark_positions_folded_metal_kernel_" : "sz_regex_mark_positions_metal_kernel_",
                 sz_regex_walks_grid_metal_(positions_walks), arguments, buffers, call);
         }
-        else if (status == sz_success_k && engine->prefixes)
-            status = sz_regex_launch_strided_metal_("sz_regex_mark_prefixes_metal_kernel_", arena.chunks, arguments,
-                                                    buffers, call);
         else if (status == sz_success_k)
             status = sz_regex_launch_strided_metal_(
                 folded ? "sz_regex_mark_folded_metal_kernel_" : "sz_regex_mark_metal_kernel_", arena.chunks, arguments,

@@ -1095,9 +1095,10 @@ STRINGZILLA_DEVICE void sz_regex_list_simt_(sz_regex_round_simt_t round) {
     }
 }
 
-/** Where the PikeVM end walks park, in the links' second buffer, dead until the chain: the count of
- *  parked records, the bitset of NFA states their leaders reach, the records, each leader's owner
- *  and the leaders, as @c sz_regex_ends_pike_metal_t lays them out. */
+/** Where the PikeVM end walks park, in the links' second buffer, dead until the chain: the
+ *  records taken and the walks left without one, both counted, the bitset of NFA states their
+ *  leaders reach, the records, each leader's owner and the leaders, as
+ *  @c sz_regex_ends_pike_metal_t lays them out. */
 typedef struct sz_regex_ends_pike_simt_t {
     sz_size_t *header, *records, *leaders;
     sz_u32_t *reach, *owners;
@@ -1862,12 +1863,12 @@ STRINGZILLA_DEVICE void sz_regex_captures_merge_simt_(sz_regex_engine_t engine, 
 STRINGZILLA_DEVICE void sz_regex_ends_pike_intern_simt_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                                         sz_regex_round_simt_t round) {
     sz_regex_ends_pike_simt_t const parked = sz_regex_ends_pike_view_simt_(&engine, &round);
-    sz_size_t const count = sz_min_of_two((sz_size_t)round.counters[sz_regex_ends_pike_parked_counter_simt_k],
-                                          round.ends_pike_records);
+    sz_size_t const tried = round.counters[sz_regex_ends_pike_parked_counter_simt_k];
+    sz_size_t const count = sz_min_of_two(tried, round.ends_pike_records);
     sz_size_t const leaders = round.ends_pike_leaders, stride = (sz_size_t)gridDim.x * blockDim.x;
     sz_size_t index = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x;
     sz_unused_(haystacks);
-    if (index == 0) parked.header[0] = count;
+    if (index == 0) parked.header[0] = count, parked.header[1] = tried - count;
     for (; index < count; index += stride) {
         sz_size_t *const record = parked.records + index * parked.record_words;
         sz_size_t const states = record[1] >> 32;
@@ -2036,6 +2037,8 @@ STRINGZILLA_DEVICE void sz_regex_ends_pike_settle_simt_(sz_regex_engine_t engine
     sz_regex_ends_pike_simt_t const parked = sz_regex_ends_pike_view_simt_(&engine, &round);
     sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
     sz_size_t index = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    // The walks past the records' room wait too, and the host cleared their count.
+    if (index == 0) atomicAdd(round.counters + sz_regex_ends_pike_parked_counter_simt_k, (sz_u32_t)parked.header[1]);
     for (; index < parked.header[0]; index += stride) {
         sz_size_t const *const record = parked.records + index * parked.record_words;
         sz_size_t const item = (sz_u32_t)record[0], offset = record[0] >> 32;
@@ -3350,15 +3353,15 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_simt_(sz_regex_engine_t const *en
 
         // The links' counters and doubling flags, the two things a segment reads before writing.
         if (status == sz_success_k) status = fill(round->counters, arena.scan_chain - arena.counters, 0, stream);
-        if (status == sz_success_k && !engine->reverse_rows) {
+        if (status == sz_success_k && engine->prefixes)
+            status = sz_regex_launch_simt_(entry_points->mark_prefixes, grid, walk_arguments, 0, launch, stream);
+        else if (status == sz_success_k && !engine->reverse_rows) {
             round->walks_count = positions_walks, round->walk_bytes = arena.positions_bytes;
             status = sz_regex_launch_simt_(
                 folded ? entry_points->mark_positions_folded : entry_points->mark_positions,
                 (unsigned)sz_size_divide_round_up(positions_walks, sz_regex_threads_per_block_simt_k), walk_arguments,
                 0, launch, stream);
         }
-        else if (status == sz_success_k && engine->prefixes)
-            status = sz_regex_launch_simt_(entry_points->mark_prefixes, grid, walk_arguments, 0, launch, stream);
         else if (status == sz_success_k)
             status = sz_regex_launch_simt_(
                 folded ? entry_points->mark_folded : entry_points->mark, grid, walk_arguments,
