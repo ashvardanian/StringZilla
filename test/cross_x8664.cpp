@@ -433,11 +433,16 @@ void test_cross_x8664() {
         .digest_kernel = sz_hash_state_digest_icelake,
         .strings_kernel = sz_hash_strings_icelake,
     };
+    constexpr sha256_multistate_backend_t sha256_multistate_icelake {
+        .update_kernel = sz_sha256_multistate_update_icelake,
+        .digest_kernel = sz_sha256_multistate_digest_icelake,
+    };
     run_test_case("check_bytesum_unit_(sz_bytesum_icelake)", icelake, [] { check_bytesum_unit_(sz_bytesum_icelake); });
     run_test_case("check_bytesum_equivalence_(sz_bytesum_icelake)", icelake, [&](split_mix_generator_t &generator) {
         check_bytesum_equivalence_(generator, sz_bytesum_icelake);
         check_hash_equivalence_(generator, hash_icelake);
         check_fill_random_equivalence_(sz_fill_random_icelake);
+        check_sha256_multistate_equivalence_(generator, sha256_multistate_icelake);
     });
     run_test_case("check_hash_multiseed_equivalence_({sz_hash_multiseed_icelake, sz_hash_icelake})", icelake,
                   [](split_mix_generator_t &generator) {

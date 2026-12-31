@@ -139,6 +139,8 @@ void bench_cross_x8664([[maybe_unused]] environment_t &env) {
         bench_hash_multiseed_kernels<sz_hash_multiseed_icelake>(env, "icelake");
         bench_hash_stream_kernels<sz_hash_state_init_icelake, sz_hash_state_update_icelake,
                                   sz_hash_state_digest_icelake>(env, "icelake");
+        bench_sha256_multistate_kernels<sz_sha256_multistate_update_icelake, sz_sha256_multistate_digest_icelake>(
+            env, "icelake");
         bench_fill_random_kernels<sz_fill_random_icelake>(env, "icelake");
         bench_strings_kernels<sz_strings_to_tape_icelake, sz_strings_escape_icelake, sz_strings_unescape_icelake,
                               sz_strings_lookup_icelake, sz_strings_normalize_icelake>(env, "icelake");

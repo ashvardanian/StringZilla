@@ -10,6 +10,8 @@
 #define STRINGZILLA_TARGET_HASWELL 0
 #undef STRINGZILLA_TARGET_WESTMERE
 #define STRINGZILLA_TARGET_WESTMERE 0
+#undef STRINGZILLA_TARGET_GOLDMONT
+#define STRINGZILLA_TARGET_GOLDMONT 0
 #include "stringzilla/stringzilla.h" // `sz_strings_to_tape_icelake`
 
 #include "stringzilla/strings/icelake.h"           // `sz_strings_to_tape_icelake`

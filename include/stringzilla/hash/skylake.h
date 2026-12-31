@@ -772,6 +772,66 @@ STRINGZILLA_INLINE void sz_sha256_multistate_digest_lanes_skylake_(sz_sha256_sta
     }
 }
 
+/** Appends @p texts from @p first_lane_index on to their states, 1 to 16 of them in lockstep. */
+STRINGZILLA_INLINE void sz_sha256_multistate_update_lanes_skylake_(sz_sha256_state_t *states,
+                                                                   sz_strings_view_t const *texts,
+                                                                   sz_size_t first_lane_index,
+                                                                   sz_size_t active_lanes_count) {
+    sz_u8_t const *cursors[16];
+    sz_size_t remaining[16], blocks_per_lane[16];
+    sz_u32_t buffered_bitmask = 0;
+    sz_size_t lane_indices[16];
+    sz_string_view_t lane_views[16];
+    for (sz_size_t lane_index = 0; lane_index != active_lanes_count; ++lane_index)
+        lane_indices[lane_index] = first_lane_index + lane_index;
+    sz_strings_get_(texts, lane_indices, active_lanes_count, lane_views);
+
+    // Top up any buffered partial block into the state's own 64-byte buffer, which then serves
+    // as that lane's first block source. Every lane's whole chunk is charged to `total_length`
+    // here, once, so the head, body and tail below only move bytes.
+    for (sz_size_t lane_index = 0; lane_index != active_lanes_count; ++lane_index) {
+        sz_sha256_state_t *const state = &states[first_lane_index + lane_index];
+        cursors[lane_index] = (sz_u8_t const *)lane_views[lane_index].start;
+        remaining[lane_index] = lane_views[lane_index].length;
+
+        // The countdown rides in 32-bit lanes, so a chunk longer than that many blocks goes
+        // through the single-state kernel over the very same state, and its lane sits out.
+        if (remaining[lane_index] / STRINGZILLA_SHA256_BLOCK_LENGTH > 0xFFFFFFFFull) {
+            sz_sha256_state_update_serial_(state, (sz_cptr_t)cursors[lane_index], remaining[lane_index]);
+            remaining[lane_index] = 0, blocks_per_lane[lane_index] = 0;
+            continue;
+        }
+
+        state->total_length += remaining[lane_index];
+        sz_size_t const buffered = state->block_length;
+        sz_size_t const missing = buffered ? STRINGZILLA_SHA256_BLOCK_LENGTH - buffered : 0;
+        sz_size_t const head_length = sz_min_of_two(missing, remaining[lane_index]);
+        remaining[lane_index] -= head_length;
+        blocks_per_lane[lane_index] = remaining[lane_index] / STRINGZILLA_SHA256_BLOCK_LENGTH;
+        if (!head_length) continue; // An empty text may be null
+
+        for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
+            state->block[buffered + byte_index] = cursors[lane_index][byte_index];
+        cursors[lane_index] += head_length;
+        buffered_bitmask |= (sz_u32_t)(head_length == missing) << lane_index;
+        state->block_length = (sz_u8_t)((buffered + head_length) % STRINGZILLA_SHA256_BLOCK_LENGTH);
+    }
+
+    sz_sha256_multistate_blocks_skylake_(&states[first_lane_index], active_lanes_count, buffered_bitmask, cursors,
+                                         blocks_per_lane);
+
+    // Whatever is left cannot fill a block, and is only left if none is pending.
+    for (sz_size_t lane_index = 0; lane_index != active_lanes_count; ++lane_index) {
+        sz_sha256_state_t *const state = &states[first_lane_index + lane_index];
+        sz_size_t const tail_length = remaining[lane_index] % STRINGZILLA_SHA256_BLOCK_LENGTH;
+        if (!tail_length) continue;
+        // One store, as the digest reads one register and byte stores would stall it
+        __m512i const tail_u8x64 = _mm512_maskz_loadu_epi8(sz_u64_mask_until_(tail_length), cursors[lane_index]);
+        _mm512_storeu_si512(state->block, tail_u8x64);
+        state->block_length = (sz_u8_t)tail_length;
+    }
+}
+
 #if STRINGZILLA_TARGET_SKYLAKE
 #if STRINGZILLA_FAMILY_HASH
 
@@ -862,65 +922,9 @@ STRINGZILLA_API sz_status_t sz_fill_random_skylake(sz_ptr_t target, sz_size_t le
 STRINGZILLA_API sz_status_t sz_sha256_multistate_update_skylake(sz_sha256_state_t *states,
                                                                 sz_strings_view_t const *texts, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    sz_size_t const lanes_count = texts->count;
-
-    for (sz_size_t first_lane_index = 0; first_lane_index < lanes_count; first_lane_index += 16) {
-        sz_size_t const lanes_left = lanes_count - first_lane_index;
-        sz_size_t const active_lanes_count = lanes_left < 16 ? lanes_left : 16;
-        sz_u8_t const *cursors[16];
-        sz_size_t remaining[16], blocks_per_lane[16];
-        sz_u32_t buffered_bitmask = 0;
-        sz_size_t lane_indices[16];
-        sz_string_view_t lane_views[16];
-        for (sz_size_t lane_index = 0; lane_index != active_lanes_count; ++lane_index)
-            lane_indices[lane_index] = first_lane_index + lane_index;
-        sz_strings_get_(texts, lane_indices, active_lanes_count, lane_views);
-
-        // Top up any buffered partial block into the state's own 64-byte buffer, which then serves
-        // as that lane's first block source. Every lane's whole chunk is charged to `total_length`
-        // here, once, so the head, body and tail below only move bytes.
-        for (sz_size_t lane_index = 0; lane_index != active_lanes_count; ++lane_index) {
-            sz_sha256_state_t *const state = &states[first_lane_index + lane_index];
-            cursors[lane_index] = (sz_u8_t const *)lane_views[lane_index].start;
-            remaining[lane_index] = lane_views[lane_index].length;
-
-            // The countdown rides in 32-bit lanes, so a chunk longer than that many blocks goes
-            // through the single-state kernel over the very same state, and its lane sits out.
-            if (remaining[lane_index] / STRINGZILLA_SHA256_BLOCK_LENGTH > 0xFFFFFFFFull) {
-                sz_sha256_state_update_serial_(state, (sz_cptr_t)cursors[lane_index], remaining[lane_index]);
-                remaining[lane_index] = 0, blocks_per_lane[lane_index] = 0;
-                continue;
-            }
-
-            state->total_length += remaining[lane_index];
-            sz_size_t const buffered = state->block_length;
-            sz_size_t const missing = buffered ? STRINGZILLA_SHA256_BLOCK_LENGTH - buffered : 0;
-            sz_size_t const head_length = sz_min_of_two(missing, remaining[lane_index]);
-            remaining[lane_index] -= head_length;
-            blocks_per_lane[lane_index] = remaining[lane_index] / STRINGZILLA_SHA256_BLOCK_LENGTH;
-            if (!head_length) continue; // An empty text may be null
-
-            for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
-                state->block[buffered + byte_index] = cursors[lane_index][byte_index];
-            cursors[lane_index] += head_length;
-            buffered_bitmask |= (sz_u32_t)(head_length == missing) << lane_index;
-            state->block_length = (sz_u8_t)((buffered + head_length) % STRINGZILLA_SHA256_BLOCK_LENGTH);
-        }
-
-        sz_sha256_multistate_blocks_skylake_(&states[first_lane_index], active_lanes_count, buffered_bitmask, cursors,
-                                             blocks_per_lane);
-
-        // Whatever is left cannot fill a block, and is only left if none is pending.
-        for (sz_size_t lane_index = 0; lane_index != active_lanes_count; ++lane_index) {
-            sz_sha256_state_t *const state = &states[first_lane_index + lane_index];
-            sz_size_t const tail_length = remaining[lane_index] % STRINGZILLA_SHA256_BLOCK_LENGTH;
-            if (!tail_length) continue;
-            // One store, as the digest reads one register and byte stores would stall it
-            __m512i const tail_u8x64 = _mm512_maskz_loadu_epi8(sz_u64_mask_until_(tail_length), cursors[lane_index]);
-            _mm512_storeu_si512(state->block, tail_u8x64);
-            state->block_length = (sz_u8_t)tail_length;
-        }
-    }
+    for (sz_size_t first_lane_index = 0; first_lane_index < texts->count; first_lane_index += 16)
+        sz_sha256_multistate_update_lanes_skylake_(states, texts, first_lane_index,
+                                                   sz_min_of_two(texts->count - first_lane_index, 16));
     return sz_success_k;
 }
 

@@ -17,23 +17,25 @@
 #include "stringzilla/hash/serial.h"   // `sz_hash_state_aligned_t`
 #include "stringzilla/hash/westmere.h" // `sz_hash_state_short_update_aligned_westmere_`
 #include "stringzilla/hash/skylake.h"  // `sz_hash_state_init_skylake_`
+#include "stringzilla/hash/goldmont.h" // `sz_sha256_state_update_goldmont_`
 
 #if defined(__cplusplus)
 extern "C" {
 #endif
 
 #if defined(__clang__) && STRINGZILLA_HAS_CLANG_EVEX512_
-#pragma clang attribute push(                                                                                          \
-    __attribute__((target("avx,avx512f,avx512vl,avx512bw,avx512dq,avx512vbmi,avx512vnni,bmi,bmi2,aes,vaes,evex512"))), \
+#pragma clang attribute push(                                                                                   \
+    __attribute__((                                                                                             \
+        target("avx,avx512f,avx512vl,avx512bw,avx512dq,avx512vbmi,avx512vnni,bmi,bmi2,aes,vaes,sha,evex512"))), \
     apply_to = function)
 #elif defined(__clang__)
-#pragma clang attribute push(                                                                                  \
-    __attribute__((target("avx,avx512f,avx512vl,avx512bw,avx512dq,avx512vbmi,avx512vnni,bmi,bmi2,aes,vaes"))), \
+#pragma clang attribute push(                                                                                      \
+    __attribute__((target("avx,avx512f,avx512vl,avx512bw,avx512dq,avx512vbmi,avx512vnni,bmi,bmi2,aes,vaes,sha"))), \
     apply_to = function)
 #elif defined(__GNUC__)
 #pragma GCC push_options
 #pragma GCC target("avx", "avx512f", "avx512vl", "avx512bw", "avx512dq", "avx512vbmi", "avx512vnni", "bmi", "bmi2", \
-                   "aes", "vaes")
+                   "aes", "vaes", "sha")
 #endif
 
 STRINGZILLA_INLINE sz_u64_t sz_bytesum_icelake_(sz_cptr_t text, sz_size_t length) {
@@ -742,6 +744,44 @@ STRINGZILLA_API sz_status_t sz_hash_multiseed_icelake(sz_cptr_t text, sz_size_t 
         _mm256_mask_storeu_epi64(hashes + seed_index, seed_mask_m8,
                                  sz_hash_multiseed_x4_finalize_icelake_(&state, lengths_u64x8));
     }
+    return sz_success_k;
+}
+
+/*  A 16-lane group costs the same however few lanes it holds, and SHA-NI hashes a message in about
+ *  an eighth of that, so fewer than 8 leftover messages go to it one by one. */
+
+STRINGZILLA_API sz_status_t sz_sha256_multistate_update_icelake(sz_sha256_state_t *states,
+                                                                sz_strings_view_t const *texts, sz_stream_t stream) {
+    sz_assert_(stream == STRINGZILLA_NULL);
+    sz_size_t first_lane_index = 0;
+    for (; first_lane_index + 8 <= texts->count; first_lane_index += 16)
+        sz_sha256_multistate_update_lanes_skylake_(states, texts, first_lane_index,
+                                                   sz_min_of_two(texts->count - first_lane_index, 16));
+    if (first_lane_index >= texts->count) return sz_success_k;
+
+    sz_string_view_t views[sz_strings_block_views_k];
+    sz_size_t const leftover_count = sz_strings_get_block_(texts, first_lane_index, views);
+    // SHA-NI has no VEX form, and Clang leaves the wide registers dirty, which slows it 30 times
+    _mm256_zeroupper();
+    for (sz_size_t position = 0; position != leftover_count; ++position)
+        sz_sha256_state_update_goldmont_(&states[first_lane_index + position], views[position].start,
+                                         views[position].length);
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_sha256_multistate_digest_icelake(sz_sha256_state_t const *states, sz_size_t states_count,
+                                                                sz_u8_t *digests, sz_stream_t stream) {
+    sz_assert_(stream == STRINGZILLA_NULL);
+    sz_size_t first_lane_index = 0;
+    for (; first_lane_index + 8 <= states_count; first_lane_index += 16)
+        sz_sha256_multistate_digest_lanes_skylake_(&states[first_lane_index],
+                                                   sz_min_of_two(states_count - first_lane_index, 16),
+                                                   &digests[first_lane_index * STRINGZILLA_SHA256_DIGEST_LENGTH]);
+    // SHA-NI has no VEX form, and Clang leaves the wide registers dirty, which slows it 30 times
+    _mm256_zeroupper();
+    for (; first_lane_index < states_count; ++first_lane_index)
+        sz_sha256_state_digest_goldmont_(&states[first_lane_index],
+                                         &digests[first_lane_index * STRINGZILLA_SHA256_DIGEST_LENGTH]);
     return sz_success_k;
 }
 #endif // STRINGZILLA_FAMILY_HASH

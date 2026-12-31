@@ -208,20 +208,6 @@ STRINGZILLA_INLINE void sz_sha256_process_blocks_goldmont_(sz_u32_t hash[sz_at_l
     _mm_storeu_si128((__m128i *)&hash[4], state1_u32x4);
 }
 
-#if STRINGZILLA_TARGET_GOLDMONT
-
-#if STRINGZILLA_FAMILY_HASH
-STRINGZILLA_API sz_status_t sz_sha256_state_init_goldmont(sz_sha256_state_t *state_ptr, sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
-    // Vectorize the load/store of 8x u32s using 2x 128-bit SSE loads
-    sz_u32_t const *initial_hash = sz_sha256_initial_hash_();
-    _mm_storeu_si128((__m128i *)&state_ptr->hash[0], _mm_loadu_si128((__m128i const *)&initial_hash[0]));
-    _mm_storeu_si128((__m128i *)&state_ptr->hash[4], _mm_loadu_si128((__m128i const *)&initial_hash[4]));
-    state_ptr->block_length = 0, state_ptr->total_length = 0;
-    return sz_success_k;
-}
-#endif // STRINGZILLA_FAMILY_HASH
-
 STRINGZILLA_INLINE void sz_sha256_state_update_goldmont_(sz_sha256_state_t *state_ptr, sz_cptr_t data,
                                                          sz_size_t length) {
     sz_u8_t const *input = (sz_u8_t const *)data;
@@ -252,14 +238,6 @@ STRINGZILLA_INLINE void sz_sha256_state_update_goldmont_(sz_sha256_state_t *stat
     _mm_storeu_si128((__m128i *)&state_ptr->block[32], tail_u8x16[2]);
     _mm_storeu_si128((__m128i *)&state_ptr->block[48], tail_u8x16[3]);
     state_ptr->block_length = (sz_u8_t)tail_length;
-}
-
-#if STRINGZILLA_FAMILY_HASH
-STRINGZILLA_API sz_status_t sz_sha256_state_update_goldmont(sz_sha256_state_t *state_ptr, sz_cptr_t text,
-                                                            sz_size_t length, sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
-    sz_sha256_state_update_goldmont_(state_ptr, text, length);
-    return sz_success_k;
 }
 
 STRINGZILLA_INLINE void sz_sha256_state_digest_goldmont_(
@@ -296,6 +274,25 @@ STRINGZILLA_INLINE void sz_sha256_state_digest_goldmont_(
                      _mm_shuffle_epi8(_mm_load_si128((__m128i const *)&hash[0]), bswap_mask_u8x16));
     _mm_storeu_si128((__m128i *)&digest[16],
                      _mm_shuffle_epi8(_mm_load_si128((__m128i const *)&hash[4]), bswap_mask_u8x16));
+}
+
+#if STRINGZILLA_TARGET_GOLDMONT
+
+#if STRINGZILLA_FAMILY_HASH
+STRINGZILLA_API sz_status_t sz_sha256_state_init_goldmont(sz_sha256_state_t *state_ptr, sz_stream_t stream) {
+    sz_assert_(stream == STRINGZILLA_NULL);
+    // Vectorize the load/store of 8x u32s using 2x 128-bit SSE loads
+    sz_u32_t const *initial_hash = sz_sha256_initial_hash_();
+    _mm_storeu_si128((__m128i *)&state_ptr->hash[0], _mm_loadu_si128((__m128i const *)&initial_hash[0]));
+    _mm_storeu_si128((__m128i *)&state_ptr->hash[4], _mm_loadu_si128((__m128i const *)&initial_hash[4]));
+    state_ptr->block_length = 0, state_ptr->total_length = 0;
+    return sz_success_k;
+}
+STRINGZILLA_API sz_status_t sz_sha256_state_update_goldmont(sz_sha256_state_t *state_ptr, sz_cptr_t text,
+                                                            sz_size_t length, sz_stream_t stream) {
+    sz_assert_(stream == STRINGZILLA_NULL);
+    sz_sha256_state_update_goldmont_(state_ptr, text, length);
+    return sz_success_k;
 }
 
 STRINGZILLA_API sz_status_t sz_sha256_state_digest_goldmont(
