@@ -279,6 +279,7 @@ A `str` input is translated as its UTF-8 bytes and decoded back, so a table that
 A non-256-byte table raises `ValueError`; a non-string, non-dict table raises `TypeError`.
 
 Without `out`, the call returns a new `bytes`/`str`, or rewrites the input and returns `None` with `inplace=True`.
+Only a `bytearray`, a writable `memoryview`, or a `String` over either can be rewritten; other inputs raise `TypeError`.
 Pass a writable, C-contiguous byte buffer as `out` to write into caller-owned storage and return that same object.
 It must hold at least the selected input length; extra bytes remain untouched.
 Exact aliasing is supported, but partial overlap and combining `out` with `inplace=True` raise `ValueError`.
@@ -481,7 +482,7 @@ These module-level functions generate reproducible noise for tests and sampling,
 Equal nonces give equal bytes, so take keys and cipher nonces from `secrets.token_bytes` instead:
 
 - `sz.random(length, nonce=0, alphabet=None)` — return `length` pseudo-random `bytes`, the same for the same `nonce`; if `alphabet` is given, each byte `b` is mapped to `alphabet[b % len(alphabet)]`.
-- `sz.fill_random(buffer, nonce=0, alphabet=None, start=0, end=len)` — fill a writable, contiguous byte buffer such as a `bytearray`, `memoryview`, or `String` in place with pseudo-random bytes, optionally remapped to `alphabet`, optionally limited to the `[start, end)` slice.
+- `sz.fill_random(buffer, nonce=0, alphabet=None, start=0, end=len)` — fill a writable, contiguous byte buffer such as a `bytearray`, `memoryview`, or a `String` over either in place with pseudo-random bytes, optionally remapped to `alphabet`, optionally limited to the `[start, end)` slice.
   Returns `None`.
   Also available as the `String.fill_random` method.
 
