@@ -24,7 +24,9 @@ enum {
 
 enum {
 
-    sz_utf8_normalize_seg_cap_k = 256,
+    sz_utf8_normalize_seg_cap_k = 31,
+
+    sz_utf8_normalize_class_erased_k = 255,
 
     sz_utf8_normalize_decomp_max_k = 18
 };
@@ -225,6 +227,76 @@ inline ulong sz_utf8_normalize_flush_metal_(thread uint *runes, thread uchar *ca
     return written - before;
 }
 
+/** A place in the source: the codepoint at @c position and a @c part of its decomposition. */
+struct sz_utf8_normalize_cursor_metal_t {
+    device uchar const *position;
+    ulong part;
+};
+
+/** Takes the mark at @p cursor into @p mark as @c sz_utf8_normalize_next_mark_ does. */
+inline uint sz_utf8_normalize_next_mark_metal_(thread sz_utf8_normalize_cursor_metal_t &cursor, device uchar const *end,
+                                               uint form, thread uint &mark) {
+    uint rune, decomposed[sz_utf8_normalize_decomp_max_k];
+    uchar classes[sz_utf8_normalize_decomp_max_k];
+    uint const rune_length = sz_utf8_normalize_decode_metal_(cursor.position, (ulong)(end - cursor.position), 0, rune);
+    ulong const parts = rune_length ? sz_utf8_normalize_decompose_rune_metal_(rune, form, decomposed, classes) : 0;
+    uint mark_class = rune_length ? sz_utf8_normalize_class_erased_k : 0;
+    if (cursor.part < parts) mark_class = classes[cursor.part], mark = decomposed[cursor.part];
+    if (mark_class && cursor.part + 1 < parts) ++cursor.part;
+    else if (mark_class) cursor.position += rune_length, cursor.part = 0;
+    return mark_class;
+}
+
+/** @c sz_utf8_normalize_flush_class_ in Metal. Emits nothing if @p written is null, and
+ *  only measures if @p target is. */
+inline void sz_utf8_normalize_flush_class_metal_(sz_utf8_normalize_cursor_metal_t marks, device uchar const *end,
+                                                 uint form, uint visited, thread uint &starter, device uchar *target,
+                                                 thread ulong *written) {
+    uint mark, mark_class, composed;
+    bool blocked = false;
+    do {
+        mark_class = sz_utf8_normalize_next_mark_metal_(marks, end, form, mark);
+        composed = mark_class == visited && !blocked ? sz_utf8_normalize_compose_pair_metal_(starter, mark) : 0;
+        if (composed) starter = composed;
+        else if (mark_class == visited) blocked = true;
+        if (mark_class == visited && !composed && written)
+            *written += sz_utf8_normalize_emit_metal_(target, *written, mark);
+    } while (mark_class && (written || !blocked));
+}
+
+/** @c sz_utf8_normalize_flush_long_ in Metal, adding its bytes to @p written . */
+inline device uchar const *sz_utf8_normalize_flush_long_metal_( //
+    device uchar const *position, ulong count, device uchar const *end, uint form, uint starter, bool has_starter,
+    device uchar *target, thread ulong &written) {
+    bool const compose = has_starter && form != sz_normal_form_nfd_k && form != sz_normal_form_nfkd_k;
+    uint rune = 0, mark_class, composite = starter, decomposed[sz_utf8_normalize_decomp_max_k];
+    uchar classes[sz_utf8_normalize_decomp_max_k];
+    ulong present[4] = {0, 0, 0, 0};
+    sz_utf8_normalize_cursor_metal_t first = {position, 0}, marks;
+    for (count -= has_starter; count;) {
+        do --first.position;
+        while ((*first.position & 0xC0) == 0x80);
+        sz_utf8_normalize_decode_metal_(first.position, (ulong)(end - first.position), 0, rune);
+        ulong const parts = sz_utf8_normalize_decompose_rune_metal_(rune, form, decomposed, classes);
+        first.part = parts > count ? parts - count : 0, count -= parts - first.part;
+    }
+    marks = first;
+    do {
+        mark_class = sz_utf8_normalize_next_mark_metal_(marks, end, form, rune);
+        present[mark_class >> 6] |= 1ul << (mark_class & 63);
+    } while (mark_class);
+    position = marks.position;
+    for (uint visited = 1; compose && visited != sz_utf8_normalize_class_erased_k; ++visited)
+        if (present[visited >> 6] >> (visited & 63) & 1)
+            sz_utf8_normalize_flush_class_metal_(first, end, form, visited, composite, nullptr, nullptr);
+    if (has_starter) written += sz_utf8_normalize_emit_metal_(target, written, composite);
+    if (!compose) starter = 0;
+    for (uint visited = 1; visited != sz_utf8_normalize_class_erased_k; ++visited)
+        if (present[visited >> 6] >> (visited & 63) & 1)
+            sz_utf8_normalize_flush_class_metal_(first, end, form, visited, starter, target, &written);
+    return position;
+}
+
 inline ulong sz_utf8_normalize_run_metal_(device uchar const *source, ulong length, uint form, device uchar *target,
                                           ulong written) {
     bool const compose = form != sz_normal_form_nfd_k && form != sz_normal_form_nfkd_k;
@@ -249,13 +321,19 @@ inline ulong sz_utf8_normalize_run_metal_(device uchar const *source, ulong leng
         if (parts == 0 && rune_length && follows_malformed)
             parts = sz_utf8_normalize_decompose_rune_metal_(rune, sz_normal_form_nfd_k, decomposed, decomposed_classes);
         follows_malformed = rune_length == 0;
+        // A codepoint whose first part is a mark has marks alone, too many for the buffer here.
+        if (segment_length + parts > sz_utf8_normalize_seg_cap_k && parts && decomposed_classes[0]) {
+            position = sz_utf8_normalize_flush_long_metal_(position, segment_length + parts, end, form, segment[0],
+                                                           !segment_classes[0], target, written);
+            segment_length = 0, parts = 0;
+        }
         for (part = 0; part != parts; ++part) {
             uint const merged = compose && decomposed_classes[part] == 0 && segment_length == 1 &&
                                         segment_classes[0] == 0
                                     ? sz_utf8_normalize_compose_pair_metal_(segment[0], decomposed[part])
                                     : 0;
             if (merged) segment_length = 0;
-            else if (decomposed_classes[part] == 0 || segment_length >= sz_utf8_normalize_seg_cap_k) {
+            else if (decomposed_classes[part] == 0) {
                 written += sz_utf8_normalize_flush_metal_(segment, segment_classes, segment_length, form, target,
                                                           written);
                 segment_length = 0;

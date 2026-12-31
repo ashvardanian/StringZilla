@@ -276,6 +276,76 @@ STRINGZILLA_DEVICE sz_size_t sz_utf8_normalize_flush_simt_(sz_utf8_normalize_tab
     return written - before;
 }
 
+/** @c sz_utf8_normalize_next_mark_ over the device's copies, out of line to save registers. */
+static STRINGZILLA_DEVICE_NOINLINE sz_u8_t
+sz_utf8_normalize_next_mark_simt_(sz_utf8_normalize_tables_simt_t const *tables, sz_utf8_normalize_cursor_t *cursor,
+                                  sz_u8_t const *end, sz_normal_form_t form, sz_rune_t *mark) {
+    sz_rune_t rune, decomposed[sz_utf8_normalize_decomp_max_k];
+    sz_u8_t classes[sz_utf8_normalize_decomp_max_k];
+    sz_rune_length_t const rune_length = sz_rune_decode((sz_cptr_t)cursor->position, (sz_cptr_t)end, &rune);
+    sz_size_t const parts = rune_length
+                                ? sz_utf8_normalize_decompose_rune_simt_(tables, rune, form, decomposed, classes)
+                                : 0;
+    sz_u8_t mark_class = rune_length ? sz_utf8_normalize_class_erased_k : 0;
+    if (cursor->part < parts) mark_class = classes[cursor->part], *mark = decomposed[cursor->part];
+    if (mark_class && cursor->part + 1 < parts) ++cursor->part;
+    else if (mark_class) cursor->position += rune_length, cursor->part = 0;
+    return mark_class;
+}
+
+/** @c sz_utf8_normalize_flush_class_ over the device's copies. Emits nothing if @p written is
+ *  null, and only measures if @p target is. */
+STRINGZILLA_DEVICE void sz_utf8_normalize_flush_class_simt_( //
+    sz_utf8_normalize_tables_simt_t const *tables, sz_utf8_normalize_cursor_t marks, sz_u8_t const *end,
+    sz_normal_form_t form, sz_u8_t visited, sz_rune_t *starter, sz_u8_t *target, sz_size_t *written) {
+    sz_rune_t mark, composed;
+    sz_u8_t mark_class;
+    sz_bool_t blocked = sz_false_k;
+    do {
+        mark_class = sz_utf8_normalize_next_mark_simt_(tables, &marks, end, form, &mark);
+        composed = mark_class == visited && !blocked ? sz_utf8_normalize_compose_pair_simt_(tables, *starter, mark) : 0;
+        if (composed) *starter = composed;
+        else if (mark_class == visited) blocked = sz_true_k;
+        if (mark_class == visited && !composed && written)
+            *written += sz_utf8_normalize_emit_simt_(target, *written, mark);
+    } while (mark_class && (written || !blocked));
+}
+
+/** @c sz_utf8_normalize_flush_long_ over the device's copies, adding its bytes to @p written . */
+STRINGZILLA_DEVICE sz_u8_t const *sz_utf8_normalize_flush_long_simt_( //
+    sz_utf8_normalize_tables_simt_t const *tables, sz_u8_t const *position, sz_size_t count, sz_u8_t const *end,
+    sz_normal_form_t form, sz_rune_t starter, sz_bool_t has_starter, sz_u8_t *target, sz_size_t *written) {
+    sz_bool_t const compose = (sz_bool_t)(has_starter && form != sz_normal_form_nfd_k && form != sz_normal_form_nfkd_k);
+    sz_rune_t rune = 0, composite = starter, decomposed[sz_utf8_normalize_decomp_max_k];
+    sz_u8_t classes[sz_utf8_normalize_decomp_max_k], mark_class;
+    sz_byteset_t present;
+    sz_byteset_init(&present);
+    sz_utf8_normalize_cursor_t first = {position, 0}, marks;
+    for (count -= has_starter; count;) {
+        do --first.position;
+        while (sz_utf8_is_continuation_(*first.position));
+        sz_rune_decode((sz_cptr_t)first.position, (sz_cptr_t)end, &rune);
+        sz_size_t const parts = sz_utf8_normalize_decompose_rune_simt_(tables, rune, form, decomposed, classes);
+        first.part = parts > count ? parts - count : 0, count -= parts - first.part;
+    }
+    marks = first;
+    do {
+        mark_class = sz_utf8_normalize_next_mark_simt_(tables, &marks, end, form, &rune);
+        sz_byteset_add_u8(&present, mark_class);
+    } while (mark_class);
+    position = marks.position;
+    for (unsigned visited = 1; compose && visited != sz_utf8_normalize_class_erased_k; ++visited)
+        if (sz_byteset_contains_u8(&present, (sz_u8_t)visited))
+            sz_utf8_normalize_flush_class_simt_(tables, first, end, form, (sz_u8_t)visited, &composite,
+                                                STRINGZILLA_NULL, STRINGZILLA_NULL);
+    if (has_starter) *written += sz_utf8_normalize_emit_simt_(target, *written, composite);
+    if (!compose) starter = 0;
+    for (unsigned visited = 1; visited != sz_utf8_normalize_class_erased_k; ++visited)
+        if (sz_byteset_contains_u8(&present, (sz_u8_t)visited))
+            sz_utf8_normalize_flush_class_simt_(tables, first, end, form, (sz_u8_t)visited, &starter, target, written);
+    return position;
+}
+
 /** @c sz_utf8_normalize_run_ over the device's copies: normalizes @p length bytes of @p source at
  *  @p written bytes into @p target, or only measures them, returning the bytes they took. */
 STRINGZILLA_DEVICE sz_size_t sz_utf8_normalize_run_simt_(sz_utf8_normalize_tables_simt_t const *tables,
@@ -306,6 +376,12 @@ STRINGZILLA_DEVICE sz_size_t sz_utf8_normalize_run_simt_(sz_utf8_normalize_table
             parts = sz_utf8_normalize_decompose_rune_simt_(tables, rune, sz_normal_form_nfd_k, decomposed,
                                                            decomposed_classes);
         follows_malformed = sz_false_k;
+        // A codepoint whose first part is a mark has marks alone, too many for the buffer here.
+        if (segment_length + parts > sz_utf8_normalize_seg_cap_k && parts && decomposed_classes[0]) {
+            position = sz_utf8_normalize_flush_long_simt_(tables, position, segment_length + parts, end, form,
+                                                          segment[0], (sz_bool_t)!segment_classes[0], target, &written);
+            segment_length = 0, parts = 0;
+        }
         for (part = 0; part != parts; ++part) {
             sz_rune_t const merged = compose && decomposed_classes[part] == 0 && segment_length == 1 &&
                                              segment_classes[0] == 0
@@ -315,7 +391,7 @@ STRINGZILLA_DEVICE sz_size_t sz_utf8_normalize_run_simt_(sz_utf8_normalize_table
                 segment[0] = merged;
                 continue;
             }
-            if (decomposed_classes[part] == 0 || segment_length >= sz_utf8_normalize_seg_cap_k) {
+            if (decomposed_classes[part] == 0) {
                 written += sz_utf8_normalize_flush_simt_(tables, segment, segment_classes, segment_length, compose,
                                                          target, written);
                 segment_length = 0;

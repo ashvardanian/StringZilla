@@ -4044,11 +4044,14 @@ inline auto utf8_normalize_staged_(auto const &backend) {
                             staged_target = filled_vector(sz_utf8_normalize_target_capacity(length, form) + 4,
                                                           char(0x5A), pinned_allocator_<char>(backend.runtime));
         pinned_vector<sz_size_t> staged_length = filled_vector(1, 0, pinned_allocator_<sz_size_t>(backend.runtime));
-        sz_status_t const status = backend.utf8_normalize(staged_source.data(), length, form, staged_target.data(),
-                                                          staged_length.data(), backend.runtime.stream);
+        sz_status_t status = backend.utf8_normalize(staged_source.data(), length, form, staged_target.data(),
+                                                    staged_length.data(), backend.runtime.stream);
+        if (status == sz_success_k)
+            status = sz_stream_synchronize_best(backend.runtime.capabilities, backend.runtime.stream);
+        // A failed call leaves no length to trust.
         if (status != sz_success_k) return status;
-        join_(backend.runtime, backend.runtime.stream);
-        expect_true(staged_length[0] <= sz_utf8_normalize_target_capacity(length, form));
+        if (!expect_true(staged_length[0] <= sz_utf8_normalize_target_capacity(length, form)))
+            return sz_status_unknown_k;
         expect_true(
             std::all_of(staged_target.end() - 4, staged_target.end(), [](char byte) { return byte == char(0x5A); }));
         std::copy(staged_target.begin(), staged_target.begin() + staged_length[0], target);
@@ -4095,11 +4098,8 @@ inline void check_utf8_normalize_device_safety_(split_mix_generator_t &generator
         output.resize(kernel_result<sz_size_t>(staged, stray.data(), stray.size(), form, output.data()));
         if (output != stray) fail_backend_(backend.name, "a stray byte after a long run of marks is lost");
     }
-    std::string marks = "a";
-    for (std::size_t index = 0; index != 70000; ++index) marks += index % 2 ? "\xCC\x80" : "\xCC\x95";
-    marks += "\xFF";
-    marks += "e\xCC\x81";
-    compare(marks.data(), marks.size());
+    check_utf8_normalize_long_runs_(staged);
+    check_utf8_normalize_vietnamese_(staged);
     std::string malformed(65539, char(0x80));
     malformed += "e\xCC\x81\xF0\x9F";
     compare(malformed.data(), malformed.size());

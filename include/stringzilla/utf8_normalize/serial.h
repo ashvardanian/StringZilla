@@ -15,8 +15,8 @@
  *
  *  Work is streamed one combining segment at a time - a starter followed by its trailing
  *  non-starters - so no whole-string buffer is needed. Real-world non-starter runs are 1-2 long,
- *  and Stream-Safe Text caps them at 30; the buffer falls back to a flush if a pathological run
- *  exceeds @b sz_utf8_normalize_seg_cap_k.
+ *  and Stream-Safe Text caps them at 30, which fit the buffer of @b sz_utf8_normalize_seg_cap_k
+ *  runes. A longer run is read from the source once for every combining class it holds instead.
  *
  *  The engine reads the unified <tt>utf8_normalize/tables.h</tt> record set and exposes two public entry
  *  points, a normalizer and a violation finder, that share a single scan primitive,
@@ -84,8 +84,11 @@ enum {
 /** Working-buffer capacities for the single-pass engine. */
 enum {
 
-    /** Max runes buffered per combining segment. */
-    sz_utf8_normalize_seg_cap_k = 256,
+    /** Max runes buffered per combining segment: a starter and the 30 marks of Stream-Safe Text. */
+    sz_utf8_normalize_seg_cap_k = 31,
+
+    /** Stands in for the class of an erased codepoint, as Unicode's classes end at 254. */
+    sz_utf8_normalize_class_erased_k = 255,
 
     /** Bytes of a clean run folded at once when checking it against NFKC_Casefold. */
     sz_utf8_normalize_fold_chunk_k = 256
@@ -377,6 +380,87 @@ STRINGZILLA_CONSTEXPR void sz_utf8_normalize_flush_(sz_rune_t *runes, sz_u8_t *c
     for (sz_size_t i = 0; i < count; ++i) sz_utf8_normalize_emit_(out, runes[i]);
 }
 
+/** A place in the source: the codepoint at @c position and a @c part of its decomposition. */
+typedef struct sz_utf8_normalize_cursor_t {
+    sz_u8_t const *position;
+    sz_size_t part;
+} sz_utf8_normalize_cursor_t;
+
+/** Takes the mark at @p cursor into @p mark, moves past it, and returns its combining class, or
+ *  @c sz_utf8_normalize_class_erased_k for an erased codepoint, or 0 where the marks end. */
+STRINGZILLA_INLINE sz_u8_t sz_utf8_normalize_next_mark_(sz_utf8_normalize_cursor_t *cursor, sz_u8_t const *end,
+                                                        sz_normal_form_t form, sz_rune_t *mark) {
+    sz_rune_t rune, decomposed[sz_utf8_normalize_decomp_max_k];
+    sz_u8_t classes[sz_utf8_normalize_decomp_max_k];
+    sz_rune_length_t const rune_length = sz_rune_decode((sz_cptr_t)cursor->position, (sz_cptr_t)end, &rune);
+    sz_size_t const parts = rune_length ? sz_utf8_normalize_decompose_rune_(rune, form, decomposed, classes) : 0;
+    sz_u8_t mark_class = rune_length ? sz_utf8_normalize_class_erased_k : 0;
+    if (cursor->part < parts) mark_class = classes[cursor->part], *mark = decomposed[cursor->part];
+    if (mark_class && cursor->part + 1 < parts) ++cursor->part;
+    else if (mark_class) cursor->position += rune_length, cursor->part = 0;
+    return mark_class;
+}
+
+/** Composes the marks of class @p visited from @p marks on into @p starter , up to the first that
+ *  stays, and emits those that stay unless @p out is null. Nothing composes with a zero starter. */
+STRINGZILLA_INLINE void sz_utf8_normalize_flush_class_(sz_utf8_normalize_cursor_t marks, sz_u8_t const *end,
+                                                       sz_normal_form_t form, sz_u8_t visited, sz_rune_t *starter,
+                                                       sz_utf8_normalize_out_t *out) {
+    sz_rune_t mark, composed;
+    sz_u8_t mark_class;
+    sz_bool_t blocked = sz_false_k;
+    do {
+        mark_class = sz_utf8_normalize_next_mark_(&marks, end, form, &mark);
+        composed = mark_class == visited && !blocked ? sz_utf8_normalize_compose_pair_(*starter, mark) : 0;
+        if (composed) *starter = composed;
+        else if (mark_class == visited) blocked = sz_true_k;
+        if (mark_class == visited && !composed && out) sz_utf8_normalize_emit_(out, mark);
+    } while (mark_class && (out || !blocked));
+}
+
+/**
+ *  @brief Orders, optionally composes, and emits a segment that outgrows the buffer, given its
+ *      @p starter , if it has one, and the @p count of runes read so far, up to @p position .
+ *      Returns where its marks end.
+ *
+ *  Canonical order is a stable sort by combining class, so the marks are read once for every class
+ *  they have. The starter goes first but depends on them all, so composing takes a round ahead.
+ */
+STRINGZILLA_OUTLINED sz_u8_t const *sz_utf8_normalize_flush_long_( //
+    sz_u8_t const *position, sz_size_t count, sz_u8_t const *end, sz_normal_form_t form, sz_rune_t starter,
+    sz_bool_t has_starter, sz_utf8_normalize_out_t *out) {
+    sz_bool_t const compose = (sz_bool_t)(has_starter && form != sz_normal_form_nfd_k && form != sz_normal_form_nfkd_k);
+    sz_rune_t rune = 0, composite = starter, decomposed[sz_utf8_normalize_decomp_max_k];
+    sz_u8_t classes[sz_utf8_normalize_decomp_max_k], mark_class;
+    sz_byteset_t present;
+    sz_byteset_init(&present);
+    sz_utf8_normalize_cursor_t first = {position, 0}, marks;
+    // Step back to the first mark, which costs ordinary text less than remembering it.
+    for (count -= has_starter; count;) {
+        do --first.position;
+        while (sz_utf8_is_continuation_(*first.position));
+        sz_rune_decode((sz_cptr_t)first.position, (sz_cptr_t)end, &rune);
+        sz_size_t const parts = sz_utf8_normalize_decompose_rune_(rune, form, decomposed, classes);
+        first.part = parts > count ? parts - count : 0, count -= parts - first.part;
+    }
+    marks = first;
+    do {
+        mark_class = sz_utf8_normalize_next_mark_(&marks, end, form, &rune);
+        sz_byteset_add_u8(&present, mark_class);
+    } while (mark_class);
+    position = marks.position;
+    // The starter goes out first, though every class may still change it, so it is composed ahead.
+    for (unsigned visited = 1; compose && visited != sz_utf8_normalize_class_erased_k; ++visited)
+        if (sz_byteset_contains_u8(&present, (sz_u8_t)visited))
+            sz_utf8_normalize_flush_class_(first, end, form, (sz_u8_t)visited, &composite, STRINGZILLA_NULL);
+    if (has_starter) sz_utf8_normalize_emit_(out, composite);
+    if (!compose) starter = 0;
+    for (unsigned visited = 1; visited != sz_utf8_normalize_class_erased_k; ++visited)
+        if (sz_byteset_contains_u8(&present, (sz_u8_t)visited))
+            sz_utf8_normalize_flush_class_(first, end, form, (sz_u8_t)visited, &starter, out);
+    return position;
+}
+
 /** Core normalization engine, shared by the write and compare entry points. */
 STRINGZILLA_INLINE void sz_utf8_normalize_run_(sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form,
                                                sz_utf8_normalize_out_t *out) {
@@ -413,6 +497,13 @@ STRINGZILLA_INLINE void sz_utf8_normalize_run_(sz_cptr_t source, sz_size_t sourc
             parts = sz_utf8_normalize_decompose_rune_(rune, sz_normal_form_nfd_k, decomposed,
                                                       decomposed_canonical_combining_classes);
         follows_malformed = sz_false_k;
+        // A codepoint whose first part is a mark has marks alone, too many for the buffer here.
+        if (segment_length + parts > sz_utf8_normalize_seg_cap_k && parts &&
+            decomposed_canonical_combining_classes[0]) {
+            source_ptr = sz_utf8_normalize_flush_long_(source_ptr, segment_length + parts, source_end, form, segment[0],
+                                                       (sz_bool_t)!segment_canonical_combining_classes[0], out);
+            segment_length = 0, parts = 0;
+        }
         for (sz_size_t p = 0; p != parts; ++p) {
             sz_rune_t rune_part = decomposed[p];
             sz_u8_t canonical_combining_class = decomposed_canonical_combining_classes[p];
@@ -425,7 +516,7 @@ STRINGZILLA_INLINE void sz_utf8_normalize_run_(sz_cptr_t source, sz_size_t sourc
                 segment[0] = merged;
                 continue;
             }
-            if (canonical_combining_class == 0 || segment_length >= sz_utf8_normalize_seg_cap_k) {
+            if (canonical_combining_class == 0) {
                 sz_utf8_normalize_flush_(segment, segment_canonical_combining_classes, segment_length, compose, out);
                 segment_length = 0;
             }

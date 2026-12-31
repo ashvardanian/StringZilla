@@ -8543,6 +8543,69 @@ struct utf8_normalize_kernels_t {
     sz_kernel_utf8_find_denormalized_t find_denormalized;
 };
 
+/** Holds @p normalize to known answers for an "a" under 31 to 40 marks, each of a class of its own,
+ *  and under up to 70,000 marks of the first four, which a stray byte ends. Canonical order sorts
+ *  them by the classes beside them, however many a kernel buffers, and the first U+0323 and U+0302
+ *  then compose with the "a" into U+1EAD. */
+template <typename normalize_type_>
+inline void check_utf8_normalize_long_runs_(normalize_type_ const &normalize) {
+    struct mark_t {
+        char const *bytes;
+        std::size_t combining_class;
+    };
+    static constexpr mark_t marks[40] = {
+        {"\xCC\x82", 230},     {"\xCC\xA3", 220},     {"\xCC\xA7", 202},     {"\xCC\xB4", 1},  {"\xCC\x95", 232},
+        {"\xD9\x91", 33},      {"\xD6\xB2", 12},      {"\xE0\xBD\xB1", 129}, {"\xD9\x8E", 30}, {"\xE0\xB9\x88", 107},
+        {"\xD9\x92", 34},      {"\xD9\x8C", 28},      {"\xCC\x9B", 216},     {"\xD6\xBB", 20}, {"\xD6\xBC", 21},
+        {"\xD9\x8D", 29},      {"\xD6\xB5", 15},      {"\xD6\xB1", 11},      {"\xD6\xB9", 19}, {"\xE0\xBD\xB4", 132},
+        {"\xCD\x9C", 233},     {"\xE0\xBB\x88", 122}, {"\xD9\x90", 32},      {"\xD6\xBF", 23}, {"\xE0\xB8\xB8", 103},
+        {"\xD6\xB0", 10},      {"\xE0\xBA\xB8", 118}, {"\xD6\xB3", 13},      {"\xD6\xB6", 16}, {"\xDC\x91", 36},
+        {"\xD6\xBD", 22},      {"\xD9\x8F", 31},      {"\xD7\x82", 25},      {"\xD7\x81", 24}, {"\xD9\xB0", 35},
+        {"\xE0\xBD\xB2", 130}, {"\xD6\xB7", 17},      {"\xD9\x8B", 27},      {"\xD6\xB4", 14}, {"\xD6\xB8", 18}};
+    for (std::size_t const count : {31, 32, 33, 40, 255, 256, 257, 300, 70000}) {
+        std::string source = "a", decomposed = "a", composed = "\xE1\xBA\xAD", runs[256];
+        for (std::size_t index = 0; index != count; ++index) {
+            mark_t const &mark = marks[index % (count > 40 ? 4 : 40)];
+            source += mark.bytes, runs[mark.combining_class] += mark.bytes;
+        }
+        for (std::string const &run : runs) decomposed += run;
+        runs[220].erase(0, 2), runs[230].erase(0, 2);
+        for (std::string const &run : runs) composed += run;
+        source += '\x80', decomposed += '\x80', composed += '\x80';
+        for (sz_normal_form_t const form : normal_forms_) {
+            bool const composes = form != sz_normal_form_nfd_k && form != sz_normal_form_nfkd_k;
+            std::string output(sz_utf8_normalize_target_capacity(source.size(), form), '\0');
+            output.resize(kernel_result<sz_size_t>(normalize, source.data(), source.size(), form, output.data()));
+            expect_true(output == (composes ? composed : decomposed), "{} marks, form {}", count, int(form));
+        }
+    }
+}
+
+/** Holds @p normalize to known answers for 1 MB of decomposed Vietnamese, the first sentence of the
+ *  Universal Declaration of Human Rights over and over. */
+template <typename normalize_type_>
+inline void check_utf8_normalize_vietnamese_(normalize_type_ const &normalize) {
+    char const decomposed[] =                                                                   //
+        "Ta\u0302\u0301t ca\u0309 mo\u0323i ngu\u031Bo\u031B\u0300i sinh ra "                   //
+        "\u0111e\u0302\u0300u \u0111u\u031Bo\u031B\u0323c tu\u031B\u0323 do "                   //
+        "va\u0300 bi\u0300nh \u0111a\u0306\u0309ng ve\u0302\u0300 nha\u0302n pha\u0302\u0309m " //
+        "va\u0300 quye\u0302\u0300n lo\u031B\u0323i. ";
+    char const composed[] =                                                                               //
+        "T\u1EA5t c\u1EA3 m\u1ECDi ng\u01B0\u1EDDi sinh ra \u0111\u1EC1u \u0111\u01B0\u1EE3c t\u1EF1 do " //
+        "v\u00E0 b\u00ECnh \u0111\u1EB3ng v\u1EC1 nh\u00E2n ph\u1EA9m v\u00E0 quy\u1EC1n l\u1EE3i. ";
+    std::size_t const repeats = 7600;
+    std::string const source = repeat(decomposed, repeats);
+    std::string folded = composed;
+    folded[0] = 't';
+    for (sz_normal_form_t const form : normal_forms_) {
+        bool const composes = form != sz_normal_form_nfd_k && form != sz_normal_form_nfkd_k;
+        std::string const sentence = form == sz_normal_form_nfkc_casefold_k ? folded : composes ? composed : decomposed;
+        std::string output(sz_utf8_normalize_target_capacity(source.size(), form), '\0');
+        output.resize(kernel_result<sz_size_t>(normalize, source.data(), source.size(), form, output.data()));
+        expect_true(output == repeat(sentence, repeats), "1 MB of Vietnamese, form {}", int(form));
+    }
+}
+
 /**
  *  @brief Known answers for one normalization backend on a hand-verifiable input.
  *
@@ -8575,6 +8638,16 @@ inline void check_utf8_normalize_unit_(utf8_normalize_kernels_t kernels) {
     sz_size_t const nfd_length = kernel_result<sz_size_t>(kernels.normalize, cafe_nfc, cafe_length,
                                                           sz_normal_form_nfd_k, norm_buffer);
     expect_equal(nfd_length, 6u); // "caf" + 'e' + U+0301 (2-byte combining acute)
+
+    check_utf8_normalize_long_runs_(kernels.normalize);
+    check_utf8_normalize_vietnamese_(kernels.normalize);
+    // The last mark, of class 220, belongs before the 255 of class 230, which are in order alone.
+    std::string const late = "a" + repeat("\xCC\x81", 255) + "\xCC\xA3";
+    expect_equal(kernel_result<sz_cptr_t>(kernels.find_denormalized, late.data(), late.size(), sz_normal_form_nfd_k),
+                 late.data() + late.size() - 2);
+    expect_equal(
+        kernel_result<sz_cptr_t>(kernels.find_denormalized, late.data(), late.size() - 2, sz_normal_form_nfd_k),
+        STRINGZILLA_NULL_CHAR);
 }
 
 /**
