@@ -3581,13 +3581,13 @@ STRINGZILLA_INLINE sz_size_t sz_regex_captures_entries_(sz_regex_engine_t const 
  *  NFA, and an end-finding one that passes @p forward_budget to a PikeVM over the forward NFA,
  *  which the engine keeps either way.
  */
-STRINGZILLA_INLINE sz_status_t sz_regex_engine_compile_(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
-                                                        sz_case_sensitivity_t case_sensitivity,
-                                                        sz_size_t *malformed_index, sz_capability_t capability,
-                                                        sz_allocator_t const *requested_allocator,
-                                                        sz_size_t reverse_budget, sz_size_t forward_budget,
-                                                        sz_size_t image_words, sz_size_t matches_budget,
-                                                        sz_stream_t stream) {
+STRINGZILLA_OUTLINED sz_status_t sz_regex_engine_compile_(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
+                                                          sz_case_sensitivity_t case_sensitivity,
+                                                          sz_size_t *malformed_index, sz_capability_t capability,
+                                                          sz_allocator_t const *requested_allocator,
+                                                          sz_size_t reverse_budget, sz_size_t forward_budget,
+                                                          sz_size_t image_words, sz_size_t matches_budget,
+                                                          sz_stream_t stream) {
     sz_regex_builder_t builder;
     sz_allocator_t resolved;
     sz_status_t status;
@@ -5597,10 +5597,11 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_search_serial_(sz_regex_engine_t const *en
 STRINGZILLA_INLINE sz_bool_t sz_regex_next_(sz_regex_engine_t const *engine, sz_cptr_t haystack, sz_size_t length,
                                             sz_regex_walk_t *walk, sz_size_t cursor, sz_size_t found, sz_size_t *start,
                                             sz_size_t *end, sz_u32_t *pattern, sz_size_t *offset) {
-    if (!sz_regex_search_serial_(engine, haystack, length, walk, cursor, start, end, pattern, offset))
-        return sz_false_k;
-    if (!found || *start != *end || *end != cursor) return sz_true_k;
-    return sz_regex_search_serial_(engine, haystack, length, walk, cursor + 1, start, end, pattern, offset);
+    for (sz_size_t from = cursor;; from = cursor + 1) {
+        if (!sz_regex_search_serial_(engine, haystack, length, walk, from, start, end, pattern, offset))
+            return sz_false_k;
+        if (!found || *start != *end || *end != cursor) return sz_true_k;
+    }
 }
 
 /**

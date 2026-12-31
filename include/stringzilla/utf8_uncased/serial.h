@@ -1047,7 +1047,7 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_uncased_verify_tail_(sz_cptr_t needle_st
  *  @param[out] match_length Total length of the verified match in haystack bytes.
  *  @return Match start pointer, or @c STRINGZILLA_NULL_CHAR if validation fails.
  */
-STRINGZILLA_CONSTEXPR sz_cptr_t sz_utf8_uncased_verify_match_(            //
+STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_uncased_verify_match_(             //
     sz_cptr_t haystack, sz_size_t haystack_length,                        //
     sz_cptr_t needle, sz_size_t needle_length,                            //
     sz_size_t haystack_matched_offset, sz_size_t haystack_matched_length, //
@@ -1251,12 +1251,12 @@ STRINGZILLA_CONSTEXPR sz_cptr_t sz_utf8_uncased_verify_at_folded_rune_(         
  *  @param[out] match_length Haystack bytes consumed by the match.
  *  @return Pointer to match start, or @c STRINGZILLA_NULL_CHAR if not found in this region.
  */
-STRINGZILLA_CONSTEXPR sz_cptr_t sz_utf8_uncased_search_in_danger_zone_( //
-    sz_cptr_t haystack, sz_size_t haystack_length,                      //
-    sz_cptr_t needle, sz_size_t needle_length,                          //
-    sz_cptr_t danger_cursor, sz_size_t danger_length,                   //
-    sz_rune_t needle_first_safe_folded_rune,                            //
-    sz_size_t needle_first_safe_folded_rune_offset,                     //
+STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_uncased_search_in_danger_zone_( //
+    sz_cptr_t haystack, sz_size_t haystack_length,                     //
+    sz_cptr_t needle, sz_size_t needle_length,                         //
+    sz_cptr_t danger_cursor, sz_size_t danger_length,                  //
+    sz_rune_t needle_first_safe_folded_rune,                           //
+    sz_size_t needle_first_safe_folded_rune_offset,                    //
     sz_size_t *match_length) {
 
     sz_cptr_t const haystack_end = haystack + haystack_length;

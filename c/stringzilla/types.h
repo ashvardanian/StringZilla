@@ -303,6 +303,8 @@
  *  @endverbatim
  *
  *  @c STRINGZILLA_OUTLINED omits @c inline, as GCC ignores @c noinline on an @c inline function.
+ *  It marks helpers that several call sites reach and a scan rarely does, as GCC's @c flatten
+ *  copies every other helper into each exported kernel.
  */
 #define STRINGZILLA_C_INLINE_ inline static
 
