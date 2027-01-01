@@ -14,7 +14,7 @@ void test_cross_ppc64() {
 #if STRINGZILLA_TARGET_POWERVSX
     capability_gate_t const powervsx(sz_cap_powervsx_k);
 
-    run_test_case("check_compare_unit_({sz_equal_powervsx, sz_order_powervsx})", powervsx,
+    run_test_case("compare_unit(sz_equal_powervsx)", powervsx,
                   [] { check_compare_unit_({"powervsx", sz_equal_powervsx, sz_order_powervsx}); });
 
     constexpr strings_backend_t strings_powervsx {"powervsx",
@@ -24,10 +24,11 @@ void test_cross_ppc64() {
                                                   sz_strings_unescape_powervsx,
                                                   sz_strings_lookup_powervsx,
                                                   sz_strings_normalize_powervsx};
-    run_test_case("check_strings_unit_(strings_powervsx)", powervsx, [&] { check_strings_unit_(strings_powervsx); });
-    run_test_case("check_strings_equivalence_(strings_powervsx)", powervsx,
+    run_test_case("strings_unit(sz_strings_to_tape_powervsx)", powervsx,
+                  [&] { check_strings_unit_(strings_powervsx); });
+    run_test_case("strings_equivalence(sz_strings_to_tape_powervsx)", powervsx,
                   [&](split_mix_generator_t &generator) { check_strings_equivalence_(generator, strings_powervsx); });
-    run_test_case("check_strings_safety_(strings_powervsx)", powervsx,
+    run_test_case("strings_safety(sz_strings_to_tape_powervsx)", powervsx,
                   [&] { check_strings_safety_(strings_powervsx); });
 
     constexpr find_backend_t find_powervsx {
@@ -39,10 +40,10 @@ void test_cross_ppc64() {
         .find_byteset = sz_find_byteset_powervsx,
         .rfind_byteset = sz_rfind_byteset_powervsx,
     };
-    run_test_case("check_find_unit_(find_powervsx)", powervsx, [&] { check_find_unit_(find_powervsx); });
-    run_test_case("check_find_equivalence_(find_powervsx)", powervsx,
+    run_test_case("find_unit(sz_find_powervsx)", powervsx, [&] { check_find_unit_(find_powervsx); });
+    run_test_case("find_equivalence(sz_find_powervsx)", powervsx,
                   [&](split_mix_generator_t &generator) { check_find_equivalence_(generator, find_powervsx); });
-    run_test_case("check_find_safety_(find_powervsx)", powervsx, [&] { check_find_safety_(find_powervsx); });
+    run_test_case("find_safety(sz_find_powervsx)", powervsx, [&] { check_find_safety_(find_powervsx); });
 
     constexpr hash_backend_t hash_powervsx {
         .hash_kernel = sz_hash_powervsx,
@@ -60,8 +61,9 @@ void test_cross_ppc64() {
         .update_kernel = sz_sha256_multistate_update_powervsx,
         .digest_kernel = sz_sha256_multistate_digest_powervsx,
     };
-    run_test_case("check_sha256_unit_(sha256_powervsx)", powervsx, [&] { check_sha256_unit_(sha256_powervsx); });
-    run_test_case("check_bytesum_equivalence_(sz_bytesum_powervsx)", powervsx, [&](split_mix_generator_t &generator) {
+    run_test_case("sha256_unit(sz_sha256_state_update_powervsx)", powervsx,
+                  [&] { check_sha256_unit_(sha256_powervsx); });
+    run_test_case("bytesum_equivalence(sz_bytesum_powervsx)", powervsx, [&](split_mix_generator_t &generator) {
         check_bytesum_equivalence_(generator, sz_bytesum_powervsx);
         check_hash_equivalence_(generator, hash_powervsx);
         check_fill_random_equivalence_(sz_fill_random_powervsx);
@@ -69,7 +71,7 @@ void test_cross_ppc64() {
         check_sha256_multistate_equivalence_(generator, sha256_multistate_powervsx);
     });
 
-    run_test_case("check_hash_multiseed_equivalence_({sz_hash_multiseed_powervsx, sz_hash_powervsx})", powervsx,
+    run_test_case("hash_multiseed_equivalence(sz_hash_multiseed_powervsx)", powervsx,
                   [](split_mix_generator_t &generator) {
                       check_hash_multiseed_equivalence_(generator, {sz_hash_multiseed_powervsx, sz_hash_powervsx});
                   });
@@ -89,21 +91,21 @@ void test_cross_ppc64() {
         .opener_update = sz_aes256_gcm_decryptor_update_unverified_powervsx,
         .opener_verify = sz_aes256_gcm_decryptor_verify_powervsx,
     };
-    run_test_case("check_cipher_unit_(ctr_powervsx, gcm_powervsx)", powervsx,
+    run_test_case("cipher_unit(sz_aes256_gcm_encrypt_powervsx)", powervsx,
                   [&] { check_cipher_unit_(ctr_powervsx, gcm_powervsx); });
     run_test_case(
-        "check_cipher_equivalence_(ctr_powervsx, gcm_powervsx)", powervsx,
+        "cipher_equivalence(sz_aes256_gcm_encrypt_powervsx)", powervsx,
         [&](split_mix_generator_t &generator) { check_cipher_equivalence_(generator, ctr_powervsx, gcm_powervsx); });
 
     constexpr levenshtein_backend_t levenshtein_powervsx {"powervsx", sz_levenshtein_engine_init_powervsx,
                                                           sz_levenshtein_distances_powervsx,
                                                           sz_levenshtein_distances_workspace_powervsx};
-    run_test_case("check_levenshtein_unit_(levenshtein_powervsx)", powervsx,
+    run_test_case("levenshtein_unit(sz_levenshtein_distances_powervsx)", powervsx,
                   [&] { check_levenshtein_unit_(levenshtein_powervsx); });
     run_test_case(
-        "check_levenshtein_equivalence_(levenshtein_powervsx)", powervsx,
+        "levenshtein_equivalence(sz_levenshtein_distances_powervsx)", powervsx,
         [&](split_mix_generator_t &generator) { check_levenshtein_equivalence_(generator, levenshtein_powervsx); });
-    run_test_case("check_levenshtein_safety_(levenshtein_powervsx)", powervsx,
+    run_test_case("levenshtein_safety(sz_levenshtein_distances_powervsx)", powervsx,
                   [&] { check_levenshtein_safety_(levenshtein_powervsx); });
 
     constexpr ngrams_backend_t ngrams_powervsx {"powervsx",
@@ -114,15 +116,14 @@ void test_cross_ppc64() {
                                                 sz_ngrams_sketches_powervsx,
                                                 sz_ngrams_residues_powervsx,
                                                 sz_ngrams_sketch_powervsx};
-    run_test_case("check_ngrams_overlaps_(ngrams_powervsx)", powervsx,
-                  [&](split_mix_generator_t &generator) { check_ngrams_overlaps_(generator, ngrams_powervsx); });
-    run_test_case("check_ngrams_residues_(ngrams_powervsx)", powervsx,
-                  [&](split_mix_generator_t &generator) { check_ngrams_residues_(generator, ngrams_powervsx); });
-    run_test_case("check_ngrams_sketches_(ngrams_powervsx)", powervsx,
-                  [&](split_mix_generator_t &generator) { check_ngrams_sketches_(generator, ngrams_powervsx); });
-    run_test_case("check_ngrams_jaccard_(ngrams_powervsx)", powervsx,
-                  [&](split_mix_generator_t &generator) { check_ngrams_jaccard_(generator, ngrams_powervsx); });
-    run_test_case("check_ngrams_safety_(ngrams_powervsx)", powervsx, [&] { check_ngrams_safety_(ngrams_powervsx); });
+    run_test_case("ngrams_equivalence(sz_ngrams_overlaps_powervsx)", powervsx, [&](split_mix_generator_t &generator) {
+        check_ngrams_overlaps_(generator, ngrams_powervsx);
+        check_ngrams_residues_(generator, ngrams_powervsx);
+        check_ngrams_sketches_(generator, ngrams_powervsx);
+        check_ngrams_jaccard_(generator, ngrams_powervsx);
+    });
+    run_test_case("ngrams_safety(sz_ngrams_overlaps_powervsx)", powervsx,
+                  [&] { check_ngrams_safety_(ngrams_powervsx); });
 
     constexpr substrings_tier_t substrings_powervsx {
         .init = sz_substrings_engine_init_powervsx,
@@ -132,10 +133,10 @@ void test_cross_ppc64() {
         .bm25_scores = sz_substrings_bm25_scores_powervsx,
         .workspace = sz_substrings_workspace_powervsx,
     };
-    run_test_case("check_substrings_unit_(substrings_powervsx)", powervsx,
+    run_test_case("substrings_unit(sz_substrings_search_powervsx)", powervsx,
                   [&] { check_substrings_unit_(substrings_powervsx); });
     run_test_case(
-        "check_substrings_equivalence_(substrings_powervsx)", powervsx,
+        "substrings_equivalence(sz_substrings_search_powervsx)", powervsx,
         [&](split_mix_generator_t &generator) { check_substrings_equivalence_(generator, substrings_powervsx); });
 
     constexpr regex_tier_t regex_powervsx {
@@ -146,12 +147,11 @@ void test_cross_ppc64() {
         .contains = sz_regex_contains_powervsx,
     };
     constexpr regex_rewriting_t regex_rewriting_powervsx {sz_regex_replace_powervsx, sz_regex_extract_powervsx};
-    run_test_case("check_regex_unit_(regex_powervsx, regex_rewriting_powervsx)", powervsx,
+    run_test_case("regex_unit(sz_regex_search_powervsx)", powervsx,
                   [&] { check_regex_unit_(regex_powervsx, regex_rewriting_powervsx); });
-    run_test_case("check_regex_equivalence_(regex_powervsx, regex_rewriting_powervsx)", powervsx,
-                  [&](split_mix_generator_t &generator) {
-                      check_regex_equivalence_(generator, regex_powervsx, regex_rewriting_powervsx);
-                  });
+    run_test_case("regex_equivalence(sz_regex_search_powervsx)", powervsx, [&](split_mix_generator_t &generator) {
+        check_regex_equivalence_(generator, regex_powervsx, regex_rewriting_powervsx);
+    });
 
     constexpr subdocuments_tier_t subdocuments_powervsx {
         .init = sz_subdocuments_engine_init_powervsx,
@@ -160,82 +160,82 @@ void test_cross_ppc64() {
         .search = sz_subdocuments_search_powervsx,
         .contains = sz_subdocuments_contains_powervsx,
     };
-    run_test_case("check_subdocuments_unit_(subdocuments_powervsx)", powervsx,
+    run_test_case("subdocuments_unit(sz_subdocuments_search_powervsx)", powervsx,
                   [&] { check_subdocuments_unit_(subdocuments_powervsx); });
-    run_test_case("check_subdocuments_safety_(subdocuments_powervsx)", powervsx,
+    run_test_case("subdocuments_safety(sz_subdocuments_search_powervsx)", powervsx,
                   [&] { check_subdocuments_safety_(subdocuments_powervsx); });
     run_test_case(
-        "check_subdocuments_equivalence_(subdocuments_powervsx)", powervsx,
+        "subdocuments_equivalence(sz_subdocuments_search_powervsx)", powervsx,
         [&](split_mix_generator_t &generator) { check_subdocuments_equivalence_(generator, subdocuments_powervsx); });
 
     constexpr utf8_runes_backend_t utf8_runes_powervsx {"powervsx", sz_utf8_count_powervsx, sz_utf8_seek_powervsx,
                                                         sz_utf8_decode_powervsx};
-    run_test_case("check_utf8_runes_unit_(utf8_runes_powervsx)", powervsx,
+    run_test_case("utf8_runes_unit(sz_utf8_decode_powervsx)", powervsx,
                   [&] { check_utf8_runes_unit_(utf8_runes_powervsx); });
-    run_test_case("check_utf8_runes_safety_(utf8_runes_powervsx)", powervsx,
+    run_test_case("utf8_runes_safety(sz_utf8_decode_powervsx)", powervsx,
                   [&](split_mix_generator_t &generator) { check_utf8_runes_safety_(generator, utf8_runes_powervsx); });
-    run_test_case(
-        "check_utf8_runes_equivalence_(utf8_runes_powervsx)", powervsx,
-        [&](split_mix_generator_t &generator) { check_utf8_runes_equivalence_(generator, utf8_runes_powervsx); });
+    run_test_case("utf8_runes_equivalence(sz_utf8_decode_powervsx)", powervsx, [&](split_mix_generator_t &generator) {
+        check_utf8_runes_equivalence_(generator, utf8_runes_powervsx);
+    });
 
     constexpr utf8_tokens_backend_t utf8_tokens_powervsx {"powervsx", sz_utf8_count_powervsx, sz_utf8_newlines_powervsx,
                                                           sz_utf8_whitespaces_powervsx};
-    run_test_case("check_utf8_tokens_unit_(utf8_tokens_powervsx)", powervsx,
+    run_test_case("utf8_tokens_unit(sz_utf8_newlines_powervsx)", powervsx,
                   [&] { check_utf8_tokens_unit_(utf8_tokens_powervsx); });
-    run_test_case("check_utf8_tokens_safety_(utf8_tokens_powervsx)", powervsx, [&](split_mix_generator_t &generator) {
+    run_test_case("utf8_tokens_safety(sz_utf8_newlines_powervsx)", powervsx, [&](split_mix_generator_t &generator) {
         check_utf8_tokens_safety_(generator, utf8_tokens_powervsx);
     });
     run_test_case(
-        "check_utf8_tokens_equivalence_(utf8_tokens_powervsx)", powervsx,
+        "utf8_tokens_equivalence(sz_utf8_newlines_powervsx)", powervsx,
         [&](split_mix_generator_t &generator) { check_utf8_tokens_equivalence_(generator, utf8_tokens_powervsx); });
 
     constexpr utf8_delimiters_backend_t utf8_delimiters_powervsx {"powervsx", sz_utf8_delimiters_powervsx};
-    run_test_case("check_utf8_delimiters_unit_(utf8_delimiters_powervsx)", powervsx,
+    run_test_case("utf8_delimiters_unit(sz_utf8_delimiters_powervsx)", powervsx,
                   [&] { check_utf8_delimiters_unit_(utf8_delimiters_powervsx); });
     run_test_case(
-        "check_utf8_delimiters_safety_(utf8_delimiters_powervsx)", powervsx,
+        "utf8_delimiters_safety(sz_utf8_delimiters_powervsx)", powervsx,
         [&](split_mix_generator_t &generator) { check_utf8_delimiters_safety_(generator, utf8_delimiters_powervsx); });
-    run_test_case("check_utf8_delimiters_equivalence_(utf8_delimiters_powervsx)", powervsx,
+    run_test_case("utf8_delimiters_equivalence(sz_utf8_delimiters_powervsx)", powervsx,
                   [&](split_mix_generator_t &generator) {
                       check_utf8_delimiters_equivalence_(generator, utf8_delimiters_powervsx);
                   });
 
     constexpr utf8_segment_backend_t utf8_wordbreaks_powervsx {"powervsx", sz_utf8_wordbreaks_powervsx};
-    run_test_case("check_utf8_wordbreaks_unit_(utf8_wordbreaks_powervsx)", powervsx,
+    run_test_case("utf8_wordbreaks_unit(sz_utf8_wordbreaks_powervsx)", powervsx,
                   [&] { check_utf8_wordbreaks_unit_(utf8_wordbreaks_powervsx); });
-    run_test_case("check_utf8_wordbreaks_rules_(utf8_wordbreaks_powervsx)", powervsx,
+    run_test_case("utf8_wordbreaks_rules(sz_utf8_wordbreaks_powervsx)", powervsx,
                   [&] { check_utf8_wordbreaks_rules_(utf8_wordbreaks_powervsx); });
     run_test_case(
-        "check_utf8_wordbreaks_safety_(utf8_wordbreaks_powervsx)", powervsx,
+        "utf8_wordbreaks_safety(sz_utf8_wordbreaks_powervsx)", powervsx,
         [&](split_mix_generator_t &generator) { check_utf8_wordbreaks_safety_(generator, utf8_wordbreaks_powervsx); });
-    run_test_case("check_utf8_wordbreaks_equivalence_(utf8_wordbreaks_powervsx)", powervsx,
+    run_test_case("utf8_wordbreaks_equivalence(sz_utf8_wordbreaks_powervsx)", powervsx,
                   [&](split_mix_generator_t &generator) {
                       check_utf8_wordbreaks_equivalence_(generator, utf8_wordbreaks_powervsx);
                   });
 
     constexpr utf8_normalize_kernels_t utf8_normalize_powervsx {sz_utf8_normalize_powervsx,
                                                                 sz_utf8_find_denormalized_powervsx};
-    run_test_case("check_utf8_normalize_unit_(utf8_normalize_powervsx)", powervsx,
+    run_test_case("utf8_normalize_unit(sz_utf8_normalize_powervsx)", powervsx,
                   [&] { check_utf8_normalize_unit_(utf8_normalize_powervsx); });
-    run_test_case("check_utf8_normalize_equivalence_(utf8_normalize_powervsx)", powervsx,
+    run_test_case("utf8_normalize_equivalence(sz_utf8_normalize_powervsx)", powervsx,
                   [&](split_mix_generator_t &generator) {
                       check_utf8_normalize_equivalence_(generator, utf8_normalize_powervsx);
                   });
-    run_test_case(
-        "check_utf8_normalize_safety_(utf8_normalize_powervsx)", powervsx,
-        [&](split_mix_generator_t &generator) { check_utf8_normalize_safety_(generator, utf8_normalize_powervsx); });
+    run_test_case("utf8_normalize_safety(sz_utf8_normalize_powervsx)", powervsx, [&](split_mix_generator_t &generator) {
+        check_utf8_normalize_safety_(generator, utf8_normalize_powervsx);
+    });
 
     constexpr utf8_uncased_kernels_t utf8_uncased_powervsx {
         sz_utf8_uncased_fold_powervsx, sz_utf8_uncased_search_powervsx, sz_utf8_uncased_order_powervsx,
         sz_utf8_find_cased_powervsx};
-    run_test_case("check_utf8_uncased_unit_(utf8_uncased_powervsx)", powervsx,
+    run_test_case("utf8_uncased_unit(sz_utf8_uncased_search_powervsx)", powervsx,
                   [&] { check_utf8_uncased_unit_(utf8_uncased_powervsx); });
     run_test_case(
-        "check_utf8_uncased_equivalence_(utf8_uncased_powervsx)", powervsx,
+        "utf8_uncased_equivalence(sz_utf8_uncased_search_powervsx)", powervsx,
         [&](split_mix_generator_t &generator) { check_utf8_uncased_equivalence_(generator, utf8_uncased_powervsx); });
-    run_test_case("check_utf8_uncased_safety_(utf8_uncased_powervsx)", powervsx, [&](split_mix_generator_t &generator) {
-        check_utf8_uncased_safety_(generator, utf8_uncased_powervsx);
-    });
+    run_test_case(
+        "utf8_uncased_safety(sz_utf8_uncased_search_powervsx)", powervsx,
+        [&](split_mix_generator_t &generator) { check_utf8_uncased_safety_(generator, utf8_uncased_powervsx); });
 #endif // STRINGZILLA_TARGET_POWERVSX
 }
 

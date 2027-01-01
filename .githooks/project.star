@@ -714,6 +714,18 @@ example(accepts = "test_destructors_own_nothing", path = "bench/probe.cpp", text
 };
 """))
 
+check("labels_name_public_kernels", paths = ["test/*.cpp", "test/*.hpp", "test/*.cu", "test/*.hip"], view = "raw",
+      patterns = {"private": r'"check_\w+_\('},
+      message = "{path} logs a private helper; name the family, the tier and the kernel, as find_unit(sz_find_haswell):")
+example(rejects = "labels_name_public_kernels", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""void register_probes() {
+    run_test_case("check_probe_unit_(probe_haswell)", haswell, [&] { check_probe_unit_(probe_haswell); });
+}
+"""))
+example(accepts = "labels_name_public_kernels", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""void register_probes() {
+    run_test_case("probe_unit(sz_probe_haswell)", haswell, [&] { check_probe_unit_(probe_haswell); });
+}
+"""))
+
 check("cpp_scaffolding_in_one_header", paths = CPP_HARNESS_SOURCES, exclude = ["test/harness.hpp", "bench/harness.hpp"],
       patterns = {"redefined": r"using\s+(unified|pinned|device)_vector\s*=|using\s+unified_strings_t\s*=|" +
                                r"(unified|pinned|device|policy)_allocator<[^>]*>\s*\{\s*\}\s*\.\s*(allocate|deallocate)"},

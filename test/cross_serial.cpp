@@ -22,7 +22,7 @@ void test_cross_serial() {
         expect_equal(sz_kernel_named("find", 3), sz_kernel_unknown_k);
     });
 
-    run_test_case("check_compare_unit_({sz_equal_serial, sz_order_serial})", serial,
+    run_test_case("compare_unit(sz_equal_serial)", serial,
                   [] { check_compare_unit_({"serial", sz_equal_serial, sz_order_serial}); });
 
     constexpr strings_backend_t strings_serial {"serial",
@@ -35,9 +35,9 @@ void test_cross_serial() {
                                                 sz_strings_split_serial,
                                                 sz_strings_split_lines_serial,
                                                 sz_strings_join_serial};
-    run_test_case("check_strings_unit_(strings_serial)", serial, [&] { check_strings_unit_(strings_serial); });
-    run_test_case("check_strings_safety_(strings_serial)", serial, [&] { check_strings_safety_(strings_serial); });
-    run_test_case("check_strings_split_equivalence_(strings_serial)", serial, [&](split_mix_generator_t &generator) {
+    run_test_case("strings_unit(sz_strings_to_tape_serial)", serial, [&] { check_strings_unit_(strings_serial); });
+    run_test_case("strings_safety(sz_strings_to_tape_serial)", serial, [&] { check_strings_safety_(strings_serial); });
+    run_test_case("strings_split_equivalence(sz_strings_split_serial)", serial, [&](split_mix_generator_t &generator) {
         check_strings_split_equivalence_(generator, strings_serial);
     });
 
@@ -51,148 +51,138 @@ void test_cross_serial() {
         .rfind_byteset = sz_rfind_byteset_serial,
         .find_strings = sz_find_strings_serial,
     };
-    run_test_case("check_find_unit_(find_serial)", serial, [&] { check_find_unit_(find_serial); });
-    run_test_case("check_find_safety_(find_serial)", serial, [&] { check_find_safety_(find_serial); });
-    run_test_case("check_find_strings_equivalence_(sz_find_strings_serial)", serial,
-                  [](split_mix_generator_t &generator) {
-                      check_find_strings_equivalence_(generator, "serial", sz_find_strings_serial);
-                  });
+    run_test_case("find_unit(sz_find_serial)", serial, [&] { check_find_unit_(find_serial); });
+    run_test_case("find_safety(sz_find_serial)", serial, [&] { check_find_safety_(find_serial); });
+    run_test_case("find_strings_equivalence(sz_find_strings_serial)", serial, [](split_mix_generator_t &generator) {
+        check_find_strings_equivalence_(generator, "serial", sz_find_strings_serial);
+    });
 
-    run_test_case("check_sha256_unit_({sz_sha256_state_init_serial, sz_sha256_state_update_serial, " //
-                  "sz_sha256_state_digest_serial})",
-                  serial, [] {
-                      check_sha256_unit_({
-                          .init_kernel = sz_sha256_state_init_serial,
-                          .update_kernel = sz_sha256_state_update_serial,
-                          .digest_kernel = sz_sha256_state_digest_serial,
-                      });
-                      check_sha256_multistate_unit_({
-                          .update_kernel = sz_sha256_multistate_update_serial,
-                          .digest_kernel = sz_sha256_multistate_digest_serial,
-                      });
-                      check_bytesum_unit_(sz_bytesum_serial);
-                      check_hash_unit_(sz_hash_serial);
-                  });
-    run_test_case("check_hash_strings_equivalence_(sz_hash_strings_serial)", serial,
-                  [](split_mix_generator_t &generator) {
-                      check_hash_strings_equivalence_(generator, "serial", sz_hash_strings_serial);
-                      check_hash_strings_safety_(sz_hash_strings_serial);
-                  });
-    run_test_case("check_hash_multiseed_equivalence_({sz_hash_multiseed_serial, sz_hash_serial})", serial,
-                  [](split_mix_generator_t &generator) {
-                      check_hash_multiseed_equivalence_(generator, {sz_hash_multiseed_serial, sz_hash_serial});
-                  });
+    run_test_case("sha256_unit(sz_sha256_state_update_serial)", serial, [] {
+        check_sha256_unit_({
+            .init_kernel = sz_sha256_state_init_serial,
+            .update_kernel = sz_sha256_state_update_serial,
+            .digest_kernel = sz_sha256_state_digest_serial,
+        });
+        check_sha256_multistate_unit_({
+            .update_kernel = sz_sha256_multistate_update_serial,
+            .digest_kernel = sz_sha256_multistate_digest_serial,
+        });
+        check_bytesum_unit_(sz_bytesum_serial);
+        check_hash_unit_(sz_hash_serial);
+    });
+    run_test_case("hash_strings_equivalence(sz_hash_strings_serial)", serial, [](split_mix_generator_t &generator) {
+        check_hash_strings_equivalence_(generator, "serial", sz_hash_strings_serial);
+        check_hash_strings_safety_(sz_hash_strings_serial);
+    });
+    run_test_case("hash_multiseed_equivalence(sz_hash_multiseed_serial)", serial, [](split_mix_generator_t &generator) {
+        check_hash_multiseed_equivalence_(generator, {sz_hash_multiseed_serial, sz_hash_serial});
+    });
 
-    run_test_case("check_cipher_unit_(ctr_serial_backend_(), gcm_serial_backend_())", serial,
+    run_test_case("cipher_unit(sz_aes256_gcm_encrypt_serial)", serial,
                   [] { check_cipher_unit_(ctr_serial_backend_(), gcm_serial_backend_()); });
-    run_test_case("check_cipher_equivalence_(ctr_serial_backend_(), gcm_serial_backend_())", serial,
-                  [](split_mix_generator_t &generator) {
-                      check_cipher_equivalence_(generator, ctr_serial_backend_(), gcm_serial_backend_());
-                  });
+    run_test_case("cipher_equivalence(sz_aes256_gcm_encrypt_serial)", serial, [](split_mix_generator_t &generator) {
+        check_cipher_equivalence_(generator, ctr_serial_backend_(), gcm_serial_backend_());
+    });
 
     constexpr sort_backend_t sort_serial {"serial", sz_sort_order_serial, sz_sort_uncased_order_serial};
-    run_test_case("check_sort_unit_(sort_serial)", serial, [&] { check_sort_unit_(sort_serial); });
-    run_test_case("check_sort_safety_(sort_serial)", serial, [&] { check_sort_safety_(sort_serial); });
+    run_test_case("sort_unit(sz_sort_order_serial)", serial, [&] { check_sort_unit_(sort_serial); });
+    run_test_case("sort_safety(sz_sort_order_serial)", serial, [&] { check_sort_safety_(sort_serial); });
 
-    run_test_case("check_intersect_unit_(sz_intersect_serial)", serial,
-                  [] { check_intersect_unit_(sz_intersect_serial); });
+    run_test_case("intersect_unit(sz_intersect_serial)", serial, [] { check_intersect_unit_(sz_intersect_serial); });
 
     constexpr levenshtein_backend_t levenshtein_serial {"serial", sz_levenshtein_engine_init_serial,
                                                         sz_levenshtein_distances_serial,
                                                         sz_levenshtein_distances_workspace_serial};
-    run_test_case("check_levenshtein_unit_(levenshtein_serial)", serial,
+    run_test_case("levenshtein_unit(sz_levenshtein_distances_serial)", serial,
                   [&] { check_levenshtein_unit_(levenshtein_serial); });
-    run_test_case("check_levenshtein_equivalence_(levenshtein_serial)", serial, [&](split_mix_generator_t &generator) {
-        check_levenshtein_equivalence_(generator, levenshtein_serial);
-    });
-    run_test_case("check_levenshtein_safety_(levenshtein_serial)", serial,
+    run_test_case(
+        "levenshtein_equivalence(sz_levenshtein_distances_serial)", serial,
+        [&](split_mix_generator_t &generator) { check_levenshtein_equivalence_(generator, levenshtein_serial); });
+    run_test_case("levenshtein_safety(sz_levenshtein_distances_serial)", serial,
                   [&] { check_levenshtein_safety_(levenshtein_serial); });
 
     ngrams_backend_t const &ngrams_serial = ngrams_serial_;
-    run_test_case("check_ngrams_overlaps_(ngrams_serial)", serial,
-                  [&](split_mix_generator_t &generator) { check_ngrams_overlaps_(generator, ngrams_serial); });
-    run_test_case("check_ngrams_residues_(ngrams_serial)", serial,
-                  [&](split_mix_generator_t &generator) { check_ngrams_residues_(generator, ngrams_serial); });
-    run_test_case("check_ngrams_sketches_(ngrams_serial)", serial,
-                  [&](split_mix_generator_t &generator) { check_ngrams_sketches_(generator, ngrams_serial); });
-    run_test_case("check_ngrams_jaccard_(ngrams_serial)", serial,
-                  [&](split_mix_generator_t &generator) { check_ngrams_jaccard_(generator, ngrams_serial); });
-    run_test_case("check_ngrams_safety_(ngrams_serial)", serial, [&] { check_ngrams_safety_(ngrams_serial); });
+    run_test_case("ngrams_equivalence(sz_ngrams_overlaps_serial)", serial, [&](split_mix_generator_t &generator) {
+        check_ngrams_overlaps_(generator, ngrams_serial);
+        check_ngrams_residues_(generator, ngrams_serial);
+        check_ngrams_sketches_(generator, ngrams_serial);
+        check_ngrams_jaccard_(generator, ngrams_serial);
+    });
+    run_test_case("ngrams_safety(sz_ngrams_overlaps_serial)", serial, [&] { check_ngrams_safety_(ngrams_serial); });
 
-    run_test_case("check_substrings_unit_(substrings_serial)", serial,
+    run_test_case("substrings_unit(sz_substrings_search_serial)", serial,
                   [&] { check_substrings_unit_(substrings_serial); });
-    run_test_case("check_substrings_equivalence_(substrings_serial)", serial, [&](split_mix_generator_t &generator) {
+    run_test_case("substrings_equivalence(sz_substrings_search_serial)", serial, [&](split_mix_generator_t &generator) {
         check_substrings_equivalence_(generator, substrings_serial);
     });
 
     constexpr utf8_runes_backend_t utf8_runes_serial {"serial", sz_utf8_count_serial, sz_utf8_seek_serial,
                                                       sz_utf8_decode_serial, sz_utf8_count_strings_serial};
-    run_test_case("check_utf8_runes_unit_(utf8_runes_serial)", serial,
-                  [&] { check_utf8_runes_unit_(utf8_runes_serial); });
-    run_test_case("check_utf8_runes_safety_(utf8_runes_serial)", serial,
+    run_test_case("utf8_runes_unit(sz_utf8_decode_serial)", serial, [&] { check_utf8_runes_unit_(utf8_runes_serial); });
+    run_test_case("utf8_runes_safety(sz_utf8_decode_serial)", serial,
                   [&](split_mix_generator_t &generator) { check_utf8_runes_safety_(generator, utf8_runes_serial); });
-    run_test_case("check_utf8_count_strings_equivalence_(sz_utf8_count_strings_serial)", serial,
+    run_test_case("utf8_count_strings_equivalence(sz_utf8_count_strings_serial)", serial,
                   [](split_mix_generator_t &generator) {
                       check_utf8_count_strings_equivalence_(generator, "serial", sz_utf8_count_strings_serial);
                   });
 
     constexpr utf8_tokens_backend_t utf8_tokens_serial {"serial", sz_utf8_count_serial, sz_utf8_newlines_serial,
                                                         sz_utf8_whitespaces_serial};
-    run_test_case("check_utf8_tokens_unit_(utf8_tokens_serial)", serial,
+    run_test_case("utf8_tokens_unit(sz_utf8_newlines_serial)", serial,
                   [&] { check_utf8_tokens_unit_(utf8_tokens_serial); });
-    run_test_case("check_utf8_tokens_safety_(utf8_tokens_serial)", serial,
+    run_test_case("utf8_tokens_safety(sz_utf8_newlines_serial)", serial,
                   [&](split_mix_generator_t &generator) { check_utf8_tokens_safety_(generator, utf8_tokens_serial); });
 
     constexpr utf8_delimiters_backend_t utf8_delimiters_serial {"serial", sz_utf8_delimiters_serial};
-    run_test_case("check_utf8_delimiters_unit_(utf8_delimiters_serial)", serial,
+    run_test_case("utf8_delimiters_unit(sz_utf8_delimiters_serial)", serial,
                   [&] { check_utf8_delimiters_unit_(utf8_delimiters_serial); });
-    run_test_case(
-        "check_utf8_delimiters_safety_(utf8_delimiters_serial)", serial,
-        [&](split_mix_generator_t &generator) { check_utf8_delimiters_safety_(generator, utf8_delimiters_serial); });
+    run_test_case("utf8_delimiters_safety(sz_utf8_delimiters_serial)", serial, [&](split_mix_generator_t &generator) {
+        check_utf8_delimiters_safety_(generator, utf8_delimiters_serial);
+    });
 
     constexpr utf8_segment_backend_t utf8_wordbreaks_serial {"serial", sz_utf8_wordbreaks_serial};
-    run_test_case("check_utf8_wordbreaks_unit_(utf8_wordbreaks_serial)", serial,
+    run_test_case("utf8_wordbreaks_unit(sz_utf8_wordbreaks_serial)", serial,
                   [&] { check_utf8_wordbreaks_unit_(utf8_wordbreaks_serial); });
-    run_test_case(
-        "check_utf8_wordbreaks_safety_(utf8_wordbreaks_serial)", serial,
-        [&](split_mix_generator_t &generator) { check_utf8_wordbreaks_safety_(generator, utf8_wordbreaks_serial); });
+    run_test_case("utf8_wordbreaks_safety(sz_utf8_wordbreaks_serial)", serial, [&](split_mix_generator_t &generator) {
+        check_utf8_wordbreaks_safety_(generator, utf8_wordbreaks_serial);
+    });
 
     constexpr utf8_segment_backend_t utf8_graphemes_serial {"serial", sz_utf8_graphemes_serial};
-    run_test_case("check_utf8_graphemes_unit_(utf8_graphemes_serial)", serial,
+    run_test_case("utf8_graphemes_unit(sz_utf8_graphemes_serial)", serial,
                   [&] { check_utf8_graphemes_unit_(utf8_graphemes_serial); });
-    run_test_case("check_utf8_graphemes_safety_(utf8_graphemes_serial)", serial, [&](split_mix_generator_t &generator) {
+    run_test_case("utf8_graphemes_safety(sz_utf8_graphemes_serial)", serial, [&](split_mix_generator_t &generator) {
         check_utf8_graphemes_safety_(generator, utf8_graphemes_serial);
     });
 
     constexpr utf8_segment_backend_t utf8_sentences_serial {"serial", sz_utf8_sentences_serial};
-    run_test_case("check_utf8_sentences_unit_(utf8_sentences_serial)", serial,
+    run_test_case("utf8_sentences_unit(sz_utf8_sentences_serial)", serial,
                   [&] { check_utf8_sentences_unit_(utf8_sentences_serial); });
-    run_test_case("check_utf8_sentences_safety_(utf8_sentences_serial)", serial, [&](split_mix_generator_t &generator) {
+    run_test_case("utf8_sentences_safety(sz_utf8_sentences_serial)", serial, [&](split_mix_generator_t &generator) {
         check_utf8_sentences_safety_(generator, utf8_sentences_serial);
     });
 
     constexpr utf8_segment_backend_t utf8_linebreaks_serial {"serial", sz_utf8_linebreaks_serial};
-    run_test_case("check_utf8_linebreaks_unit_(utf8_linebreaks_serial)", serial,
+    run_test_case("utf8_linebreaks_unit(sz_utf8_linebreaks_serial)", serial,
                   [&] { check_utf8_linebreaks_unit_(utf8_linebreaks_serial); });
-    run_test_case(
-        "check_utf8_linebreaks_safety_(utf8_linebreaks_serial)", serial,
-        [&](split_mix_generator_t &generator) { check_utf8_linebreaks_safety_(generator, utf8_linebreaks_serial); });
+    run_test_case("utf8_linebreaks_safety(sz_utf8_linebreaks_serial)", serial, [&](split_mix_generator_t &generator) {
+        check_utf8_linebreaks_safety_(generator, utf8_linebreaks_serial);
+    });
 
     constexpr utf8_normalize_kernels_t utf8_normalize_serial {sz_utf8_normalize_serial,
                                                               sz_utf8_find_denormalized_serial};
-    run_test_case("check_utf8_normalize_unit_(utf8_normalize_serial)", serial,
+    run_test_case("utf8_normalize_unit(sz_utf8_normalize_serial)", serial,
                   [&] { check_utf8_normalize_unit_(utf8_normalize_serial); });
-    run_test_case("check_utf8_normalize_safety_(utf8_normalize_serial)", serial, [&](split_mix_generator_t &generator) {
+    run_test_case("utf8_normalize_safety(sz_utf8_normalize_serial)", serial, [&](split_mix_generator_t &generator) {
         check_utf8_normalize_safety_(generator, utf8_normalize_serial);
     });
 
     constexpr utf8_uncased_kernels_t utf8_uncased_serial {sz_utf8_uncased_fold_serial, sz_utf8_uncased_search_serial,
                                                           sz_utf8_uncased_order_serial, sz_utf8_find_cased_serial};
-    run_test_case("check_utf8_uncased_unit_(utf8_uncased_serial)", serial, [&] {
+    run_test_case("utf8_uncased_unit(sz_utf8_uncased_search_serial)", serial, [&] {
         check_utf8_uncased_unit_(utf8_uncased_serial);
         check_uncased_invariant_reference_();
     });
-    run_test_case("check_utf8_uncased_safety_(utf8_uncased_serial)", serial, [&](split_mix_generator_t &generator) {
+    run_test_case("utf8_uncased_safety(sz_utf8_uncased_search_serial)", serial, [&](split_mix_generator_t &generator) {
         check_utf8_uncased_safety_(generator, utf8_uncased_serial);
     });
 }

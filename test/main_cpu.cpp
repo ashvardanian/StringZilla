@@ -158,214 +158,213 @@ int main(int argc, char **argv) {
     start_test_run(argc, argv);
     std::vector<device_selection_t> const devices = selected_devices();
 
-    run_test_case("test_switch_values_unit", test_switch_values_unit);
-    run_test_case("test_find_kernel_unit", test_find_kernel_unit);
+    run_test_case("switch_values_unit", test_switch_values_unit);
+    run_test_case("find_kernel_unit", test_find_kernel_unit);
 
 #if STRINGZILLA_HEADER_ONLY
-    run_test_case("test_missing_library<sz_stream_synchronize_best>", test_missing_library<sz_stream_synchronize_best>);
-    run_test_case("test_missing_library<sz_equal_best>", test_missing_library<sz_equal_best>);
-    run_test_case("test_missing_library<sz_order_best>", test_missing_library<sz_order_best>);
-    run_test_case("test_missing_library<sz_strings_to_tape_best>", test_missing_library<sz_strings_to_tape_best>);
-    run_test_case("test_missing_library<sz_strings_to_tape_workspace_best>",
+    run_test_case("missing_library<sz_stream_synchronize_best>", test_missing_library<sz_stream_synchronize_best>);
+    run_test_case("missing_library<sz_equal_best>", test_missing_library<sz_equal_best>);
+    run_test_case("missing_library<sz_order_best>", test_missing_library<sz_order_best>);
+    run_test_case("missing_library<sz_strings_to_tape_best>", test_missing_library<sz_strings_to_tape_best>);
+    run_test_case("missing_library<sz_strings_to_tape_workspace_best>",
                   test_missing_library<sz_strings_to_tape_workspace_best>);
-    run_test_case("test_missing_library<sz_strings_to_rows_best>", test_missing_library<sz_strings_to_rows_best>);
-    run_test_case("test_missing_library<sz_strings_escape_best>", test_missing_library<sz_strings_escape_best>);
-    run_test_case("test_missing_library<sz_strings_escape_workspace_best>",
+    run_test_case("missing_library<sz_strings_to_rows_best>", test_missing_library<sz_strings_to_rows_best>);
+    run_test_case("missing_library<sz_strings_escape_best>", test_missing_library<sz_strings_escape_best>);
+    run_test_case("missing_library<sz_strings_escape_workspace_best>",
                   test_missing_library<sz_strings_escape_workspace_best>);
-    run_test_case("test_missing_library<sz_strings_unescape_best>", test_missing_library<sz_strings_unescape_best>);
-    run_test_case("test_missing_library<sz_strings_unescape_workspace_best>",
+    run_test_case("missing_library<sz_strings_unescape_best>", test_missing_library<sz_strings_unescape_best>);
+    run_test_case("missing_library<sz_strings_unescape_workspace_best>",
                   test_missing_library<sz_strings_unescape_workspace_best>);
-    run_test_case("test_missing_library<sz_strings_lookup_best>", test_missing_library<sz_strings_lookup_best>);
-    run_test_case("test_missing_library<sz_strings_lookup_workspace_best>",
+    run_test_case("missing_library<sz_strings_lookup_best>", test_missing_library<sz_strings_lookup_best>);
+    run_test_case("missing_library<sz_strings_lookup_workspace_best>",
                   test_missing_library<sz_strings_lookup_workspace_best>);
-    run_test_case("test_missing_library<sz_strings_normalize_best>", test_missing_library<sz_strings_normalize_best>);
-    run_test_case("test_missing_library<sz_strings_normalize_workspace_best>",
+    run_test_case("missing_library<sz_strings_normalize_best>", test_missing_library<sz_strings_normalize_best>);
+    run_test_case("missing_library<sz_strings_normalize_workspace_best>",
                   test_missing_library<sz_strings_normalize_workspace_best>);
-    run_test_case("test_missing_library<sz_strings_split_best>", test_missing_library<sz_strings_split_best>);
-    run_test_case("test_missing_library<sz_strings_split_lines_best>",
-                  test_missing_library<sz_strings_split_lines_best>);
-    run_test_case("test_missing_library<sz_strings_join_best>", test_missing_library<sz_strings_join_best>);
-    run_test_case("test_missing_library<sz_allocator_init_unified_best>",
+    run_test_case("missing_library<sz_strings_split_best>", test_missing_library<sz_strings_split_best>);
+    run_test_case("missing_library<sz_strings_split_lines_best>", test_missing_library<sz_strings_split_lines_best>);
+    run_test_case("missing_library<sz_strings_join_best>", test_missing_library<sz_strings_join_best>);
+    run_test_case("missing_library<sz_allocator_init_unified_best>",
                   test_missing_library<sz_allocator_init_unified_best>);
-    run_test_case("test_missing_library<sz_allocator_init_device_best>",
+    run_test_case("missing_library<sz_allocator_init_device_best>",
                   test_missing_library<sz_allocator_init_device_best>);
-    run_test_case("test_missing_library<sz_allocator_init_pinned_best>",
+    run_test_case("missing_library<sz_allocator_init_pinned_best>",
                   test_missing_library<sz_allocator_init_pinned_best>);
-    run_test_case("test_missing_library<sz_memory_copy_best>", test_missing_library<sz_memory_copy_best>);
-    run_test_case("test_missing_library<sz_find_byte_best>", test_missing_library<sz_find_byte_best>);
-    run_test_case("test_missing_library<sz_rfind_byte_best>", test_missing_library<sz_rfind_byte_best>);
-    run_test_case("test_missing_library<sz_find_best>", test_missing_library<sz_find_best>);
-    run_test_case("test_missing_library<sz_rfind_best>", test_missing_library<sz_rfind_best>);
-    run_test_case("test_missing_library<sz_find_byteset_best>", test_missing_library<sz_find_byteset_best>);
-    run_test_case("test_missing_library<sz_rfind_byteset_best>", test_missing_library<sz_rfind_byteset_best>);
-    run_test_case("test_missing_library<sz_find_strings_best>", test_missing_library<sz_find_strings_best>);
-    run_test_case("test_missing_library<sz_bytesum_best>", test_missing_library<sz_bytesum_best>);
-    run_test_case("test_missing_library<sz_hash_best>", test_missing_library<sz_hash_best>);
-    run_test_case("test_missing_library<sz_hash_multiseed_best>", test_missing_library<sz_hash_multiseed_best>);
-    run_test_case("test_missing_library<sz_hash_strings_best>", test_missing_library<sz_hash_strings_best>);
-    run_test_case("test_missing_library<sz_hash_state_init_best>", test_missing_library<sz_hash_state_init_best>);
-    run_test_case("test_missing_library<sz_hash_state_update_best>", test_missing_library<sz_hash_state_update_best>);
-    run_test_case("test_missing_library<sz_hash_state_digest_best>", test_missing_library<sz_hash_state_digest_best>);
-    run_test_case("test_missing_library<sz_fill_random_best>", test_missing_library<sz_fill_random_best>);
-    run_test_case("test_missing_library<sz_sha256_state_init_best>", test_missing_library<sz_sha256_state_init_best>);
-    run_test_case("test_missing_library<sz_sha256_state_update_best>",
-                  test_missing_library<sz_sha256_state_update_best>);
-    run_test_case("test_missing_library<sz_sha256_state_digest_best>",
-                  test_missing_library<sz_sha256_state_digest_best>);
-    run_test_case("test_missing_library<sz_sha256_multistate_update_best>",
+    run_test_case("missing_library<sz_memory_copy_best>", test_missing_library<sz_memory_copy_best>);
+    run_test_case("missing_library<sz_find_byte_best>", test_missing_library<sz_find_byte_best>);
+    run_test_case("missing_library<sz_rfind_byte_best>", test_missing_library<sz_rfind_byte_best>);
+    run_test_case("missing_library<sz_find_best>", test_missing_library<sz_find_best>);
+    run_test_case("missing_library<sz_rfind_best>", test_missing_library<sz_rfind_best>);
+    run_test_case("missing_library<sz_find_byteset_best>", test_missing_library<sz_find_byteset_best>);
+    run_test_case("missing_library<sz_rfind_byteset_best>", test_missing_library<sz_rfind_byteset_best>);
+    run_test_case("missing_library<sz_find_strings_best>", test_missing_library<sz_find_strings_best>);
+    run_test_case("missing_library<sz_bytesum_best>", test_missing_library<sz_bytesum_best>);
+    run_test_case("missing_library<sz_hash_best>", test_missing_library<sz_hash_best>);
+    run_test_case("missing_library<sz_hash_multiseed_best>", test_missing_library<sz_hash_multiseed_best>);
+    run_test_case("missing_library<sz_hash_strings_best>", test_missing_library<sz_hash_strings_best>);
+    run_test_case("missing_library<sz_hash_state_init_best>", test_missing_library<sz_hash_state_init_best>);
+    run_test_case("missing_library<sz_hash_state_update_best>", test_missing_library<sz_hash_state_update_best>);
+    run_test_case("missing_library<sz_hash_state_digest_best>", test_missing_library<sz_hash_state_digest_best>);
+    run_test_case("missing_library<sz_fill_random_best>", test_missing_library<sz_fill_random_best>);
+    run_test_case("missing_library<sz_sha256_state_init_best>", test_missing_library<sz_sha256_state_init_best>);
+    run_test_case("missing_library<sz_sha256_state_update_best>", test_missing_library<sz_sha256_state_update_best>);
+    run_test_case("missing_library<sz_sha256_state_digest_best>", test_missing_library<sz_sha256_state_digest_best>);
+    run_test_case("missing_library<sz_sha256_multistate_update_best>",
                   test_missing_library<sz_sha256_multistate_update_best>);
-    run_test_case("test_missing_library<sz_sha256_multistate_digest_best>",
+    run_test_case("missing_library<sz_sha256_multistate_digest_best>",
                   test_missing_library<sz_sha256_multistate_digest_best>);
-    run_test_case("test_missing_library<sz_aes256_key_init_best>", test_missing_library<sz_aes256_key_init_best>);
-    run_test_case("test_missing_library<sz_aes256_ctr_xor_best>", test_missing_library<sz_aes256_ctr_xor_best>);
-    run_test_case("test_missing_library<sz_aes256_gcm_key_init_best>",
-                  test_missing_library<sz_aes256_gcm_key_init_best>);
-    run_test_case("test_missing_library<sz_aes256_gcm_encrypt_best>", test_missing_library<sz_aes256_gcm_encrypt_best>);
-    run_test_case("test_missing_library<sz_aes256_gcm_decrypt_best>", test_missing_library<sz_aes256_gcm_decrypt_best>);
-    run_test_case("test_missing_library<sz_aes256_gcm_encryptor_init_best>",
+    run_test_case("missing_library<sz_aes256_key_init_best>", test_missing_library<sz_aes256_key_init_best>);
+    run_test_case("missing_library<sz_aes256_ctr_xor_best>", test_missing_library<sz_aes256_ctr_xor_best>);
+    run_test_case("missing_library<sz_aes256_gcm_key_init_best>", test_missing_library<sz_aes256_gcm_key_init_best>);
+    run_test_case("missing_library<sz_aes256_gcm_encrypt_best>", test_missing_library<sz_aes256_gcm_encrypt_best>);
+    run_test_case("missing_library<sz_aes256_gcm_decrypt_best>", test_missing_library<sz_aes256_gcm_decrypt_best>);
+    run_test_case("missing_library<sz_aes256_gcm_encryptor_init_best>",
                   test_missing_library<sz_aes256_gcm_encryptor_init_best>);
-    run_test_case("test_missing_library<sz_aes256_gcm_encryptor_associate_best>",
+    run_test_case("missing_library<sz_aes256_gcm_encryptor_associate_best>",
                   test_missing_library<sz_aes256_gcm_encryptor_associate_best>);
-    run_test_case("test_missing_library<sz_aes256_gcm_encryptor_update_best>",
+    run_test_case("missing_library<sz_aes256_gcm_encryptor_update_best>",
                   test_missing_library<sz_aes256_gcm_encryptor_update_best>);
-    run_test_case("test_missing_library<sz_aes256_gcm_encryptor_digest_best>",
+    run_test_case("missing_library<sz_aes256_gcm_encryptor_digest_best>",
                   test_missing_library<sz_aes256_gcm_encryptor_digest_best>);
-    run_test_case("test_missing_library<sz_aes256_gcm_decryptor_init_best>",
+    run_test_case("missing_library<sz_aes256_gcm_decryptor_init_best>",
                   test_missing_library<sz_aes256_gcm_decryptor_init_best>);
-    run_test_case("test_missing_library<sz_aes256_gcm_decryptor_associate_best>",
+    run_test_case("missing_library<sz_aes256_gcm_decryptor_associate_best>",
                   test_missing_library<sz_aes256_gcm_decryptor_associate_best>);
-    run_test_case("test_missing_library<sz_aes256_gcm_decryptor_update_unverified_best>",
+    run_test_case("missing_library<sz_aes256_gcm_decryptor_update_unverified_best>",
                   test_missing_library<sz_aes256_gcm_decryptor_update_unverified_best>);
-    run_test_case("test_missing_library<sz_aes256_gcm_decryptor_verify_best>",
+    run_test_case("missing_library<sz_aes256_gcm_decryptor_verify_best>",
                   test_missing_library<sz_aes256_gcm_decryptor_verify_best>);
-    run_test_case("test_missing_library<sz_sort_order_best>", test_missing_library<sz_sort_order_best>);
-    run_test_case("test_missing_library<sz_sort_uncased_order_best>", test_missing_library<sz_sort_uncased_order_best>);
-    run_test_case("test_missing_library<sz_intersect_best>", test_missing_library<sz_intersect_best>);
-    run_test_case("test_missing_library<sz_utf8_count_best>", test_missing_library<sz_utf8_count_best>);
-    run_test_case("test_missing_library<sz_utf8_count_strings_best>", test_missing_library<sz_utf8_count_strings_best>);
-    run_test_case("test_missing_library<sz_utf8_seek_best>", test_missing_library<sz_utf8_seek_best>);
-    run_test_case("test_missing_library<sz_utf8_decode_best>", test_missing_library<sz_utf8_decode_best>);
-    run_test_case("test_missing_library<sz_utf8_newlines_best>", test_missing_library<sz_utf8_newlines_best>);
-    run_test_case("test_missing_library<sz_utf8_whitespaces_best>", test_missing_library<sz_utf8_whitespaces_best>);
-    run_test_case("test_missing_library<sz_utf8_delimiters_best>", test_missing_library<sz_utf8_delimiters_best>);
-    run_test_case("test_missing_library<sz_utf8_wordbreaks_best>", test_missing_library<sz_utf8_wordbreaks_best>);
-    run_test_case("test_missing_library<sz_utf8_graphemes_best>", test_missing_library<sz_utf8_graphemes_best>);
-    run_test_case("test_missing_library<sz_utf8_sentences_best>", test_missing_library<sz_utf8_sentences_best>);
-    run_test_case("test_missing_library<sz_utf8_linebreaks_best>", test_missing_library<sz_utf8_linebreaks_best>);
-    run_test_case("test_missing_library<sz_utf8_normalize_best>", test_missing_library<sz_utf8_normalize_best>);
-    run_test_case("test_missing_library<sz_utf8_find_denormalized_best>",
+    run_test_case("missing_library<sz_sort_order_best>", test_missing_library<sz_sort_order_best>);
+    run_test_case("missing_library<sz_sort_uncased_order_best>", test_missing_library<sz_sort_uncased_order_best>);
+    run_test_case("missing_library<sz_intersect_best>", test_missing_library<sz_intersect_best>);
+    run_test_case("missing_library<sz_utf8_count_best>", test_missing_library<sz_utf8_count_best>);
+    run_test_case("missing_library<sz_utf8_count_strings_best>", test_missing_library<sz_utf8_count_strings_best>);
+    run_test_case("missing_library<sz_utf8_seek_best>", test_missing_library<sz_utf8_seek_best>);
+    run_test_case("missing_library<sz_utf8_decode_best>", test_missing_library<sz_utf8_decode_best>);
+    run_test_case("missing_library<sz_utf8_newlines_best>", test_missing_library<sz_utf8_newlines_best>);
+    run_test_case("missing_library<sz_utf8_whitespaces_best>", test_missing_library<sz_utf8_whitespaces_best>);
+    run_test_case("missing_library<sz_utf8_delimiters_best>", test_missing_library<sz_utf8_delimiters_best>);
+    run_test_case("missing_library<sz_utf8_wordbreaks_best>", test_missing_library<sz_utf8_wordbreaks_best>);
+    run_test_case("missing_library<sz_utf8_graphemes_best>", test_missing_library<sz_utf8_graphemes_best>);
+    run_test_case("missing_library<sz_utf8_sentences_best>", test_missing_library<sz_utf8_sentences_best>);
+    run_test_case("missing_library<sz_utf8_linebreaks_best>", test_missing_library<sz_utf8_linebreaks_best>);
+    run_test_case("missing_library<sz_utf8_normalize_best>", test_missing_library<sz_utf8_normalize_best>);
+    run_test_case("missing_library<sz_utf8_find_denormalized_best>",
                   test_missing_library<sz_utf8_find_denormalized_best>);
-    run_test_case("test_missing_library<sz_utf8_uncased_fold_best>", test_missing_library<sz_utf8_uncased_fold_best>);
-    run_test_case("test_missing_library<sz_utf8_uncased_needle_init_best>",
+    run_test_case("missing_library<sz_utf8_uncased_fold_best>", test_missing_library<sz_utf8_uncased_fold_best>);
+    run_test_case("missing_library<sz_utf8_uncased_needle_init_best>",
                   test_missing_library<sz_utf8_uncased_needle_init_best>);
-    run_test_case("test_missing_library<sz_utf8_uncased_search_best>",
-                  test_missing_library<sz_utf8_uncased_search_best>);
-    run_test_case("test_missing_library<sz_utf8_uncased_order_best>", test_missing_library<sz_utf8_uncased_order_best>);
-    run_test_case("test_missing_library<sz_utf8_find_cased_best>", test_missing_library<sz_utf8_find_cased_best>);
+    run_test_case("missing_library<sz_utf8_uncased_search_best>", test_missing_library<sz_utf8_uncased_search_best>);
+    run_test_case("missing_library<sz_utf8_uncased_order_best>", test_missing_library<sz_utf8_uncased_order_best>);
+    run_test_case("missing_library<sz_utf8_find_cased_best>", test_missing_library<sz_utf8_find_cased_best>);
 #else
-    run_test_case("test_device_unit", test_device_unit);
-    run_test_case("test_arithmetic_unit", test_arithmetic_unit);
-    run_test_case("test_strings_view_unit", test_strings_view_unit);
-    run_test_case("test_strings_columns_unit", test_strings_columns_unit);
-    run_test_case("test_strings_span_allocate", test_strings_span_allocate);
-    run_test_case("test_allocator_unit", test_allocator_unit);
-    run_test_case("test_byteset_unit", test_byteset_unit);
+    run_test_case("device_unit", test_device_unit);
+    run_test_case("arithmetic_unit", test_arithmetic_unit);
+    run_test_case("strings_view_unit", test_strings_view_unit);
+    run_test_case("strings_columns_unit", test_strings_columns_unit);
+    run_test_case("allocator_unit", test_allocator_unit);
+    run_test_case("byteset_unit", test_byteset_unit);
 
-    run_test_case("test_hash_unit", test_hash_unit);
-    run_test_case("test_hash_all", test_hash_all);
-    run_test_case("test_hash_multiseed_all", test_hash_multiseed_all);
-    run_test_case("test_hash_safety", test_hash_safety);
+    run_test_case("hash_unit(sz_hash_best)", test_hash_unit);
+    run_test_case("hash_all(sz_hash_best)", test_hash_all);
+    run_test_case("hash_multiseed_all(sz_hash_multiseed_best)", test_hash_multiseed_all);
+    run_test_case("hash_safety(sz_hash_best)", test_hash_safety);
 
-    run_test_case("test_cipher_unit", test_cipher_unit);
-    run_test_case("test_cipher_safety", test_cipher_safety);
-    run_test_case("test_cipher_all", test_cipher_all);
+    run_test_case("cipher_unit(sz_aes256_gcm_encrypt_best)", test_cipher_unit);
+    run_test_case("cipher_safety(sz_aes256_gcm_encrypt_best)", test_cipher_safety);
+    run_test_case("cipher_all(sz_aes256_gcm_encrypt_best)", test_cipher_all);
 
-    run_test_case("test_sort_unit", test_sort_unit);
-    run_test_case("test_sort_reference_equivalence", test_sort_reference_equivalence);
-    run_test_case("test_sort_all", test_sort_all);
-    run_test_case("test_sort_safety", test_sort_safety);
-    run_test_case("test_intersect_unit", test_intersect_unit);
-    run_test_case("test_intersect_equivalence", test_intersect_equivalence);
+    run_test_case("sort_unit(sz_sort_order_best)", test_sort_unit);
+    run_test_case("sort_equivalence(sz_sort_order_best)", test_sort_reference_equivalence);
+    run_test_case("sort_all(sz_sort_order_best)", test_sort_all);
+    run_test_case("sort_safety(sz_sort_order_best)", test_sort_safety);
+    run_test_case("intersect_unit(sz_intersect_best)", test_intersect_unit);
+    run_test_case("intersect_equivalence(sz_intersect_best)", test_intersect_equivalence);
 
-    run_test_case("test_levenshtein_unit", test_levenshtein_unit);
-    run_test_case("test_levenshtein_all", test_levenshtein_all);
-    run_test_case("test_levenshtein_safety", test_levenshtein_safety);
-    run_test_case("test_ngrams_unit", test_ngrams_unit);
-    run_test_case("test_ngrams_all", test_ngrams_all);
-    run_test_case("test_ngrams_safety", test_ngrams_safety);
-    run_test_case("test_substrings_unit", test_substrings_unit);
-    run_test_case("test_substrings_all", test_substrings_all);
-    run_test_case("test_substrings_safety", test_substrings_safety);
-    run_test_case("test_regex_unit", test_regex_unit);
-    run_test_case("test_regex_all", test_regex_all);
-    run_test_case("test_regex_safety", test_regex_safety);
-    run_test_case("test_subdocuments_unit", test_subdocuments_unit);
-    run_test_case("test_subdocuments_all", test_subdocuments_all);
-    run_test_case("test_subdocuments_safety", test_subdocuments_safety);
+    run_test_case("levenshtein_unit(sz_levenshtein_distances)", test_levenshtein_unit);
+    run_test_case("levenshtein_all(sz_levenshtein_distances)", test_levenshtein_all);
+    run_test_case("levenshtein_safety(sz_levenshtein_distances)", test_levenshtein_safety);
+    run_test_case("ngrams_unit(sz_ngrams_overlaps)", test_ngrams_unit);
+    run_test_case("ngrams_all(sz_ngrams_overlaps)", test_ngrams_all);
+    run_test_case("ngrams_safety(sz_ngrams_overlaps)", test_ngrams_safety);
+    run_test_case("substrings_unit(sz_substrings_search)", test_substrings_unit);
+    run_test_case("substrings_all(sz_substrings_search)", test_substrings_all);
+    run_test_case("substrings_safety(sz_substrings_search)", test_substrings_safety);
+    run_test_case("regex_unit(sz_regex_search)", test_regex_unit);
+    run_test_case("regex_all(sz_regex_search)", test_regex_all);
+    run_test_case("regex_safety(sz_regex_search)", test_regex_safety);
+    run_test_case("subdocuments_unit(sz_subdocuments_search)", test_subdocuments_unit);
+    run_test_case("subdocuments_all(sz_subdocuments_search)", test_subdocuments_all);
+    run_test_case("subdocuments_safety(sz_subdocuments_search)", test_subdocuments_safety);
 
-    run_test_case("test_ascii_unit<sz::string_view_t>", test_ascii_unit<sz::string_view_t>);
-    run_test_case("test_strings_unit", test_strings_unit);
-    run_test_case("test_strings_all", test_strings_all);
-    run_test_case("test_strings_safety", test_strings_safety);
-    run_test_case("test_stl_reads_unit<std::string_view>", test_stl_reads_unit<std::string_view>);
-    run_test_case("test_stl_reads_unit<std::string>", test_stl_reads_unit<std::string>);
-    run_test_case("test_stl_reads_unit<sz::string_view_t>", test_stl_reads_unit<sz::string_view_t>);
-    run_test_case("test_stl_updates_unit", test_stl_updates_unit);
-    run_test_case("test_stl_conversions_unit", test_stl_conversions_unit);
-    run_test_case("test_stl_containers_unit", test_stl_containers_unit);
-    run_test_case("test_extensions_reads_unit<sz::string_view_t>", test_extensions_reads_unit<sz::string_view_t>);
-    run_test_case("test_extensions_updates_unit", test_extensions_updates_unit);
-    run_test_case("test_extensions_ranges_unit", test_extensions_ranges_unit);
-    run_test_case("test_string_constructors_unit", test_string_constructors_unit);
-    run_test_case("test_string_reserve_unit", test_string_reserve_unit);
-    run_test_case("test_memory_stability_equivalence(1024)", test_memory_stability_equivalence, 1024);
-    run_test_case("test_memory_stability_equivalence(14)", test_memory_stability_equivalence, 14);
-    run_test_case("test_string_updates_equivalence(1024)", test_string_updates_equivalence, 1024);
+    run_test_case("ascii_unit<sz::string_view_t>", test_ascii_unit<sz::string_view_t>);
+    run_test_case("strings_unit(sz_strings_to_tape_best)", test_strings_unit);
+    run_test_case("strings_all(sz_strings_to_tape_best)", test_strings_all);
+    run_test_case("strings_safety(sz_strings_to_tape_best)", test_strings_safety);
+    run_test_case("stl_reads_unit<std::string_view>", test_stl_reads_unit<std::string_view>);
+    run_test_case("stl_reads_unit<std::string>", test_stl_reads_unit<std::string>);
+    run_test_case("stl_reads_unit<sz::string_view_t>", test_stl_reads_unit<sz::string_view_t>);
+    run_test_case("stl_updates_unit", test_stl_updates_unit);
+    run_test_case("stl_conversions_unit", test_stl_conversions_unit);
+    run_test_case("stl_containers_unit", test_stl_containers_unit);
+    run_test_case("extensions_reads_unit<sz::string_view_t>", test_extensions_reads_unit<sz::string_view_t>);
+    run_test_case("extensions_updates_unit", test_extensions_updates_unit);
+    run_test_case("extensions_ranges_unit", test_extensions_ranges_unit);
+    run_test_case("string_constructors_unit", test_string_constructors_unit);
+    run_test_case("string_reserve_unit", test_string_reserve_unit);
+    run_test_case("memory_stability_equivalence(1024)", test_memory_stability_equivalence, 1024);
+    run_test_case("memory_stability_equivalence(14)", test_memory_stability_equivalence, 14);
+    run_test_case("string_updates_equivalence(1024)", test_string_updates_equivalence, 1024);
 
-    run_test_case("test_compare_unit", test_compare_unit);
-    run_test_case("test_find_unit", test_find_unit);
-    run_test_case("test_find_all", test_find_all);
-    run_test_case("test_find_safety", test_find_safety);
-    run_test_case("test_lookup_equivalence(32, 16)", test_lookup_equivalence, 32, 16);
-    run_test_case("test_find_misaligned_equivalence", test_find_misaligned_equivalence);
+    run_test_case("compare_unit(sz_equal_best)", test_compare_unit);
+    run_test_case("find_unit(sz_find_best)", test_find_unit);
+    run_test_case("find_all(sz_find_best)", test_find_all);
+    run_test_case("find_safety(sz_find_best)", test_find_safety);
+    run_test_case("lookup_equivalence(32, 16)", test_lookup_equivalence, 32, 16);
+    run_test_case("find_equivalence(sz_find_best)", test_find_misaligned_equivalence);
 
-    run_test_case("test_utf8_runes_unit", test_utf8_runes_unit);
-    run_test_case("test_utf8_runes_scripts_unit", test_utf8_runes_scripts_unit);
-    run_test_case("test_utf8_runes_safety", test_utf8_runes_safety);
-    run_test_case("test_utf8_runes_all", test_utf8_runes_all);
-    run_test_case("test_utf8_tokens_unit", test_utf8_tokens_unit);
-    run_test_case("test_utf8_tokens_scripts_unit", test_utf8_tokens_scripts_unit);
-    run_test_case("test_utf8_tokens_safety", test_utf8_tokens_safety);
-    run_test_case("test_utf8_tokens_all", test_utf8_tokens_all);
-    run_test_case("test_utf8_wordbreaks_unit", test_utf8_wordbreaks_unit);
-    run_test_case("test_utf8_wordbreaks_rules", test_utf8_wordbreaks_rules);
-    run_test_case("test_utf8_wordbreaks_safety", test_utf8_wordbreaks_safety);
-    run_test_case("test_utf8_wordbreaks_all", test_utf8_wordbreaks_all);
-    run_test_case("test_utf8_graphemes_unit", test_utf8_graphemes_unit);
-    run_test_case("test_utf8_graphemes_rules", test_utf8_graphemes_rules);
-    run_test_case("test_utf8_graphemes_safety", test_utf8_graphemes_safety);
-    run_test_case("test_utf8_graphemes_all", test_utf8_graphemes_all);
-    run_test_case("test_utf8_sentences_unit", test_utf8_sentences_unit);
-    run_test_case("test_utf8_sentences_rules", test_utf8_sentences_rules);
-    run_test_case("test_utf8_sentences_safety", test_utf8_sentences_safety);
-    run_test_case("test_utf8_sentences_all", test_utf8_sentences_all);
-    run_test_case("test_utf8_linebreaks_unit", test_utf8_linebreaks_unit);
-    run_test_case("test_utf8_linebreaks_rules", test_utf8_linebreaks_rules);
-    run_test_case("test_utf8_linebreaks_safety", test_utf8_linebreaks_safety);
-    run_test_case("test_utf8_linebreaks_all", test_utf8_linebreaks_all);
-    run_test_case("test_utf8_delimiters_unit", test_utf8_delimiters_unit);
-    run_test_case("test_utf8_delimiters_safety", test_utf8_delimiters_safety);
-    run_test_case("test_utf8_delimiters_all", test_utf8_delimiters_all);
+    run_test_case("utf8_runes_unit(sz_utf8_decode_best)", [] {
+        test_utf8_runes_unit();
+        test_utf8_runes_scripts_unit();
+    });
+    run_test_case("utf8_runes_safety(sz_utf8_decode_best)", test_utf8_runes_safety);
+    run_test_case("utf8_runes_all(sz_utf8_decode_best)", test_utf8_runes_all);
+    run_test_case("utf8_tokens_unit(sz_utf8_newlines_best)", [] {
+        test_utf8_tokens_unit();
+        test_utf8_tokens_scripts_unit();
+    });
+    run_test_case("utf8_tokens_safety(sz_utf8_newlines_best)", test_utf8_tokens_safety);
+    run_test_case("utf8_tokens_all(sz_utf8_newlines_best)", test_utf8_tokens_all);
+    run_test_case("utf8_wordbreaks_unit(sz_utf8_wordbreaks_best)", test_utf8_wordbreaks_unit);
+    run_test_case("utf8_wordbreaks_rules(sz_utf8_wordbreaks_best)", test_utf8_wordbreaks_rules);
+    run_test_case("utf8_wordbreaks_safety(sz_utf8_wordbreaks_best)", test_utf8_wordbreaks_safety);
+    run_test_case("utf8_wordbreaks_all(sz_utf8_wordbreaks_best)", test_utf8_wordbreaks_all);
+    run_test_case("utf8_graphemes_unit(sz_utf8_graphemes_best)", test_utf8_graphemes_unit);
+    run_test_case("utf8_graphemes_rules(sz_utf8_graphemes_best)", test_utf8_graphemes_rules);
+    run_test_case("utf8_graphemes_safety(sz_utf8_graphemes_best)", test_utf8_graphemes_safety);
+    run_test_case("utf8_graphemes_all(sz_utf8_graphemes_best)", test_utf8_graphemes_all);
+    run_test_case("utf8_sentences_unit(sz_utf8_sentences_best)", test_utf8_sentences_unit);
+    run_test_case("utf8_sentences_rules(sz_utf8_sentences_best)", test_utf8_sentences_rules);
+    run_test_case("utf8_sentences_safety(sz_utf8_sentences_best)", test_utf8_sentences_safety);
+    run_test_case("utf8_sentences_all(sz_utf8_sentences_best)", test_utf8_sentences_all);
+    run_test_case("utf8_linebreaks_unit(sz_utf8_linebreaks_best)", test_utf8_linebreaks_unit);
+    run_test_case("utf8_linebreaks_rules(sz_utf8_linebreaks_best)", test_utf8_linebreaks_rules);
+    run_test_case("utf8_linebreaks_safety(sz_utf8_linebreaks_best)", test_utf8_linebreaks_safety);
+    run_test_case("utf8_linebreaks_all(sz_utf8_linebreaks_best)", test_utf8_linebreaks_all);
+    run_test_case("utf8_delimiters_unit(sz_utf8_delimiters_best)", test_utf8_delimiters_unit);
+    run_test_case("utf8_delimiters_safety(sz_utf8_delimiters_best)", test_utf8_delimiters_safety);
+    run_test_case("utf8_delimiters_all(sz_utf8_delimiters_best)", test_utf8_delimiters_all);
 
-    run_test_case("test_utf8_normalize_unit", test_utf8_normalize_unit);
-    run_test_case("test_utf8_normalize_capacity", test_utf8_normalize_capacity);
-    run_test_case("test_utf8_normalize_safety", test_utf8_normalize_safety);
-    run_test_case("test_utf8_normalize_all", test_utf8_normalize_all);
-    run_test_case("test_utf8_uncased_unit", test_utf8_uncased_unit);
-    run_test_case("test_utf8_uncased_scripts_unit", test_utf8_uncased_scripts_unit);
-    run_test_case("test_utf8_uncased_regressions_unit", test_utf8_uncased_regressions_unit);
-    run_test_case("test_utf8_uncased_all", test_utf8_uncased_all);
-    run_test_case("test_utf8_uncased_safety", test_utf8_uncased_safety);
+    run_test_case("utf8_normalize_unit(sz_utf8_normalize_best)", test_utf8_normalize_unit);
+    run_test_case("utf8_normalize_safety(sz_utf8_normalize_best)", test_utf8_normalize_safety);
+    run_test_case("utf8_normalize_all(sz_utf8_normalize_best)", test_utf8_normalize_all);
+    run_test_case("utf8_uncased_unit(sz_utf8_uncased_search_best)", [] {
+        test_utf8_uncased_unit();
+        test_utf8_uncased_scripts_unit();
+        test_utf8_uncased_regressions_unit();
+    });
+    run_test_case("utf8_uncased_all(sz_utf8_uncased_search_best)", test_utf8_uncased_all);
+    run_test_case("utf8_uncased_safety(sz_utf8_uncased_search_best)", test_utf8_uncased_safety);
 #endif // STRINGZILLA_HEADER_ONLY
 
     test_cross_serial();

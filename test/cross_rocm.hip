@@ -16,7 +16,7 @@
 #include <semaphore> // `std::binary_semaphore`
 #include <thread>    // `std::this_thread::sleep_for`
 
-#include "cross_device.hpp" // `device_kernels`, `check_device_kernels_`
+#include "cross_device.hpp" // `device_kernels`, `check_device_regex_`
 #endif
 
 namespace ashvardanian::stringzilla::test {
@@ -234,7 +234,14 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_subdocuments_workspace_rocm,
     };
     capability_gate_t const rocm_gate(sz_cap_rocm_k, runtime.capabilities);
-    check_device_kernels_(rocm_gate, rocm);
+    check_device_levenshtein_(rocm_gate, rocm, "sz_levenshtein_distances_rocm");
+    check_device_ngrams_(rocm_gate, rocm, "sz_ngrams_overlaps_rocm");
+    check_device_substrings_(rocm_gate, rocm, "sz_substrings_search_rocm");
+    check_device_regex_(rocm_gate, rocm, "sz_regex_search_rocm");
+    check_device_subdocuments_(rocm_gate, rocm, "sz_subdocuments_search_rocm");
+    check_device_utf8_uncased_(rocm_gate, rocm, "sz_utf8_uncased_fold_rocm");
+    check_device_utf8_normalize_(rocm_gate, rocm, "sz_utf8_normalize_rocm");
+    check_device_sha256_multistate_(rocm_gate, rocm, "sz_sha256_multistate_update_rocm");
     strings_backend_t const strings_rocm {"rocm",
                                           sz_strings_to_tape_rocm,
                                           sz_strings_to_rows_rocm,
@@ -242,7 +249,7 @@ void test_cross_rocm(std::size_t ordinal) {
                                           sz_strings_unescape_rocm,
                                           sz_strings_lookup_rocm,
                                           sz_strings_normalize_rocm};
-    check_device_strings_<sz_cap_rocm_k>(rocm_gate, runtime, strings_rocm);
+    check_device_strings_<sz_cap_rocm_k>(rocm_gate, runtime, strings_rocm, "sz_strings_to_tape_rocm");
 #endif
 #if STRINGZILLA_TARGET_CDNA3
     device_kernels const cdna3 {
@@ -281,8 +288,8 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_subdocuments_workspace_rocm,
     };
     capability_gate_t const cdna3_gate(sz_cap_cdna3_k, runtime.capabilities);
-    check_device_levenshtein_(cdna3_gate, cdna3);
-    check_device_ngrams_(cdna3_gate, cdna3);
+    check_device_levenshtein_(cdna3_gate, cdna3, "sz_levenshtein_distances_cdna3");
+    check_device_ngrams_(cdna3_gate, cdna3, "sz_ngrams_overlaps_cdna3");
 #endif
 #if STRINGZILLA_TARGET_CDNA4
     device_kernels const cdna4 {
@@ -321,8 +328,8 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_subdocuments_workspace_rocm,
     };
     capability_gate_t const cdna4_gate(sz_cap_cdna4_k, runtime.capabilities);
-    check_device_levenshtein_(cdna4_gate, cdna4);
-    check_device_ngrams_(cdna4_gate, cdna4);
+    check_device_levenshtein_(cdna4_gate, cdna4, "sz_levenshtein_distances_cdna4");
+    check_device_ngrams_(cdna4_gate, cdna4, "sz_ngrams_overlaps_cdna4");
 #endif
 #if STRINGZILLA_TARGET_CDNA5
     device_kernels const cdna5 {
@@ -361,10 +368,10 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_subdocuments_workspace_rocm,
     };
     capability_gate_t const cdna5_gate(sz_cap_cdna5_k, runtime.capabilities);
-    check_device_levenshtein_(cdna5_gate, cdna5);
-    check_device_ngrams_(cdna5_gate, cdna5);
+    check_device_levenshtein_(cdna5_gate, cdna5, "sz_levenshtein_distances_cdna5");
+    check_device_ngrams_(cdna5_gate, cdna5, "sz_ngrams_overlaps_cdna5");
 #endif
-    test_cross_dispatch_device(runtime);
+    test_cross_dispatch_device(runtime, "rocm");
 #else
     sz_unused_(ordinal);
 #endif

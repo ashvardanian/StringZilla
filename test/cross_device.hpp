@@ -45,7 +45,7 @@ template <typename fold_type_, typename norm_type_, typename sha256_update_type_
           typename regex_init_type_, typename subdocuments_init_type_>
 struct device_kernels {
 
-    /** The spelling @ref fail_backend_ and the test names carry. */
+    /** The spelling @ref fail_backend_ carries. */
     char const *name;
     device_backend_t const &runtime;
 
@@ -1051,12 +1051,13 @@ inline void check_levenshtein_device_threads_(auto const &backend) {
     join_(backend.runtime, queue);
     auto const round = [&](sz_stream_t stream, sz_strings_view_t const &inputs, sz_size_t *output,
                            std::vector<sz_size_t> const &reference, levenshtein_device_workspace_t const &own) {
-        expect_equal(sz_levenshtein_distances(&engine, &inputs, nullptr, nullptr, STRINGZILLA_SIZE_MAX, output,
-                                              corpus.count() * sizeof(sz_size_t), own.block.get(), own.bytes, stream),
-                     sz_success_k);
+        expect_equal(
+            backend.levenshtein_distances(&engine, &inputs, nullptr, nullptr, STRINGZILLA_SIZE_MAX, output,
+                                          corpus.count() * sizeof(sz_size_t), own.block.get(), own.bytes, stream),
+            sz_success_k);
         join_(backend.runtime, stream);
         if (!std::equal(reference.begin(), reference.end(), output))
-            fail_backend_("dispatched", "concurrent scoring of one engine differs from serial");
+            fail_backend_(backend.name, "concurrent scoring of one engine differs from serial");
     };
     std::thread other(
         [&] { round(second.handle, reversed, other_distances.data(), reversed_expected, other_workspace); });
@@ -1080,15 +1081,15 @@ inline void check_levenshtein_device_deferred_free_(auto const &backend) {
     sz_strings_view_t const freed = corpus.pinned.view().raw;
     levenshtein_device_workspace_t const workspace(backend.runtime, backend.levenshtein_workspace, engine,
                                                    corpus.count());
-    expect_equal(
-        sz_levenshtein_distances(&engine, &freed, nullptr, nullptr, STRINGZILLA_SIZE_MAX, corpus.distances.data(),
-                                 corpus.count() * sizeof(sz_size_t), workspace.block.get(), workspace.bytes, queue),
-        sz_success_k);
+    expect_equal(backend.levenshtein_distances(&engine, &freed, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
+                                               corpus.distances.data(), corpus.count() * sizeof(sz_size_t),
+                                               workspace.block.get(), workspace.bytes, queue),
+                 sz_success_k);
     corpus.pinned = pinned_strings_t {};
     expect_equal(sz_stream_synchronize_best(backend.runtime.capabilities, queue), sz_success_k);
     for (std::size_t index = 0; index != expected.size(); ++index)
         if (corpus.distances[index] != expected[index])
-            fail_backend_("dispatched", "a round whose tape was freed under it differs from serial");
+            fail_backend_(backend.name, "a round whose tape was freed under it differs from serial");
     sz_levenshtein_engine_free(&engine, queue);
 }
 
@@ -1418,11 +1419,11 @@ inline void check_ngrams_overlaps_device_streams_(split_mix_generator_t &generat
     expect_true(needed.device.fastest_bytes == 0 && needed.device.smallest_bytes == 0 &&
                 needed.device.bytes_per_slot == 0);
     sz_size_t const workspace_bytes = needed.device.smallest_bytes;
-    expect_equal(sz_ngrams_overlaps(&engine, &candidates, 1.0f, corpus.shares.data(), corpus.query_stride(),
-                                    corpus.candidate_stride(), nullptr, workspace_bytes, first_stream.handle),
+    expect_equal(backend.ngrams_overlaps(&engine, &candidates, 1.0f, corpus.shares.data(), corpus.query_stride(),
+                                         corpus.candidate_stride(), nullptr, workspace_bytes, first_stream.handle),
                  sz_success_k);
-    expect_equal(sz_ngrams_overlaps(&engine, &candidates, 1.0f, second.data(), corpus.query_stride(),
-                                    corpus.candidate_stride(), nullptr, workspace_bytes, second_stream.handle),
+    expect_equal(backend.ngrams_overlaps(&engine, &candidates, 1.0f, second.data(), corpus.query_stride(),
+                                         corpus.candidate_stride(), nullptr, workspace_bytes, second_stream.handle),
                  sz_success_k);
     join_(backend.runtime, first_stream.handle);
     join_(backend.runtime, second_stream.handle);
@@ -1435,16 +1436,16 @@ inline void check_ngrams_overlaps_device_streams_(split_mix_generator_t &generat
     pinned_vector<sz_f32_t> replayed = filled_vector(corpus.shares.size(), -1.0f,
                                                      pinned_allocator_<sz_f32_t>(backend.runtime));
     check_graph_replay_(backend.runtime, [&](sz_stream_t adopted) {
-        return sz_ngrams_overlaps(&engine, &candidates, 1.0f, replayed.data(), corpus.query_stride(),
-                                  corpus.candidate_stride(), nullptr, workspace_bytes, adopted);
+        return backend.ngrams_overlaps(&engine, &candidates, 1.0f, replayed.data(), corpus.query_stride(),
+                                       corpus.candidate_stride(), nullptr, workspace_bytes, adopted);
     });
     if (!std::equal(replayed.begin(), replayed.end(), expected.begin(), same_share))
-        fail_backend_("dispatched", "a replayed overlaps graph disagreed with serial");
+        fail_backend_(backend.name, "a replayed overlaps graph disagreed with serial");
 #endif
     sz_ngrams_engine_free(&engine, backend.runtime.stream);
     if (!std::equal(corpus.shares.begin(), corpus.shares.end(), expected.begin(), same_share) ||
         !std::equal(second.begin(), second.end(), expected.begin(), same_share))
-        fail_backend_("dispatched", "two streams scoring one engine disagreed with serial");
+        fail_backend_(backend.name, "two streams scoring one engine disagreed with serial");
 }
 
 #pragma endregion Ngrams Overlaps Checks
@@ -4680,177 +4681,133 @@ inline void check_strings_device_queued_(device_backend_t const &runtime, string
 
 /** Registers the Levenshtein checks of one vendor's kernels, of one tier's, or of the dispatch
  *  points, behind @p gate . */
-inline void check_device_levenshtein_(capability_gate_t const &gate, auto const &backend) {
-    run_test_case(fmt::format("check_levenshtein_device_equivalence_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] {
-                      check_levenshtein_device_equivalence_(backend, levenshtein_device_alphabet_t::bytes_k,
-                                                            sz_levenshtein_bytes_k);
-                      check_levenshtein_device_equivalence_(backend, levenshtein_device_alphabet_t::runes_k,
-                                                            sz_levenshtein_runes_k);
-                      check_levenshtein_device_equivalence_(backend, levenshtein_device_alphabet_t::bytes_k,
-                                                            sz_levenshtein_runes_k);
-                  }));
-    run_test_case(fmt::format("check_levenshtein_device_short_queries_({})", backend.name), gate,
+inline void check_device_levenshtein_(capability_gate_t const &gate, auto const &backend, std::string_view kernel) {
+    auto constexpr bytes_k = levenshtein_device_alphabet_t::bytes_k, runes_k = levenshtein_device_alphabet_t::runes_k;
+    run_test_case(fmt::format("levenshtein_equivalence({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
+                      check_levenshtein_device_equivalence_(backend, bytes_k, sz_levenshtein_bytes_k);
+                      check_levenshtein_device_equivalence_(backend, runes_k, sz_levenshtein_runes_k);
+                      check_levenshtein_device_equivalence_(backend, bytes_k, sz_levenshtein_runes_k);
                       check_levenshtein_device_short_queries_(generator, backend);
+                      check_levenshtein_device_mixed_(backend);
+                      check_levenshtein_device_skewed_(generator, backend, bytes_k);
+                      check_levenshtein_device_skewed_(generator, backend, runes_k);
+                      check_levenshtein_device_layouts_(backend);
+                      check_levenshtein_device_threads_(backend);
                   }));
-    run_test_case(fmt::format("check_levenshtein_device_mixed_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_levenshtein_device_mixed_(backend); }));
-    run_test_case(fmt::format("check_levenshtein_device_skewed_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
-                      check_levenshtein_device_skewed_(generator, backend, levenshtein_device_alphabet_t::bytes_k);
-                      check_levenshtein_device_skewed_(generator, backend, levenshtein_device_alphabet_t::runes_k);
-                  }));
-    run_test_case(fmt::format("check_levenshtein_device_layouts_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_levenshtein_device_layouts_(backend); }));
-#if STRINGZILLA_ARCH_CUDA_
-    run_test_case(fmt::format("check_levenshtein_device_warmed_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_levenshtein_device_warmed_(backend); }));
-#endif
-#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
-    run_test_case(fmt::format("check_levenshtein_device_replay_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_levenshtein_device_replay_(backend); }));
-#endif
-    run_test_case(fmt::format("check_levenshtein_device_memory_safety_({})", backend.name), gate,
+    run_test_case(fmt::format("levenshtein_safety({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_levenshtein_device_memory_safety_(generator, backend);
+                      check_levenshtein_device_deferred_free_(backend);
+#if STRINGZILLA_ARCH_CUDA_
+                      check_levenshtein_device_warmed_(backend);
+#endif
+#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+                      check_levenshtein_device_replay_(backend);
+#endif
                   }));
 }
 
 /** Registers the N-grams checks of one vendor's kernels, of one tier's, or of the dispatch
  *  points, behind @p gate . */
-inline void check_device_ngrams_(capability_gate_t const &gate, auto const &backend) {
-    run_test_case(fmt::format("check_ngrams_overlaps_device_equivalence_({})", backend.name), gate,
+inline void check_device_ngrams_(capability_gate_t const &gate, auto const &backend, std::string_view kernel) {
+    run_test_case(fmt::format("ngrams_equivalence({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_ngrams_overlaps_device_equivalence_(generator, backend);
-                  }));
-    run_test_case(fmt::format("check_ngrams_overlaps_device_skewed_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_ngrams_overlaps_device_skewed_(generator, backend);
+                      check_ngrams_overlaps_device_streams_(generator, backend);
+                      check_ngrams_sketches_device_equivalence_(generator, backend);
                   }));
-    run_test_case(fmt::format("check_ngrams_overlaps_device_memory_safety_({})", backend.name), gate,
+    run_test_case(fmt::format("ngrams_safety({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_ngrams_overlaps_device_memory_safety_(generator, backend);
                       check_ngrams_overlaps_device_width_safety_(generator, backend);
                       check_ngrams_overlaps_device_past_query_(generator, backend);
-                  }));
-    run_test_case(fmt::format("check_ngrams_sketches_device_equivalence_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
-                      check_ngrams_sketches_device_equivalence_(generator, backend);
-                  }));
-    run_test_case(fmt::format("check_ngrams_sketches_device_memory_safety_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_ngrams_sketches_device_memory_safety_(generator, backend);
                   }));
 }
 
 /** Registers the substrings checks of one vendor's kernels, of one tier's, or of the dispatch
  *  points, behind @p gate . */
-inline void check_device_substrings_(capability_gate_t const &gate, auto const &backend) {
-    run_test_case(fmt::format("check_substrings_device_unit_({})", backend.name), gate,
+inline void check_device_substrings_(capability_gate_t const &gate, auto const &backend, std::string_view kernel) {
+    run_test_case(fmt::format("substrings_unit({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&] { check_substrings_device_unit_(backend); }));
-    run_test_case(fmt::format("check_substrings_device_equivalence_({})", backend.name), gate,
+    run_test_case(fmt::format("substrings_equivalence({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_substrings_device_equivalence_(generator, backend);
+                      check_substrings_device_streams_(backend);
                   }));
-    run_test_case(fmt::format("check_substrings_device_safety_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_substrings_device_safety_(backend); }));
-    run_test_case(fmt::format("check_substrings_device_truncated_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_substrings_device_truncated_(backend); }));
-    run_test_case(fmt::format("check_substrings_device_streams_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_substrings_device_streams_(backend); }));
+    run_test_case(fmt::format("substrings_safety({})", kernel), gate, with_rewound_arena_(backend.runtime, [&] {
+                      check_substrings_device_safety_(backend);
+                      check_substrings_device_truncated_(backend);
 #if STRINGZILLA_ARCH_CUDA_
-    run_test_case(fmt::format("check_substrings_device_warmed_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_substrings_device_warmed_(backend); }));
+                      check_substrings_device_warmed_(backend);
 #endif
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
-    run_test_case(fmt::format("check_substrings_device_replay_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_substrings_device_replay_(backend); }));
+                      check_substrings_device_replay_(backend);
 #endif
+                  }));
 }
 
 /** Registers the regex checks of one vendor's kernels, or of the dispatch points, behind
  *  @p gate. */
-inline void check_device_regex_(capability_gate_t const &gate, auto const &backend) {
-    run_test_case(fmt::format("check_regex_device_unit_({})", backend.name), gate,
+inline void check_device_regex_(capability_gate_t const &gate, auto const &backend, std::string_view kernel) {
+    run_test_case(fmt::format("regex_unit({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&] { check_regex_device_unit_(backend); }));
-    run_test_case(fmt::format("check_regex_device_equivalence_({})", backend.name), gate,
+    run_test_case(fmt::format("regex_equivalence({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_regex_device_equivalence_(generator, backend);
-                  }));
-    run_test_case(fmt::format("check_regex_device_unbalanced_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_regex_device_unbalanced_(generator, backend);
-                  }));
-    run_test_case(fmt::format("check_regex_device_segments_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_regex_device_segments_(generator, backend);
-                  }));
-    run_test_case(fmt::format("check_regex_device_pike_batch_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_regex_device_pike_batch_(generator, backend);
-                  }));
-    run_test_case(fmt::format("check_regex_device_retries_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_regex_device_retries_(generator, backend);
+                      check_regex_device_spans_(backend);
+                      check_regex_device_uncased_spans_(backend);
+                      check_regex_device_pike_ends_(backend);
+                      check_regex_device_threads_(backend);
                   }));
-    run_test_case(fmt::format("check_regex_device_spans_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_regex_device_spans_(backend); }));
-    run_test_case(fmt::format("check_regex_device_uncased_spans_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_regex_device_uncased_spans_(backend); }));
-    run_test_case(fmt::format("check_regex_device_pike_ends_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_regex_device_pike_ends_(backend); }));
-    run_test_case(fmt::format("check_regex_device_safety_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_regex_device_safety_(backend); }));
-    run_test_case(fmt::format("check_regex_device_threads_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_regex_device_threads_(backend); }));
+    run_test_case(fmt::format("regex_safety({})", kernel), gate, with_rewound_arena_(backend.runtime, [&] {
+                      check_regex_device_safety_(backend);
 #if STRINGZILLA_ARCH_CUDA_
-    run_test_case(fmt::format("check_regex_device_warmed_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_regex_device_warmed_(backend); }));
+                      check_regex_device_warmed_(backend);
 #endif
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
-    run_test_case(fmt::format("check_regex_device_replay_({})", backend.name), gate,
-                  with_rewound_arena_(backend.runtime, [&] { check_regex_device_replay_(backend); }));
+                      check_regex_device_replay_(backend);
 #endif
+                  }));
 }
 
 /** Registers the subdocuments checks of a vendor's kernels, or of dispatch points, behind
  *  @p gate. */
-inline void check_device_subdocuments_(capability_gate_t const &gate, auto const &backend) {
-    run_test_case(fmt::format("check_subdocuments_device_unit_({})", backend.name), gate,
+inline void check_device_subdocuments_(capability_gate_t const &gate, auto const &backend, std::string_view kernel) {
+    run_test_case(fmt::format("subdocuments_unit({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&] { check_subdocuments_device_unit_(backend); }));
-    run_test_case(fmt::format("check_subdocuments_device_equivalence_({})", backend.name), gate,
+    run_test_case(fmt::format("subdocuments_equivalence({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_subdocuments_device_equivalence_(generator, backend);
                   }));
-    run_test_case(fmt::format("check_subdocuments_device_safety_({})", backend.name), gate,
+    run_test_case(fmt::format("subdocuments_safety({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&] { check_subdocuments_device_safety_(backend); }));
 }
 
 /** Registers the strings checks of one vendor's kernels behind @p gate , which no tier narrows. */
 template <sz_capability_t vendor_>
 void check_device_strings_(capability_gate_t const &gate, device_backend_t const &runtime,
-                           strings_backend_t const &kernels) {
-    run_test_case(fmt::format("check_strings_device_span_allocate_({})", kernels.name), gate,
-                  with_rewound_arena_(runtime, [&] { check_strings_device_span_allocate_(runtime); }));
-    run_test_case(fmt::format("check_strings_device_equivalence_({})", kernels.name), gate,
+                           strings_backend_t const &kernels, std::string_view kernel) {
+    run_test_case(fmt::format("strings_equivalence({})", kernel), gate,
                   with_rewound_arena_(runtime, [&](split_mix_generator_t &generator) {
                       check_strings_device_equivalence_(generator, runtime, kernels);
+                      check_strings_device_long_(runtime, kernels);
+                      check_strings_device_queued_(runtime, kernels);
+                      check_strings_device_owning_<vendor_>(runtime, kernels);
                   }));
-    run_test_case(fmt::format("check_strings_device_safety_({})", kernels.name), gate,
-                  with_rewound_arena_(runtime, [&] { check_strings_device_safety_(runtime, kernels); }));
-    run_test_case(fmt::format("check_strings_device_overlaps_({})", kernels.name), gate,
-                  with_rewound_arena_(runtime, [&] { check_strings_device_overlaps_(runtime, kernels); }));
-    run_test_case(fmt::format("check_strings_device_empties_({})", kernels.name), gate,
-                  with_rewound_arena_(runtime, [&] { check_strings_device_empties_(runtime, kernels); }));
-    run_test_case(fmt::format("check_strings_device_long_({})", kernels.name), gate,
-                  with_rewound_arena_(runtime, [&] { check_strings_device_long_(runtime, kernels); }));
-    run_test_case(fmt::format("check_strings_device_queued_({})", kernels.name), gate,
-                  with_rewound_arena_(runtime, [&] { check_strings_device_queued_(runtime, kernels); }));
-    run_test_case(fmt::format("check_strings_device_owning_({})", kernels.name), gate,
-                  with_rewound_arena_(runtime, [&] { check_strings_device_owning_<vendor_>(runtime, kernels); }));
-    run_test_case(fmt::format("check_strings_device_workspaces_({})", kernels.name), gate,
-                  with_rewound_arena_(runtime, [&] { check_strings_device_workspaces_(runtime, kernels); }));
+    run_test_case(fmt::format("strings_safety({})", kernel), gate, with_rewound_arena_(runtime, [&] {
+                      check_strings_device_safety_(runtime, kernels);
+                      check_strings_device_overlaps_(runtime, kernels);
+                      check_strings_device_empties_(runtime, kernels);
+                      check_strings_device_workspaces_(runtime, kernels);
+                      check_strings_device_span_allocate_(runtime);
+                  }));
 }
 
 /** Multi-state SHA-256 on the device against serial, with half the lanes carrying a buffered prefix
@@ -4917,40 +4874,47 @@ inline void check_sha256_multistate_device_safety_(auto const &backend) {
                  sz_device_memory_mismatch_k);
 }
 
-/** Registers every check of one vendor's kernels, or of the dispatch points, behind @p gate . */
-inline void check_device_kernels_(capability_gate_t const &gate, auto const &backend) {
-    check_device_levenshtein_(gate, backend);
-    check_device_ngrams_(gate, backend);
-    check_device_substrings_(gate, backend);
-    check_device_regex_(gate, backend);
-    check_device_subdocuments_(gate, backend);
-    run_test_case(fmt::format("check_utf8_uncased_device_equivalence_({})", backend.name), gate,
+/** Registers the uncased folding checks of one vendor's kernels, or of the dispatch points, behind
+ *  @p gate . */
+inline void check_device_utf8_uncased_(capability_gate_t const &gate, auto const &backend, std::string_view kernel) {
+    run_test_case(fmt::format("utf8_uncased_equivalence({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_utf8_uncased_device_equivalence_(generator, backend);
                   }));
-    run_test_case(fmt::format("check_utf8_uncased_device_safety_({})", backend.name), gate,
+    run_test_case(fmt::format("utf8_uncased_safety({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_utf8_uncased_device_safety_(generator, backend);
                   }));
-    run_test_case(fmt::format("check_utf8_normalize_device_equivalence_({})", backend.name), gate,
+}
+
+/** Registers the normalization checks of one vendor's kernels, or of the dispatch points, behind
+ *  @p gate. */
+inline void check_device_utf8_normalize_(capability_gate_t const &gate, auto const &backend, std::string_view kernel) {
+    run_test_case(fmt::format("utf8_normalize_equivalence({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_utf8_normalize_device_equivalence_(generator, backend);
                   }));
-    run_test_case(fmt::format("check_utf8_normalize_device_safety_({})", backend.name), gate,
+    run_test_case(fmt::format("utf8_normalize_safety({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_utf8_normalize_device_safety_(generator, backend);
                   }));
-    run_test_case(fmt::format("check_sha256_multistate_device_equivalence_({})", backend.name), gate,
+}
+
+/** Registers the multi-state SHA-256 checks of one vendor's kernels, or of the dispatch points,
+ *  behind @p gate . */
+inline void check_device_sha256_multistate_(capability_gate_t const &gate, auto const &backend,
+                                            std::string_view kernel) {
+    run_test_case(fmt::format("sha256_multistate_equivalence({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_sha256_multistate_device_equivalence_(generator, backend);
                   }));
-    run_test_case(fmt::format("check_sha256_multistate_device_safety_({})", backend.name), gate,
+    run_test_case(fmt::format("sha256_multistate_safety({})", kernel), gate,
                   with_rewound_arena_(backend.runtime, [&] { check_sha256_multistate_device_safety_(backend); }));
 }
 
 /** The dispatching entry points, over the capabilities of the device the checks launch on, and the
  *  refusals and asynchrony only a dispatch point's engine init promises. */
-inline void test_cross_dispatch_device(device_backend_t const &runtime) {
+inline void test_cross_dispatch_device(device_backend_t const &runtime, std::string_view vendor) {
     sz_capability_t const capabilities = runtime.capabilities;
     // Only a group that has the kernel gets a dispatch point.
     auto const offered = [capabilities](sz_kernel_kind_t kind) {
@@ -4992,15 +4956,14 @@ inline void test_cross_dispatch_device(device_backend_t const &runtime) {
                                      gpu_best<sz_subdocuments_engine_init>(capabilities),
                                      sz_subdocuments_workspace};
     capability_gate_t const gate(runtime.capabilities, runtime.capabilities);
-    check_device_kernels_(gate, dispatched);
-    run_test_case("check_levenshtein_device_threads_(dispatched)", gate,
-                  with_rewound_arena_(runtime, [&] { check_levenshtein_device_threads_(dispatched); }));
-    run_test_case("check_levenshtein_device_deferred_free_(dispatched)", gate,
-                  with_rewound_arena_(runtime, [&] { check_levenshtein_device_deferred_free_(dispatched); }));
-    run_test_case("check_ngrams_overlaps_device_streams_(dispatched)", gate,
-                  with_rewound_arena_(runtime, [&](split_mix_generator_t &generator) {
-                      check_ngrams_overlaps_device_streams_(generator, dispatched);
-                  }));
+    check_device_levenshtein_(gate, dispatched, fmt::format("sz_levenshtein_distances, {}", vendor));
+    check_device_ngrams_(gate, dispatched, fmt::format("sz_ngrams_overlaps, {}", vendor));
+    check_device_substrings_(gate, dispatched, fmt::format("sz_substrings_search, {}", vendor));
+    check_device_regex_(gate, dispatched, fmt::format("sz_regex_search, {}", vendor));
+    check_device_subdocuments_(gate, dispatched, fmt::format("sz_subdocuments_search, {}", vendor));
+    check_device_utf8_uncased_(gate, dispatched, fmt::format("sz_utf8_uncased_fold_best, {}", vendor));
+    check_device_utf8_normalize_(gate, dispatched, fmt::format("sz_utf8_normalize_best, {}", vendor));
+    check_device_sha256_multistate_(gate, dispatched, fmt::format("sz_sha256_multistate_update_best, {}", vendor));
 }
 
 #pragma endregion Drivers

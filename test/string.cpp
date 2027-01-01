@@ -273,7 +273,7 @@ void test_strings_view_unit() {
 
 /** A null allocator gives heap blocks and an explicit one receives both; a refused payload returns
  *  the offsets and leaves the span empty, and offsets no size can hold are refused unasked. */
-void test_strings_span_allocate() {
+static void check_strings_span_allocate_() {
     struct granting_t {
         std::size_t grants, calls = 0, live = 0;
         sz_allocator_t allocator {};
@@ -2499,7 +2499,10 @@ void test_string_updates_equivalence(std::size_t repetitions) {
 
 /** Drives the strings safety checks through the dispatch points; the cross files do the same per
  *  capability. */
-void test_strings_safety() { check_strings_safety_(strings_dispatched); }
+void test_strings_safety() {
+    check_strings_span_allocate_();
+    check_strings_safety_(strings_dispatched);
+}
 
 /** Drives the strings differential tests of the dispatch points against serial. */
 void test_strings_all() {

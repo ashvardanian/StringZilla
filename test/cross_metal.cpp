@@ -9,7 +9,7 @@
 #include "harness.hpp" // `expect_equal`, `device_selection_t`
 
 #if STRINGZILLA_ARCH_METAL_
-#include "cross_device.hpp" // `check_device_kernels_`, `device_kernels`
+#include "cross_device.hpp" // `check_device_regex_`, `device_kernels`
 #endif
 
 namespace ashvardanian::stringzilla::test {
@@ -36,7 +36,7 @@ void test_cross_metal(std::size_t ordinal) {
     runtime.stream = stream.handle;
     if (!expect_equal(sz_capabilities_detected_metal(ordinal, &runtime.capabilities), sz_success_k)) return;
     if (!(runtime.capabilities & sz_cap_metal_k)) {
-        run_test_case("test_cross_metal", [] { return case_result_t::skipped("the device is below Apple7"); });
+        run_test_case("cross_metal", [] { return case_result_t::skipped("the device is below Apple7"); });
         return;
     }
     if (!expect_equal(sz_allocator_init_pinned_metal(&runtime.pinned), sz_success_k)) return;
@@ -144,7 +144,7 @@ void test_cross_metal(std::size_t ordinal) {
         sz_subdocuments_engine_init_metal,
         sz_subdocuments_workspace_metal,
     };
-    run_test_case("check_ngrams_sketches_device_grid_(metal)", metal_gate,
+    run_test_case("ngrams_equivalence(sz_ngrams_sketches_metal)", metal_gate,
                   with_rewound_arena_(runtime, [&](split_mix_generator_t &generator) {
                       sz_metal_call_t const call {sz_stream_record_metal_(runtime.stream), nullptr, nullptr};
                       // Using over half the memory leaves room for one SIMD group.
@@ -158,7 +158,14 @@ void test_cross_metal(std::size_t ordinal) {
                       ngrams_sketches_corpus_t corpus(runtime, generator, lengths, slots);
                       check_ngrams_sketches_device_round_(metal, corpus, widths);
                   }));
-    check_device_kernels_(metal_gate, metal);
+    check_device_levenshtein_(metal_gate, metal, "sz_levenshtein_distances_metal");
+    check_device_ngrams_(metal_gate, metal, "sz_ngrams_overlaps_metal");
+    check_device_substrings_(metal_gate, metal, "sz_substrings_search_metal");
+    check_device_regex_(metal_gate, metal, "sz_regex_search_metal");
+    check_device_subdocuments_(metal_gate, metal, "sz_subdocuments_search_metal");
+    check_device_utf8_uncased_(metal_gate, metal, "sz_utf8_uncased_fold_metal");
+    check_device_utf8_normalize_(metal_gate, metal, "sz_utf8_normalize_metal");
+    check_device_sha256_multistate_(metal_gate, metal, "sz_sha256_multistate_update_metal");
     strings_backend_t const strings_metal {"metal",
                                            sz_strings_to_tape_metal,
                                            sz_strings_to_rows_metal,
@@ -166,9 +173,9 @@ void test_cross_metal(std::size_t ordinal) {
                                            sz_strings_unescape_metal,
                                            sz_strings_lookup_metal,
                                            sz_strings_normalize_metal};
-    check_device_strings_<sz_cap_metal_k>(metal_gate, runtime, strings_metal);
+    check_device_strings_<sz_cap_metal_k>(metal_gate, runtime, strings_metal, "sz_strings_to_tape_metal");
 #endif
-    test_cross_dispatch_device(runtime);
+    test_cross_dispatch_device(runtime, "metal");
 #else
     sz_unused_(ordinal);
 #endif

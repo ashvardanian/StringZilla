@@ -776,8 +776,8 @@ StringZilla 6.0.0
 - Compiled for: serial,neon,neonaes,neonsha,sve,sve2,sve2aes
 - This machine: serial,neon,neonaes,neonsha,sve,sve2,sve2aes
 - Seed: 42, scale: 1, filter: none
-- test_hash_unit ... ok (0.01 s)
-- check_find_unit_(find_haswell) ... skipped: needs sz_cap_haswell_k
+- hash_unit(sz_hash_best) ... ok (0.01 s)
+- find_unit(sz_find_haswell) ... skipped: needs sz_cap_haswell_k
 412 passed, 0 failed, 37 skipped, seed 42
 ```
 
@@ -787,15 +787,15 @@ A case with a failed check prints its verdict and a `rerun:` line on stderr, nam
 ```text
   check failed at /path/to/StringZilla/test/utf8_runes.cpp:54
     expected 6, got 5
-- test_utf8_runes_unit ... FAILED: 1 failed check(s)
-  rerun: build_debug/stringzilla_test --seed 42 --filter '^test_utf8_runes_unit$'
+- utf8_runes_unit(sz_utf8_decode_best) ... FAILED: 1 failed check(s)
+  rerun: build_debug/stringzilla_test --seed 42 --filter '^utf8_runes_unit\(sz_utf8_decode_best\)$'
 ```
 
 The run exits with 1 when a case failed, a check failed outside any case, or the filter selected nothing, and with 3 when `STRINGZILLA_NO_SKIPS=1` refused a skip.
 `STRINGZILLA_TRAP_ON_FAILURE=1` raises `SIGTRAP` at the first failed check instead, which stops a debugger there, or dumps a core without one:
 
 ```bash
-STRINGZILLA_TRAP_ON_FAILURE=1 STRINGZILLA_FILTER='^test_utf8_runes_unit$' gdb -ex run --args build_debug/stringzilla_test
+STRINGZILLA_TRAP_ON_FAILURE=1 STRINGZILLA_FILTER='^utf8_runes_unit\(sz_utf8_decode_best\)$' gdb -ex run --args build_debug/stringzilla_test
 ```
 
 A library assertion or a crash stops the run with `*** SIGSEGV in case '<label>' - backtrace follows ***` and a backtrace where the C library has one.
@@ -809,7 +809,7 @@ sudo apt install qemu-user gcc-x86-64-linux-gnu gcc-riscv64-linux-gnu gcc-loonga
 
 # Sweep SVE vector lengths on the native Arm binary (sve-max-vq is VL/128)
 for vq in 1 2 4; do
-  STRINGZILLA_FILTER='^test_utf8_' STRINGZILLA_SCALE=0.1 qemu-aarch64 -cpu max,sve-max-vq=$vq build_release/stringzilla_test
+  STRINGZILLA_FILTER='^utf8_' STRINGZILLA_SCALE=0.1 qemu-aarch64 -cpu max,sve-max-vq=$vq build_release/stringzilla_test
 done
 
 # NEON-only dispatch (otherwise SVE2 always wins and NEON is never exercised)
@@ -876,7 +876,7 @@ Sizing is relative rather than absolute: each family gets a comparable share of 
 
 ```bash
 STRINGZILLA_SEED=random build_debug/stringzilla_test                                     # A fresh seed, which the run prints
-STRINGZILLA_FILTER='^test_utf8_' STRINGZILLA_SCALE=0.1 build_debug/stringzilla_test      # Fast inner loop over the UTF-8 cases
+STRINGZILLA_FILTER='^utf8_' STRINGZILLA_SCALE=0.1 build_debug/stringzilla_test      # Fast inner loop over the UTF-8 cases
 STRINGZILLA_SEED=12345 STRINGZILLA_SCALE=10 build_debug/stringzilla_test                 # A nightly stress run
 STRINGZILLA_FILTER=utf8 uv run --no-project python -X faulthandler -m pytest -x          # A filter over pytest node ids
 ```
@@ -885,7 +885,7 @@ STRINGZILLA_FILTER=utf8 uv run --no-project python -X faulthandler -m pytest -x 
 
 A C++ case is a `void` function, or one returning `case_result_t` when it may skip, that `main` runs as `run_test_case("<label>", function, arguments...)`.
 It takes no settings or context, as the run is `test_run`, and it skips only by returning `case_result_t::skipped(reason)`, with a reason like `needs sz_cap_haswell_k` or `no CUDA device`.
-A label names the code under test: the function's own name, as `test_hash_unit`, or a call with the runtime choice's exact constants, as `check_find_unit_(find_haswell)`, so `STRINGZILLA_FILTER='^test_utf8_'` runs one family and `STRINGZILLA_FILTER='_neon\)$'` one capability.
+A label names the family, the tier and the public kernel, as `find_unit(sz_find_haswell)`, `hash_unit(sz_hash_best)` or `regex_unit(sz_regex_search_cuda)`, and each family has one case per tier and kernel, so `STRINGZILLA_FILTER='^utf8_'` runs one family and `STRINGZILLA_FILTER='_neon\)$'` one capability.
 
 It checks with functions from `test/harness.hpp`, each of which counts a failed check at the caller's line, lets the case go on, and returns whether it held:
 

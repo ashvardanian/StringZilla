@@ -56,8 +56,8 @@ static void test_unsupported_name() { expect_true(std::strstr(sz_status_name(sz_
 
 int main(int argc, char **argv) {
     start_test_run(argc, argv);
-    run_test_case("test_find_byte_selection", test_find_byte_selection);
-    run_test_case("test_levenshtein_selection", test_levenshtein_selection);
-    run_test_case("test_unsupported_name", test_unsupported_name);
+    run_test_case("find_byte_selection", test_find_byte_selection);
+    run_test_case("levenshtein_selection", test_levenshtein_selection);
+    run_test_case("unsupported_name", test_unsupported_name);
     return finish_test_run();
 }

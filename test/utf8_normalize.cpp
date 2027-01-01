@@ -70,7 +70,7 @@ void test_utf8_normalize_unit() {
 
 /** Each scalar value alone fits @c sz_utf8_normalize_target_capacity in every form;
  *  one reaches it. */
-void test_utf8_normalize_capacity() {
+static void check_utf8_normalize_capacity_() {
     for (sz_normal_form_t const form : normal_forms_) {
         sz_size_t const growth = form == sz_normal_form_nfd_k || form == sz_normal_form_nfc_k ? 3 : 11;
         sz_size_t const limit = STRINGZILLA_SIZE_MAX / growth;
@@ -96,8 +96,9 @@ void test_utf8_normalize_capacity() {
     }
 }
 
-/** Malformed-input normalization safety probe through the dispatch points. */
+/** Malformed inputs and the capacity of every scalar value, through the dispatch points. */
 void test_utf8_normalize_safety() {
+    check_utf8_normalize_capacity_();
     split_mix_generator_t generator {case_stream_key()};
     check_utf8_normalize_safety_(generator, utf8_normalize_dispatched);
 }

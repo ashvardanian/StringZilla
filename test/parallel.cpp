@@ -173,10 +173,10 @@ void test_parallel_short_stride() {
 int main(int argc, char **argv) {
     using namespace ashvardanian::stringzilla::test;
     start_test_run(argc, argv);
-    run_test_case("test_parallel_every_tile_once", test_parallel_every_tile_once);
-    run_test_case("test_parallel_failing_tile", test_parallel_failing_tile);
-    run_test_case("test_parallel_tile_starts", test_parallel_tile_starts);
-    run_test_case("test_parallel_packed_rows", test_parallel_packed_rows);
-    run_test_case("test_parallel_short_stride", test_parallel_short_stride);
+    run_test_case("parallel_every_tile_once", test_parallel_every_tile_once);
+    run_test_case("parallel_failing_tile", test_parallel_failing_tile);
+    run_test_case("parallel_tile_starts", test_parallel_tile_starts);
+    run_test_case("parallel_packed_rows", test_parallel_packed_rows);
+    run_test_case("parallel_short_stride", test_parallel_short_stride);
     return finish_test_run();
 }

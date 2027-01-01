@@ -39,11 +39,11 @@
  *  An exhaustive space strides by <tt>sweep_stride(test_run.settings.scale / 10)</tt>, so a default run
  *  samples a tenth of it and the 10x stress run covers it, reaching the far end at every scale.
  *
- *  A case's label names the code under test: a driver's own function name, as @c test_hash_unit,
- *  or a kernel cross-check as a call, as @c check_find_unit_(find_haswell). The family files test
- *  the dispatch points and @c stringzilla.hpp. The kernel-level checks live in @c cross.hpp, and
- *  each @c cross_<arch>.cpp runs them over that architecture's kernels by name, behind one
- *  @c capability_gate_t per capability.
+ *  A case's label names the family, the tier and the public kernel, as in
+ *  @c find_unit(sz_find_haswell) or @c hash_unit(sz_hash_best), and each family has one case per
+ *  tier and kernel. The family files test the dispatch points and @c stringzilla.hpp. The
+ *  kernel-level checks live in @c cross.hpp, and each @c cross_<arch>.cpp runs them over that
+ *  architecture's kernels by name, behind one @c capability_gate_t per capability.
  *
  *  @section test_example_usage Example Usage
  *
@@ -1308,7 +1308,7 @@ inline void print(device_selection_t const &device) {
  *
  *  <tt>#if STRINGZILLA_TARGET_<CAPABILITY></tt> says a capability's kernels are built, and the
  *  gate says whether this machine runs them, as in
- *  <tt>run_test_case("check_find_unit_(find_haswell)", haswell, body)</tt>. A @p body taking a
+ *  <tt>run_test_case("find_unit(sz_find_haswell)", haswell, body)</tt>. A @p body taking a
  *  generator gets one keyed to its case.
  */
 struct capability_gate_t {
@@ -1355,7 +1355,6 @@ void test_cross_metal(std::size_t ordinal);
 void test_arithmetic_unit();
 void test_strings_view_unit();
 void test_strings_columns_unit();
-void test_strings_span_allocate();
 void test_allocator_unit();
 void test_device_unit();
 void test_byteset_unit();
@@ -1406,7 +1405,6 @@ void test_utf8_linebreaks_rules();
 void test_utf8_linebreaks_safety();
 void test_utf8_linebreaks_all();
 void test_utf8_normalize_unit();
-void test_utf8_normalize_capacity();
 void test_utf8_normalize_safety();
 void test_utf8_normalize_all();
 void test_utf8_delimiters_unit();

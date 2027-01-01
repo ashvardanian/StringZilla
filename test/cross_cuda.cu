@@ -14,7 +14,7 @@
 #include <semaphore> // `std::binary_semaphore`
 #include <thread>    // `std::this_thread::sleep_for`
 
-#include "cross_device.hpp" // `device_kernels`, `check_device_kernels_`
+#include "cross_device.hpp" // `device_kernels`, `check_device_regex_`
 #endif
 
 namespace ashvardanian::stringzilla::test {
@@ -228,7 +228,14 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_subdocuments_workspace_cuda,
     };
     capability_gate_t const cuda_gate(sz_cap_cuda_k, runtime.capabilities);
-    check_device_kernels_(cuda_gate, cuda);
+    check_device_levenshtein_(cuda_gate, cuda, "sz_levenshtein_distances_cuda");
+    check_device_ngrams_(cuda_gate, cuda, "sz_ngrams_overlaps_cuda");
+    check_device_substrings_(cuda_gate, cuda, "sz_substrings_search_cuda");
+    check_device_regex_(cuda_gate, cuda, "sz_regex_search_cuda");
+    check_device_subdocuments_(cuda_gate, cuda, "sz_subdocuments_search_cuda");
+    check_device_utf8_uncased_(cuda_gate, cuda, "sz_utf8_uncased_fold_cuda");
+    check_device_utf8_normalize_(cuda_gate, cuda, "sz_utf8_normalize_cuda");
+    check_device_sha256_multistate_(cuda_gate, cuda, "sz_sha256_multistate_update_cuda");
     strings_backend_t const strings_cuda {"cuda",
                                           sz_strings_to_tape_cuda,
                                           sz_strings_to_rows_cuda,
@@ -236,7 +243,7 @@ void test_cross_cuda(std::size_t ordinal) {
                                           sz_strings_unescape_cuda,
                                           sz_strings_lookup_cuda,
                                           sz_strings_normalize_cuda};
-    check_device_strings_<sz_cap_cuda_k>(cuda_gate, runtime, strings_cuda);
+    check_device_strings_<sz_cap_cuda_k>(cuda_gate, runtime, strings_cuda, "sz_strings_to_tape_cuda");
 #endif
 #if STRINGZILLA_TARGET_AMPERE
     device_kernels const ampere {
@@ -275,11 +282,11 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_subdocuments_workspace_ampere,
     };
     capability_gate_t const ampere_gate(sz_cap_ampere_k, runtime.capabilities);
-    check_device_levenshtein_(ampere_gate, ampere);
-    check_device_ngrams_(ampere_gate, ampere);
-    check_device_substrings_(ampere_gate, ampere);
-    check_device_regex_(ampere_gate, ampere);
-    check_device_subdocuments_(ampere_gate, ampere);
+    check_device_levenshtein_(ampere_gate, ampere, "sz_levenshtein_distances_ampere");
+    check_device_ngrams_(ampere_gate, ampere, "sz_ngrams_overlaps_ampere");
+    check_device_substrings_(ampere_gate, ampere, "sz_substrings_search_ampere");
+    check_device_regex_(ampere_gate, ampere, "sz_regex_search_ampere");
+    check_device_subdocuments_(ampere_gate, ampere, "sz_subdocuments_search_ampere");
 #endif
 #if STRINGZILLA_TARGET_HOPPER
     device_kernels const hopper {
@@ -318,9 +325,9 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_subdocuments_workspace_hopper,
     };
     capability_gate_t const hopper_gate(sz_cap_hopper_k, runtime.capabilities);
-    check_device_substrings_(hopper_gate, hopper);
-    check_device_regex_(hopper_gate, hopper);
-    check_device_subdocuments_(hopper_gate, hopper);
+    check_device_substrings_(hopper_gate, hopper, "sz_substrings_search_hopper");
+    check_device_regex_(hopper_gate, hopper, "sz_regex_search_hopper");
+    check_device_subdocuments_(hopper_gate, hopper, "sz_subdocuments_search_hopper");
 #endif
 #if STRINGZILLA_TARGET_BLACKWELL
     device_kernels const blackwell {
@@ -359,10 +366,10 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_subdocuments_workspace_cuda,
     };
     capability_gate_t const blackwell_gate(sz_cap_blackwell_k, runtime.capabilities);
-    check_device_levenshtein_(blackwell_gate, blackwell);
-    check_device_ngrams_(blackwell_gate, blackwell);
+    check_device_levenshtein_(blackwell_gate, blackwell, "sz_levenshtein_distances_blackwell");
+    check_device_ngrams_(blackwell_gate, blackwell, "sz_ngrams_overlaps_blackwell");
 #endif
-    test_cross_dispatch_device(runtime);
+    test_cross_dispatch_device(runtime, "cuda");
 #else
     sz_unused_(ordinal);
 #endif
