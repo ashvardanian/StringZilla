@@ -796,9 +796,10 @@ STRINGZILLA_CONSTEXPR sz_cptr_t sz_rfind_with_suffix_(
         if (remaining < prefix_length) return STRINGZILLA_NULL_CHAR;
         if (sz_equal_serial_(found - prefix_length, needle, prefix_length)) return found - prefix_length;
 
-        // Adjust the position, upholding `haystack_length >= needle_length` for the next `find_suffix`.
-        if (remaining <= needle_length) return STRINGZILLA_NULL_CHAR;
-        haystack_length = remaining - 1;
+        // The next occurrence may overlap this one, so drop only its last byte.
+        // A match further left needs room for the prefix ahead of that occurrence.
+        if (remaining <= prefix_length) return STRINGZILLA_NULL_CHAR;
+        haystack_length = remaining + suffix_length - 1;
     }
 
     // Unreachable, but helps silence compiler warnings:
