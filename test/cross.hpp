@@ -1906,6 +1906,14 @@ inline void check_find_unit_(find_backend_t const &backend) {
         expect_equal(kernel_result<sz_cptr_t>(backend.rfind, hello, hello_length, "o", 1), hello + 7);
         expect_equal(kernel_result<sz_cptr_t>(backend.rfind, hello, hello_length, "wor", 3), hello + 6);
         expect_equal(kernel_result<sz_cptr_t>(backend.rfind, hello, hello_length, "xyz", 3), STRINGZILLA_NULL_CHAR);
+
+        // Needles over 256 bytes may be located by their last 256, whose occurrences overlap here:
+        // the first one ends the haystack, and the only whole match starts one byte before it.
+        std::string const long_needle = 'b' + std::string(299, 'a');
+        std::string const long_haystack = long_needle + 'a';
+        expect_equal(kernel_result<sz_cptr_t>(backend.rfind, long_haystack.data(), long_haystack.size(),
+                                              long_needle.data(), long_needle.size()),
+                     long_haystack.data());
     }
     if (backend.find_strings) check_find_strings_unit_(backend.find_strings);
     if (backend.find_byte && backend.rfind_byte) {
